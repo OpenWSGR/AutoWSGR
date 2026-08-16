@@ -63,7 +63,9 @@ def test_ship_types_follow_installed_native_enum() -> None:
     raw = _simple()
     for name in names:
         raw['A']['enemy_formations'] = [{'formation': 1, 'ships': [name]}]
-        assert TrackingMap.from_dict(raw).nodes['A'].enemy_formations[0].ships == (name,)
+        variants = TrackingMap.from_dict(raw).nodes['A'].enemy_formations
+        assert variants
+        assert variants[0].ships == (name,)
 
 
 @pytest.mark.parametrize('chapter', ['E', 'H'])
@@ -176,15 +178,16 @@ def test_joint_variants_preserve_order_and_only_exact_duplicates_merge() -> None
         {'formation': 1, 'ships': ['驱逐', '战列']},
     ]
     node = TrackingMap.from_dict(raw).nodes['A']
+    assert node.enemy_formations
     assert [(v.formation, v.ships) for v in node.enemy_formations] == [
         (1, ('战列', '驱逐')),
         (2, ('战列', '驱逐')),
         (1, ('驱逐', '战列')),
     ]
     with pytest.raises(FrozenInstanceError):
-        node.detour = True
+        node.detour = True  # ty: ignore[invalid-assignment]  # 验证不可变性
     with pytest.raises(FrozenInstanceError):
-        node.enemy_formations[0].formation = 2
+        node.enemy_formations[0].formation = 2  # ty: ignore[invalid-assignment]  # 验证不可变性
 
 
 @pytest.mark.parametrize(
@@ -360,6 +363,7 @@ def test_old_pixel_maps_keep_no_entry_and_no_routing() -> None:
     assert metadata.capabilities['distance']
     assert not metadata.capabilities['topology']
     assert not metadata.capabilities['encounter_history']
+    assert metadata.source
     assert metadata.source.endswith('E-1.yaml')
 
 
@@ -395,12 +399,14 @@ def test_event_json_precedes_yaml_and_invalid_json_never_silently_falls_back(
     (event_root / 'E-1.yaml').write_text('A: [405, 98]\nB: [600, 200]\n', encoding='utf-8')
     fallback = TrackingMap.load_event('20220928', 'E', 1)
     assert fallback is not None
+    assert fallback.source
     assert fallback.source.endswith('.yaml')
     assert not fallback.capabilities['encounter_history']
     target = event_root / 'E-1.json'
     target.write_text(json.dumps(_simple()), encoding='utf-8')
     preferred = TrackingMap.load_event('20220928', 'E', 1)
     assert preferred is not None
+    assert preferred.source
     assert preferred.source.endswith('.json')
     assert preferred.capabilities['encounter_history']
     target.write_text('{broken', encoding='utf-8')

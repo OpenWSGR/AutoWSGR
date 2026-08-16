@@ -112,6 +112,7 @@ class TargetCardReader(Protocol):
         self,
         screen: np.ndarray,
         cards: tuple[CardRect, ...],
+        /,
     ) -> tuple[TargetCardIdentity, ...]: ...
 
     def read_levels(
@@ -119,6 +120,7 @@ class TargetCardReader(Protocol):
         screen: np.ndarray,
         card: CardRect,
         identity: TargetCardIdentity,
+        /,
     ) -> ShipStats | None: ...
 
 
@@ -129,7 +131,7 @@ class TargetScanDevice(Protocol):
 
     def advance_target_list(self) -> np.ndarray: ...
 
-    def target_list_at_bottom(self, screen: np.ndarray) -> bool: ...
+    def target_list_at_bottom(self, screen: np.ndarray, /) -> bool: ...
 
 
 def visual_hash_distance(left: int, right: int) -> int:

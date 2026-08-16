@@ -49,6 +49,11 @@ _log = get_logger('ops.decisive')
 class DecisivePhaseHandlers(DecisiveBase):
     # ── 状态同步 ──────────────────────────────────────────────────────────
 
+    if TYPE_CHECKING:
+
+        def _do_dock_full_destroy(self) -> None: ...
+        def _prepare_entry_state(self) -> None: ...
+
     def _recognize_fleet_options_with_retry(
         self,
         fallback_score: int | None,
@@ -270,8 +275,8 @@ class DecisivePhaseHandlers(DecisiveBase):
     def _handle_dock_full(self) -> None:
         """船坞已满: 自动解装 → ENTER_MAP。"""
         _log.warning('[决战] 处理船坞已满')
-        self._do_dock_full_destroy()  # type: ignore[attr-defined]  # from DecisiveChapterOps
-        self._prepare_entry_state()  # type: ignore[attr-defined]  # from DecisiveChapterOps
+        self._do_dock_full_destroy()  # from DecisiveChapterOps
+        self._prepare_entry_state()  # from DecisiveChapterOps
         self._state.phase = DecisivePhase.ENTER_MAP
 
     # ── 舰队与地图 ────────────────────────────────────────────────────────
@@ -456,6 +461,9 @@ class DecisivePhaseHandlers(DecisiveBase):
             self._state.node,
         )
 
+        session = self._ensure_tracking()
+        if session.tracker is None:
+            raise RuntimeError('决战缺少节点追踪器')
         plan = CombatPlan(
             name=f'决战-{self._state.stage}-{self._state.node}',
             mode=CombatMode.DECISIVE,
@@ -470,14 +478,12 @@ class DecisivePhaseHandlers(DecisiveBase):
                     formation=self._logic.get_formation(name),
                     night=self._logic.is_key_point(name),
                 )
-                for name in self._ensure_tracking().tracker.map_data.nodes
+                for name in session.tracker.map_data.nodes
             },
         )
-        self._battle_encounter_id = self._tracking.encounter_id
+        self._battle_encounter_id = session.encounter_id
         result = self._run_combat(plan)
-        self._state.node = (
-            self._tracking.current_node if self._tracking.current_node != '0' else 'U'
-        )
+        self._state.node = session.current_node if session.current_node != '0' else 'U'
         self._state.ship_stats = result.ship_stats[:]
         self._sync_ship_states()
         _log.info(
@@ -532,6 +538,8 @@ class DecisivePhaseHandlers(DecisiveBase):
             raise RuntimeError('缺少成功战斗的遭遇标识，拒绝推进')
         session.complete_encounter(self._battle_encounter_id)
         self._state.node = session.current_node if session.current_node != '0' else 'U'
+        if session.estimate is None:
+            raise RuntimeError('决战缺少节点估计结果')
         terminal_weight = sum(
             row['weight']
             for row in session.estimate.state_weights

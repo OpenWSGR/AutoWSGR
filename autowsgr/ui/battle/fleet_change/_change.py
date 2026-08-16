@@ -52,11 +52,7 @@ _MAX_SET_RETRIES: int = 2
 class FleetChangeMixin(FleetAlignmentMixin):
     """准备页换船逻辑。"""
 
-    # True 使用搜索框选船，False 直接通过 OCR 列表选船。
-    _use_search: bool = True
     _last_changed_fleet: list[str | None] | None = None
-    # 首次快照 (含舰种/等级)，供重规划备选后重新标记已验证槽位。
-    _initial_snapshot: FleetSnapshot | None = None
 
     @property
     def last_changed_fleet(self) -> list[str | None] | None:
@@ -101,15 +97,23 @@ class FleetChangeMixin(FleetAlignmentMixin):
             ship_level = snapshot.ship_levels[slot] if snapshot.ship_levels else None
             if option.ship_types and ship_type is None:
                 result = '不通过: 舰种未识别'
-            elif option.ship_types and ship_type not in option.ship_types:
+            elif option.ship_types and ship_type is not None and ship_type not in option.ship_types:
                 result = f'不通过: 舰种{ship_type.value}不满足规则'
             elif (
                 option.min_level is not None or option.max_level is not None
             ) and ship_level is None:
                 result = '不通过: 等级未识别'
-            elif option.min_level is not None and ship_level < option.min_level:
+            elif (
+                option.min_level is not None
+                and ship_level is not None
+                and ship_level < option.min_level
+            ):
                 result = f'不通过: 等级{ship_level}低于{option.min_level}'
-            elif option.max_level is not None and ship_level > option.max_level:
+            elif (
+                option.max_level is not None
+                and ship_level is not None
+                and ship_level > option.max_level
+            ):
                 result = f'不通过: 等级{ship_level}高于{option.max_level}'
             else:
                 result = '通过'
@@ -269,6 +273,7 @@ class FleetChangeMixin(FleetAlignmentMixin):
         selectors: list[FleetSlotRule | None],
         verified_slots: set[int],
         unavailable: set[tuple[int, ShipSelector]],
+        *,
         locked: dict[int, ShipSelector],
         deferred_primary_slots: set[int],
     ) -> tuple[list[str | None], list[bool]]:
@@ -292,7 +297,7 @@ class FleetChangeMixin(FleetAlignmentMixin):
                 verified_slots,
                 unavailable,
                 locked,
-                deferred_primary_slots,
+                deferred_primary_slots=deferred_primary_slots,
             )
         else:
             _log.debug('[准备页] 第 {} 次重试: 局部修正', attempt)
@@ -406,8 +411,8 @@ class FleetChangeMixin(FleetAlignmentMixin):
                     selectors,
                     verified_slots,
                     unavailable,
-                    locked,
-                    deferred_primary_slots,
+                    locked=locked,
+                    deferred_primary_slots=deferred_primary_slots,
                 )
             except _UnresolvedPrimaryError as error:
                 _log.error('[准备页] 换船失败: {}', error)

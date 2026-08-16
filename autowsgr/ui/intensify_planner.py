@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from itertools import combinations
+from typing import TYPE_CHECKING
 
 from autowsgr.ui.intensify_workflow import (
     IntensifyPolicy,
@@ -13,6 +14,10 @@ from autowsgr.ui.intensify_workflow import (
     ShipStats,
     TargetObservation,
 )
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,7 +202,7 @@ def _select_batch(
     return tuple(sorted(selected_list, key=lambda item: item.index))
 
 
-def _sum_stats(values: object) -> ShipStats:
+def _sum_stats(values: Iterable[ShipStats]) -> ShipStats:
     total = ShipStats()
     for value in values:
         total += value

@@ -9,7 +9,7 @@ from autowsgr.scheduler.launcher import Launcher
 def _launcher_with_enhanced_ship_ocr(enabled: bool) -> Launcher:
     launcher = Launcher()
     launcher.set_config(
-        SimpleNamespace(
+        MagicMock(
             ocr=SimpleNamespace(enhanced_ship_ocr=enabled),
         ),
     )

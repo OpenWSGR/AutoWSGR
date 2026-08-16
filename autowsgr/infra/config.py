@@ -329,9 +329,9 @@ class DailyAutomationConfig(BaseModel):
                     raise ValueError(f'常规战任务条目不能为空: {item!r}')
                 entry: dict[str, Any] = {'name': str(item[0])}
                 if len(item) >= 2 and item[1] is not None:
-                    entry['fleet_id'] = int(item[1])  # type: ignore[arg-type]
+                    entry['fleet_id'] = int(item[1])
                 if len(item) >= 3 and item[2] is not None:
-                    entry['times'] = int(item[2])  # type: ignore[arg-type]
+                    entry['times'] = int(item[2])
                 result.append(entry)
             else:
                 raise TypeError(f'无法识别的常规战任务条目: {item!r}')

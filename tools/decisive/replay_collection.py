@@ -351,10 +351,17 @@ def convert_collection(source: Path, output: Path) -> dict[str, Any]:
     (destination / 'source-observations.jsonl').write_bytes(frozen)
     groups: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
     for row in rows:
-        key = tuple(row.get(name) for name in ('round', 'chapter', 'stage'))
-        if all(type(value) is int and value > 0 for value in key) and key[2] <= 3:
-            groups.setdefault(key, []).append(row)
-    stages = []
+        number, chapter, stage_id = row.get('round'), row.get('chapter'), row.get('stage')
+        if (
+            type(number) is int
+            and number > 0
+            and type(chapter) is int
+            and chapter > 0
+            and type(stage_id) is int
+            and 0 < stage_id <= 3
+        ):
+            groups.setdefault((number, chapter, stage_id), []).append(row)
+    stages: list[dict[str, Any]] = []
     for (round_number, chapter, stage_number), group in groups.items():
         metadata = MapData.tracking_map(chapter, stage_number)
         initial, initial_source = _initial(group, set(metadata.nodes))

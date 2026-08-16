@@ -83,7 +83,7 @@ def test_snapshot_store_creates_unpredictable_immutable_session() -> None:
     assert first.expires_at == clock.now + timedelta(minutes=10)
     assert store.get(first.session_id) is first
     with pytest.raises(FrozenInstanceError):
-        first.session_id = 'forged'  # type: ignore[misc]
+        first.session_id = 'forged'  # ty: ignore[invalid-assignment]  # 验证不可变性
 
 
 def test_snapshot_store_fails_closed_for_unknown_or_expired_session() -> None:

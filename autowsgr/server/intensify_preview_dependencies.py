@@ -13,6 +13,7 @@ from autowsgr.server.intensify_snapshot_store import IntensifySnapshotStore
 
 
 if TYPE_CHECKING:
+    from autowsgr.context import GameContext
     from autowsgr.ui.material_inventory_scanner import MaterialInventorySnapshot
     from autowsgr.ui.target_inventory_scanner import TargetInventorySnapshot
 
@@ -48,7 +49,7 @@ def get_intensify_preview_service() -> IntensifyPreviewService:
     )
 
 
-def get_intensify_snapshot_scan_service(context: object) -> IntensifySnapshotScanService:
+def get_intensify_snapshot_scan_service(context: GameContext) -> IntensifySnapshotScanService:
     """Compose the device-reading scan service only from process and context-owned inputs."""
     strengthen_value = os.getenv(_STRENGTHEN_DATA_ENV, '').strip()
     if not strengthen_value:
@@ -80,6 +81,8 @@ def get_intensify_snapshot_scan_service(context: object) -> IntensifySnapshotSca
         from autowsgr.ui.target_strengthen_max import TargetStrengthenMaxResolver
         from autowsgr.vision.ship_card_recognizer import load_default_ship_card_recognizer
 
+        if config is None:
+            raise IntensifyPreviewConfigurationError('系统上下文缺少配置')
         device = AdbLosslessMaterialDevice(serial.strip())
         identities = load_default_ship_card_recognizer(
             use_gpu=resolve_ocr_gpu_enabled(config.ocr.gpu)

@@ -49,6 +49,8 @@ from autowsgr.vision.ocr_rules import (
 
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from autowsgr.vision.ocr import OCREngine
 
 
@@ -113,7 +115,7 @@ def _candidate_rule(
 
 
 def _snapshot(
-    names: list[str | None],
+    names: Sequence[str | None],
     occupied: list[bool] | None = None,
 ) -> FleetSnapshot:
     """构造不会与测试输入共享列表的舰队快照。"""
@@ -975,6 +977,7 @@ class TestContextShipNameMatch:
                 [rule, None, None, None, None, None],
             )
 
+        assert snapshot.ship_levels is not None
         assert snapshot.ship_levels[0] == 110
         assert fill_missing.call_count == 3
         assert fill_missing.call_args_list[1].args[0].ship_levels[0] is None
@@ -1004,7 +1007,9 @@ class TestContextShipNameMatch:
             level='LEVEL2',
         )
 
+        assert retry_snapshot.ship_types is not None
         assert retry_snapshot.ship_types[0] is None
+        assert retry_snapshot.ship_levels is not None
         assert retry_snapshot.ship_levels[0] == 110
 
     def test_relaxed_details_are_not_retried_when_name_matches(self):
@@ -1033,7 +1038,9 @@ class TestContextShipNameMatch:
         )
 
         assert retry_snapshot is snapshot
+        assert retry_snapshot.ship_types is not None
         assert retry_snapshot.ship_types[0] is ShipType.DD
+        assert retry_snapshot.ship_levels is not None
         assert retry_snapshot.ship_levels[0] == 11
 
     def test_fill_missing_snapshot_only_recognizes_none_fields(self):
@@ -1126,7 +1133,9 @@ class TestContextShipNameMatch:
             )
 
         assert filled.names[0] == '岛风'
+        assert filled.ship_types is not None
         assert filled.ship_types[0] is ShipType.DD
+        assert filled.ship_levels is not None
         assert filled.ship_levels[0] == 110
         recognize_types.assert_called_once_with(screen, [0])
         recognize_levels.assert_called_once_with(screen, [0])
@@ -1172,7 +1181,9 @@ class TestContextShipNameMatch:
             )
 
         assert filled.names[0] == '雪风'
+        assert filled.ship_types is not None
         assert filled.ship_types[0] is None
+        assert filled.ship_levels is not None
         assert filled.ship_levels[0] is None
         recognize_types.assert_not_called()
         recognize_levels.assert_not_called()
@@ -1222,7 +1233,9 @@ class TestContextShipNameMatch:
             )
 
         assert filled.names[0] == '雪风'
+        assert filled.ship_types is not None
         assert filled.ship_types[0] is ShipType.DD
+        assert filled.ship_levels is not None
         assert filled.ship_levels[0] == 110
         recognize_types.assert_called_once_with(screen, [0])
         recognize_levels.assert_called_once_with(screen, [0])
@@ -1614,7 +1627,9 @@ class TestSmartFleetChange:
             patch.object(page, '_local_fix') as local_fix,
             patch.object(page, '_circular_move', side_effect=move_ship) as circular_move,
         ):
-            assert page.change_fleet(None, exact_fleet_rules(target_fleet[:4]))
+            assert page.change_fleet(
+                None, exact_fleet_rules([name for name in target_fleet[:4] if name is not None])
+            )
 
         full_align.assert_not_called()
         local_fix.assert_not_called()
@@ -2012,6 +2027,7 @@ class TestSmartFleetChange:
         )
         assigned = BattlePreparationPage._plan_target_options(selectors)
         assert assigned is not None
+        assert assigned[0] is not None
         assert assigned[0].name == 'A'
         verified: set[int] = set()
         selected: list[str] = []
@@ -2037,6 +2053,7 @@ class TestSmartFleetChange:
 
         # 主选失败后改派已就位备选 B，且直接用首次快照标记为已验证。
         assert selected == ['A']
+        assert assigned[0] is not None
         assert assigned[0].name == 'B'
         assert 0 in verified
 
@@ -2087,7 +2104,7 @@ class TestSmartFleetChange:
                 verified,
                 set(),
                 locked,
-                deferred,
+                deferred_primary_slots=deferred,
             )
 
         select_option.assert_called_once_with(0, primary)
@@ -2158,7 +2175,7 @@ class TestSmartFleetChange:
                 verified,
                 unavailable,
                 locked,
-                deferred,
+                deferred_primary_slots=deferred,
             )
 
         assert select_option.call_args_list == [
@@ -2166,6 +2183,7 @@ class TestSmartFleetChange:
             call(0, primary),
         ]
         assert current[0] == 'A'
+        assert assigned[0] is not None
         assert assigned[0] == primary
         assert verified == {0}
         assert locked == {0: primary}
@@ -2204,7 +2222,7 @@ class TestSmartFleetChange:
                 verified,
                 unavailable,
                 locked,
-                {0},
+                deferred_primary_slots={0},
             )
 
         assert select_option.call_args_list == [
@@ -2212,6 +2230,7 @@ class TestSmartFleetChange:
             call(0, primary),
         ]
         assert current[0] == 'B'
+        assert assigned[0] is not None
         assert assigned[0] == candidate
         assert verified == {0}
         assert locked == {0: candidate}
@@ -2265,7 +2284,7 @@ class TestSmartFleetChange:
                 set(),
                 set(),
                 {},
-                {0},
+                deferred_primary_slots={0},
             )
 
         assert select_option.call_args_list == [
@@ -2309,7 +2328,7 @@ class TestSmartFleetChange:
                 set(),
                 unavailable,
                 {},
-                {0},
+                deferred_primary_slots={0},
             )
 
         assert select_option.call_args_list == [
@@ -2588,6 +2607,7 @@ class TestFleetSlotRules:
             None,
             None,
         ]
+        assert selectors[0] is not None
         primary = selectors[0].primary
         assert primary is not None
         assigned = BattlePreparationPage._plan_target_options(
@@ -2622,6 +2642,7 @@ class TestFleetSlotRules:
         )
 
         assert assigned is not None
+        assert assigned[0] is not None
         assert assigned[0] == ShipSelector(
             name='密苏里',
             relaxed_constraints=False,
@@ -2629,7 +2650,7 @@ class TestFleetSlotRules:
 
     def test_existing_members_are_matched_only_once(self):
         current = ['炽热', '絮弗伦', '岛风', '黑潮', None, None]
-        desired = ['岛风', '黑潮', '阳炎', '早春', '吹雪', '初夏']
+        desired: list[str | None] = ['岛风', '黑潮', '阳炎', '早春', '吹雪', '初夏']
         shared = ['岛风', '黑潮', '阳炎', '早春', '吹雪', '初夏']
         selectors: list[FleetSlotRule | None] = [
             _candidate_rule('岛风'),
@@ -2754,7 +2775,7 @@ class TestFleetAlignment:
 
     def test_existing_primary_members_are_kept_until_final_reorder(self):
         page = BattlePreparationPage(_make_ctx(MagicMock(spec=AndroidController)))
-        current = ['X', 'A', 'C', 'E', 'Y', 'Z']
+        current: list[str | None] = ['X', 'A', 'C', 'E', 'Y', 'Z']
         occupied = [True] * 6
         selectors: list[FleetSlotRule | None] = list(
             exact_fleet_rules(['A', 'B', 'C', 'D', 'E', 'F']),
@@ -2819,6 +2840,7 @@ class TestFleetAlignment:
             )
 
         assert unavailable == set()
+        assert assigned[0] is not None
         assert assigned[0] == rule.primary
 
     def test_local_fix_replaces_before_removing(self):

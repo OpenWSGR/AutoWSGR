@@ -147,8 +147,8 @@ def auto_intensify(  # noqa: C901, PLR0912, PLR0915
     ctx: GameContext,
     *,
     policy: IntensifyPolicy | None = None,
-    material_ship_types: frozenset[str] | None | _UnsetPolicyOption = _UNSET_POLICY_OPTION,
-    maximum_materials: int | None | _UnsetPolicyOption = _UNSET_POLICY_OPTION,
+    material_ship_types: frozenset[str] | _UnsetPolicyOption | None = _UNSET_POLICY_OPTION,
+    maximum_materials: int | _UnsetPolicyOption | None = _UNSET_POLICY_OPTION,
     protected_material_identities: frozenset[str] | _UnsetPolicyOption = _UNSET_POLICY_OPTION,
     reuse_target_inventory_baseline: bool = False,
     max_batches: int = 50,
@@ -165,6 +165,10 @@ def auto_intensify(  # noqa: C901, PLR0912, PLR0915
         serial = getattr(ctx.ctrl, 'serial', None)
     if not isinstance(serial, str) or not serial.strip():
         raise RuntimeError('自动强化必须连接有效的模拟器设备')
+
+    ocr = ctx.ocr
+    if ocr is None:
+        raise RuntimeError('强化收益校验需要 OCR 引擎')
 
     device = AdbLosslessMaterialDevice(serial)
     device.verify_cetus()
@@ -237,7 +241,7 @@ def auto_intensify(  # noqa: C901, PLR0912, PLR0915
             device,
             identities,
             scroll_input=ctx.ctrl,
-            ocr=ctx.ocr,
+            ocr=ocr,
             max_resolver=max_resolver,
         )
         _log.info(
@@ -504,7 +508,7 @@ def auto_intensify(  # noqa: C901, PLR0912, PLR0915
             raise RuntimeError('素材确认后未正常返回强化首页')
 
         # 5.3 校验收益并执行强化
-        obs_before = read_intensify_home_panel(s_home, ctx.ocr)
+        obs_before = read_intensify_home_panel(s_home, ocr)
         if not obs_before.can_intensify:
             _log.warning(
                 '[OPS] 目标 {} 强化按钮未亮起 (current={}, gains={})，跳过该目标',
@@ -543,7 +547,7 @@ def auto_intensify(  # noqa: C901, PLR0912, PLR0915
             s_final = device.screenshot()
 
         try:
-            obs_after = read_intensify_home_panel(s_final, ctx.ocr)
+            obs_after = read_intensify_home_panel(s_final, ocr)
         except Exception as ocr_err:
             _log.warning('[OPS] 强化后属性识别告警 ({}): 使用估算属性', ocr_err)
             obs_after = IntensifyHomePanelObservation(

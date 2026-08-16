@@ -18,13 +18,15 @@ from autowsgr.ui.page import get_current_page
 from autowsgr.ui.utils.ship_list import extract_ship_type_from_text
 from autowsgr.vision.ocr_rules import SHIP_TYPE_OCR_ALLOWLIST
 
+from testing.images import read_rgb
+
 
 _IMAGES = Path(__file__).resolve().parents[3] / 'autowsgr/data/images/event'
 
 
 def _screen(name: str, width: int = 960) -> np.ndarray:
     screen = np.zeros((540, 960, 3), dtype=np.uint8)
-    image = cv2.cvtColor(cv2.imread(str(_IMAGES / f'{name}_20260930_540p.png')), cv2.COLOR_BGR2RGB)
+    image = read_rgb(_IMAGES / f'{name}_20260930_540p.png')
     h, w = image.shape[:2]
     screen[100 : 100 + h, 400 : 400 + w] = image
     if width != 960:
@@ -38,7 +40,7 @@ def test_event_anchor_recognized_by_navigator(name: str, width: int) -> None:
     screen = _screen(name, width)
     assert BaseEventPage.is_current_page(screen)
     assert (
-        get_current_page(screen, candidates=[PageName.EVENT_MAP, PageName.DECISIVE_BATTLE])
+        get_current_page(screen, candidates={PageName.EVENT_MAP, PageName.DECISIVE_BATTLE})
         == PageName.EVENT_MAP
     )
 

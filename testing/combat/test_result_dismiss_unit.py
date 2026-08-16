@@ -42,7 +42,8 @@ class _Host(PhaseHandlersMixin):
         self._plan = plan
         # _handle_result 用到的其余属性
         self._ship_stats: list = [None] * 6
-        self._history = MagicMock()
+        self.history_mock = MagicMock()
+        self._history = self.history_mock
         self._node = 'A'
 
 
@@ -193,8 +194,8 @@ class TestHandleGarrison:
         """记录 AUTO_RETURN 事件 (action='驻防回港')。"""
         host, _, _ = _make_host([], end_phase=CombatPhase.MAP_PAGE)
         host._handle_garrison()
-        host._history.add.assert_called_once()
-        event = host._history.add.call_args.args[0]
+        host.history_mock.add.assert_called_once()
+        event = host.history_mock.add.call_args.args[0]
         assert event.event_type.name == 'AUTO_RETURN'
         assert event.action == '驻防回港'
         assert event.node == 'A'
@@ -218,15 +219,15 @@ class TestHandleResultModes:
         host._handle_result()
         # 经验页命中后继续点击, 直到 PROCEED 才停 → 2 次点击
         assert device.click.call_count == 2
-        host._history.add.assert_not_called()
+        host.history_mock.add.assert_not_called()
 
     def test_slow_collects_grade_mvp_and_records(self):
         """慢速: 采集评级/MVP 记入战斗历史, 经验页是到达点 (只点一次)。"""
         host, device, _ = _make_host([CombatPhase.EXP_SETTLEMENT], collect_result_info=True)
         host._handle_result()
         assert device.click.call_count == 1
-        host._history.add.assert_called_once()
-        event = host._history.add.call_args.args[0]
+        host.history_mock.add.assert_called_once()
+        event = host.history_mock.add.call_args.args[0]
         assert event.event_type.name == 'RESULT'
         assert event.result == 'S'
         assert event.extra == {'mvp': '鲃鱼'}

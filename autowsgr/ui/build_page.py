@@ -240,7 +240,7 @@ class BuildPage:
 
         _log.info('[UI] 建造页面 → 返回侧边栏')
 
-        def _checker(screen: np.ndarray) -> bool:
+        def _checker(screen: np.ndarray) -> PageMatch:
             return SidebarPage.is_current_page(screen) or MainPage.is_current_page(screen)
 
         click_and_wait_for_page(

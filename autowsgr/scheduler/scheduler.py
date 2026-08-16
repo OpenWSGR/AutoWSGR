@@ -59,6 +59,11 @@ class FightRunnerProtocol(Protocol):
     def run(self) -> CombatResult: ...
 
 
+@runtime_checkable
+class _BatchRunner(Protocol):
+    def run(self) -> CombatResult | list[CombatResult]: ...
+
+
 class BatchRunnerAdapter:
     """将 runner 输出规范化为完整的 ``list[CombatResult]``。
 
@@ -67,15 +72,15 @@ class BatchRunnerAdapter:
     """
 
     def __init__(self, inner: object) -> None:
-        if not hasattr(inner, 'run'):
+        if not isinstance(inner, _BatchRunner):
             raise TypeError(f'{type(inner).__name__} 没有 run() 方法')
         self._inner = inner
 
     def run(self) -> list[CombatResult]:
-        results = self._inner.run()  # type: ignore[union-attr]
+        results = self._inner.run()
         if isinstance(results, list):
             return results
-        return [results]  # type: ignore[list-item]
+        return [results]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
 import pytest
@@ -28,6 +29,10 @@ from autowsgr.ui.intensify_workflow import (
     create_intensify_plan,
     plan_intensify,
 )
+
+
+if TYPE_CHECKING:
+    from autowsgr.ui.intensify_workflow import IntensifyAuthorization
 
 
 TARGET_REF = SelectionRef('target:570:lv110')
@@ -107,7 +112,7 @@ def test_partial_or_non_contiguous_inventory_cannot_be_planned() -> None:
 @pytest.mark.parametrize('value', [True, 1.5, float('nan'), float('inf')])
 def test_ship_stats_reject_non_integer_values(value: object) -> None:
     with pytest.raises(TypeError, match='必须是整数'):
-        ShipStats(armor=value)  # type: ignore[arg-type]
+        ShipStats(armor=value)  # ty: ignore[invalid-argument-type]  # 测试无效输入
 
 
 def test_plan_fingerprint_changes_with_exact_occurrence_or_inventory_revision() -> None:
@@ -552,10 +557,10 @@ def test_post_scan_inventory_requires_fresh_revision() -> None:
 def _execute_outcome(
     workflow: IntensifyWorkflow,
     plan: IntensifyPlan,
-    authorization: object,
+    authorization: IntensifyAuthorization,
 ) -> str:
     try:
-        workflow.execute(plan, authorization)  # type: ignore[arg-type]
+        workflow.execute(plan, authorization)
     except IntensifyWorkflowError as error:
         return 'used' if '授权已使用' in str(error) else 'claimed'
     return 'claimed'
@@ -612,7 +617,7 @@ def test_verified_control_uses_evidenced_home_coordinates_and_injected_selectors
     material = _AdapterOperator(recognition, IntensifyUiState.MATERIAL_SELECTOR)
     adapter = VerifiedIntensifyControl(
         ctrl,
-        recognition,  # type: ignore[arg-type]
+        recognition,
         target,
         material,
         ConfirmationCoordinates(cancel=(0.4, 0.7), confirm=(0.6, 0.7)),
@@ -647,7 +652,7 @@ def test_verified_control_refuses_second_irreversible_click() -> None:
     operator = _AdapterOperator(recognition, IntensifyUiState.HOME)
     adapter = VerifiedIntensifyControl(
         ctrl,
-        recognition,  # type: ignore[arg-type]
+        recognition,
         operator,
         operator,
         ConfirmationCoordinates(cancel=(0.4, 0.7), confirm=(0.6, 0.7)),
@@ -670,7 +675,7 @@ def test_verified_control_executes_low_rarity_path_from_home_once() -> None:
     operator = _AdapterOperator(recognition, IntensifyUiState.HOME)
     adapter = VerifiedIntensifyControl(
         ctrl,
-        recognition,  # type: ignore[arg-type]
+        recognition,
         operator,
         operator,
         ConfirmationCoordinates(cancel=(0.4, 0.7), confirm=(0.6, 0.7)),

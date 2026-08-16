@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import cv2
@@ -24,6 +25,10 @@ from autowsgr.ops.decisive.tracking import DecisiveTrackingSession
 from autowsgr.types import DecisiveEntryStatus, DecisivePhase, ShipDamageState
 from autowsgr.ui.battle.fleet_change._detect import FleetSnapshot
 from autowsgr.ui.decisive.battle_page import DecisiveBattlePage
+
+
+if TYPE_CHECKING:
+    from autowsgr.context import GameContext
 
 
 def _chapter_overview(visible_nodes: int, *, chapter: int = 6) -> np.ndarray:
@@ -50,20 +55,36 @@ def _chapter_overview(visible_nodes: int, *, chapter: int = 6) -> np.ndarray:
     return image
 
 
+class _MockController(DecisiveController):
+    _map: MagicMock
+    _ctrl: MagicMock
+    _battle_page: MagicMock
+
+
+def _current_tracker(controller: DecisiveController) -> FusionTracker:
+    """Read the tracker without initializing a missing tracking session."""
+    assert controller._tracking is not None
+    assert controller._tracking.tracker is not None
+    return controller._tracking.tracker
+
+
 @pytest.fixture
-def controller(monkeypatch: pytest.MonkeyPatch) -> DecisiveController:
+def controller(monkeypatch: pytest.MonkeyPatch) -> _MockController:
     metadata = TrackingMap.from_dict(
         {'A': {'next': ['B']}, 'B': {'next': []}},
     )
     monkeypatch.setattr(MapData, 'tracking_map', lambda *_: metadata)
     monkeypatch.setattr(handlers_module.time, 'sleep', lambda _: None)
     fleet = ['U1206', 'U2540', 'U1405', 'U47', 'U96', 'M296']
-    ctrl = DecisiveController.__new__(DecisiveController)
-    ctrl._ctx = SimpleNamespace(
-        stop_event=threading.Event(),
-        update_ship_damage=MagicMock(),
-        is_ship_available=lambda _name: True,
-        config=SimpleNamespace(log=SimpleNamespace(dir=None, node_fusion_replay=False)),
+    ctrl = _MockController.__new__(_MockController)
+    ctrl._ctx = cast(
+        'GameContext',
+        SimpleNamespace(
+            stop_event=threading.Event(),
+            update_ship_damage=MagicMock(),
+            is_ship_available=lambda _name: True,
+            config=SimpleNamespace(log=SimpleNamespace(dir=None, node_fusion_replay=False)),
+        ),
     )
     ctrl._ctrl = MagicMock()
     ctrl._ocr = MagicMock()
@@ -88,7 +109,7 @@ def controller(monkeypatch: pytest.MonkeyPatch) -> DecisiveController:
     ctrl._has_chosen_fleet = True
     page = MagicMock()
     page.change_fleet.return_value = True
-    page.detect_fleet_snapshot.return_value = FleetSnapshot(fleet[:], [True] * 6)
+    page.detect_fleet_snapshot.return_value = FleetSnapshot([*fleet], [True] * 6)
     page.detect_ship_damage.return_value = dict.fromkeys(range(6), ShipDamageState.NORMAL)
     monkeypatch.setattr(
         handlers_module, 'DecisiveBattlePreparationPage', MagicMock(return_value=page)
@@ -98,20 +119,20 @@ def controller(monkeypatch: pytest.MonkeyPatch) -> DecisiveController:
 
 @pytest.mark.parametrize('letter', [None, 'A'])
 def test_unknown_and_soft_a_recovery_scan_real_fleet(
-    controller: DecisiveController, letter: str | None
+    controller: _MockController, letter: str | None
 ) -> None:
     controller._map.recognize_node.return_value = letter
     controller._handle_prepare_combat()
 
     controller._map.check_fleet.assert_called_once()
-    assert controller._tracking.tracker.initial is None
+    assert _current_tracker(controller).initial is None
     assert controller.state.node == ('U' if letter is None else 'A')
     assert controller.state.ships == set(controller._config.level1)
     assert controller.state.fleet[1:] == controller._config.level1
     assert controller.state.phase == DecisivePhase.IN_COMBAT
 
 
-def test_chapter_one_unknown_entry_preserves_recovery_scan(controller: DecisiveController) -> None:
+def test_chapter_one_unknown_entry_preserves_recovery_scan(controller: _MockController) -> None:
     controller._config = controller._config.model_copy(update={'chapter': 1})
     controller._state.chapter = 1
     controller._ctrl.screenshot.return_value = _chapter_overview(1, chapter=1)
@@ -120,11 +141,11 @@ def test_chapter_one_unknown_entry_preserves_recovery_scan(controller: DecisiveC
     controller._handle_prepare_combat()
 
     controller._map.check_fleet.assert_called_once()
-    assert controller._tracking.tracker.initial is None
+    assert _current_tracker(controller).initial is None
 
 
-def test_stop_during_repair_never_starts_another_battle(controller: DecisiveController) -> None:
-    page = handlers_module.DecisiveBattlePreparationPage.return_value
+def test_stop_during_repair_never_starts_another_battle(controller: _MockController) -> None:
+    page = cast('MagicMock', handlers_module.DecisiveBattlePreparationPage).return_value
     page.apply_repair.side_effect = lambda *_args, **_kwargs: controller._ctx.stop_event.set()
 
     controller._handle_prepare_combat()
@@ -133,7 +154,7 @@ def test_stop_during_repair_never_starts_another_battle(controller: DecisiveCont
     page.start_battle.assert_not_called()
     assert controller.state.phase == DecisivePhase.FINISHED
     assert not any(
-        obs.action == 'encounter_complete' for obs in controller._tracking.tracker.observations
+        obs.action == 'encounter_complete' for obs in _current_tracker(controller).observations
     )
 
 
@@ -147,7 +168,7 @@ def test_stop_during_repair_never_starts_another_battle(controller: DecisiveCont
     ],
 )
 def test_reset_needs_verified_first_stage_before_certain_a(
-    controller: DecisiveController,
+    controller: _MockController,
     following_status: DecisiveEntryStatus,
     visible_nodes: int,
     valid: bool,
@@ -179,7 +200,7 @@ def test_reset_needs_verified_first_stage_before_certain_a(
 
 @pytest.mark.parametrize('stage', [1, 2, 3])
 def test_entry_preserves_current_stage_from_visible_nodes(
-    controller: DecisiveController, stage: int
+    controller: _MockController, stage: int
 ) -> None:
     screen = _chapter_overview(stage)
     assert DecisiveBattlePage.recognize_stage(screen, 6) == stage
@@ -197,7 +218,7 @@ def test_unlit_nodes_do_not_identify_first_stage() -> None:
     assert DecisiveBattlePage.recognize_stage(_chapter_overview(0), 6) == 0
 
 
-def test_unverified_retreat_does_not_create_a_start_prior(controller: DecisiveController) -> None:
+def test_unverified_retreat_does_not_create_a_start_prior(controller: _MockController) -> None:
     controller._known_start_stage = 1
     controller._inventory_refresh_required = False
     controller._execute_retreat()

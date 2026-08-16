@@ -29,6 +29,7 @@ def _map(chapter: int, map_id: int) -> TrackingMap:
 
 def _enemy(metadata: TrackingMap, name: str, variant: int = 0) -> EnemyObservation:
     node = metadata.nodes[name]
+    assert node.enemy_formations
     fleet = node.enemy_formations[variant]
     return EnemyObservation(
         raw_slots=(),
@@ -106,7 +107,7 @@ def test_2_1_first_encounter_crosses_blank_nodes(
     replay = Replay.create(metadata)
     estimate = replay.phase(enemy=_enemy(metadata, target, variant), decision_node='B')
     assert estimate.best_route == expected_route
-    assert max(estimate.node_weights, key=estimate.node_weights.get) == target
+    assert max(estimate.node_weights, key=estimate.node_weights.__getitem__) == target
     assert estimate.node_weights[target] > 0.9
     assert not {'0', 'B', 'D'} & estimate.node_weights.keys()
 
@@ -117,9 +118,11 @@ def test_2_5_b_c_g_uses_formation_to_separate_identical_fleets() -> None:
     replay.phase(enemy=_enemy(metadata, 'A', 1), decision_node='A')
     replay.fight_and_proceed('A')
     at_b = replay.phase(enemy=_enemy(metadata, 'B'), decision_node='B')
-    assert max(at_b.node_weights, key=at_b.node_weights.get) == 'B'
+    assert max(at_b.node_weights, key=at_b.node_weights.__getitem__) == 'B'
     replay.fight_and_proceed('B')
     # F 与 G 的六槽完全相同，阵型分别是 2 和 4。
+    assert metadata.nodes['F'].enemy_formations
+    assert metadata.nodes['G'].enemy_formations
     assert (
         metadata.nodes['F'].enemy_formations[0].ships
         == metadata.nodes['G'].enemy_formations[0].ships
@@ -135,7 +138,7 @@ def test_9_2_recovers_g_h_m_o_without_any_motion_frames() -> None:
     replay = Replay.create(metadata)
     for name in ('A', 'D', 'G', 'H', 'M', 'O'):
         estimate = replay.phase(enemy=_enemy(metadata, name), decision_node='M')
-        assert max(estimate.node_weights, key=estimate.node_weights.get) == name
+        assert max(estimate.node_weights, key=estimate.node_weights.__getitem__) == name
         assert estimate.node_weights[name] > 0.8
         if name != 'O':
             replay.action('detour', decision_node='M')
@@ -215,6 +218,8 @@ def test_2_1_identical_e_f_enemy_signature_preserves_both_legal_histories() -> N
     replay.fight_and_proceed()
     replay.phase()  # 剩余历史为 0-A-C 和 0-B-C-E。
     replay.fight_and_proceed()
+    assert metadata.nodes['E'].enemy_formations
+    assert metadata.nodes['F'].enemy_formations
     assert metadata.nodes['E'].enemy_formations[1] == metadata.nodes['F'].enemy_formations[1]
     estimate = replay.phase(enemy=_enemy(metadata, 'E', 1))
     assert set(estimate.node_weights) == {'E', 'F'}
@@ -228,14 +233,14 @@ def test_7_4_battle_loop_can_visit_b_again() -> None:
     replay = Replay.create(metadata)
     for name in ('B', 'E', 'D'):
         estimate = replay.phase(enemy=_enemy(metadata, name), decision_node=name)
-        assert max(estimate.node_weights, key=estimate.node_weights.get) == name
+        assert max(estimate.node_weights, key=estimate.node_weights.__getitem__) == name
         if name == 'D':
             replay.action('detour', 'D')
         else:
             replay.fight_and_proceed(name)
     estimate = replay.phase(enemy=_enemy(metadata, 'B'), decision_node='D')
     assert estimate.best_route == ('0', 'B', 'E', 'D', 'B')
-    assert max(estimate.node_weights, key=estimate.node_weights.get) == 'B'
+    assert max(estimate.node_weights, key=estimate.node_weights.__getitem__) == 'B'
     assert estimate.node_weights['B'] > replay.tracker.profile.ambiguity_threshold
     assert not estimate.ambiguous
 
@@ -314,7 +319,7 @@ def test_sparse_motion_follows_bent_blank_route_instead_of_endpoint_chord() -> N
     assert bend.target_weights['C'] > bend.target_weights['D'] > 0
     assert set(bend.node_weights) == {'0->B', 'B->C', '0->D'}
     after_gap = tracker.observe(FusionObservation('motion', 4.0, frame_id=2, position=(0.6, 0.6)))
-    assert max(after_gap.node_weights, key=after_gap.node_weights.get) == 'B->C'
+    assert max(after_gap.node_weights, key=after_gap.node_weights.__getitem__) == 'B->C'
     assert after_gap.target_weights['C'] > after_gap.target_weights['D'] > 0
     assert all(state['stage'] == 'NAVIGATING' for state in after_gap.state_weights)
     assert 'C' not in after_gap.node_weights  # 预测目的点不代表已经发生新遭遇。

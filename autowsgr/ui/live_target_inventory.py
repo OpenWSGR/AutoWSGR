@@ -51,7 +51,7 @@ class TargetStatFallback(Protocol):
 
 
 class TargetMaxResolver(Protocol):
-    def __call__(self, ship_id: int) -> ShipStats | None: ...
+    def __call__(self, ship_id: int, /) -> ShipStats | None: ...
 
 
 class TargetScrollInput(Protocol):

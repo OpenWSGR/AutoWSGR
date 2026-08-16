@@ -18,12 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version-file: .python-version
 
       - name: Extract version
         id: version
         run: |
-          VERSION=$(uv run python -c "exec(open('autowsgr/__init__.py').read()); print(__version__)")
+          VERSION=$(uv run --frozen python -c "exec(open('autowsgr/__init__.py').read()); print(__version__)")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 

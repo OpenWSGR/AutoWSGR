@@ -225,10 +225,14 @@ class IntensifyResult:
     inventory_after: MaterialInventoryObservation
 
 
-class IntensifyRecognitionPort(Protocol):
-    """Replaceable source of semantic observations; no recognition method is prescribed."""
+class IntensifyStateReader(Protocol):
+    """UI controls only need to verify the current page."""
 
     def state(self) -> IntensifyUiState: ...
+
+
+class IntensifyRecognitionPort(IntensifyStateReader, Protocol):
+    """Replaceable source of semantic observations; no recognition method is prescribed."""
 
     def home(self) -> IntensifyHomeObservation: ...
 
@@ -291,7 +295,7 @@ class VerifiedIntensifyControl:
     def __init__(
         self,
         ctrl: object,
-        recognition: IntensifyRecognitionPort,
+        recognition: IntensifyStateReader,
         target_operator: SelectionOperator,
         material_operator: SelectionOperator,
         confirmation_coordinates: ConfirmationCoordinates,

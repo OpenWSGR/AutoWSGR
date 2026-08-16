@@ -31,7 +31,7 @@ from autowsgr.vision.ocr import (
 
 # 仅在类型检查时导入运行逻辑不需要的类型。
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     import numpy as np
 
@@ -105,6 +105,19 @@ class FleetSnapshot:
 class FleetDetectMixin(BaseBattlePreparation):
     """提供准备页舰队 OCR 检测能力。"""
 
+    if TYPE_CHECKING:
+
+        def _recognize_fleet_ship_types(
+            self,
+            screen: np.ndarray,
+            slots: Collection[int] | None = None,
+        ) -> dict[int, ShipType | None]: ...
+        def _recognize_fleet_levels(
+            self,
+            screen: np.ndarray,
+            slots: Collection[int] | None = None,
+        ) -> dict[int, int | None]: ...
+
     # 从剩余目标舰名中查找唯一的最近匹配。
     @staticmethod
     def _match_context_ship_name(
@@ -144,8 +157,11 @@ class FleetDetectMixin(BaseBattlePreparation):
         y2 = int(_NAME_STRIP_Y2 * h)
         strip = screen[y1:y2, :]
 
+        ocr = self._preferred_ocr
+        if ocr is None:
+            raise RuntimeError('识别舰队需要 OCR 引擎')
         results = sorted(
-            self._preferred_ocr.recognize(strip),
+            ocr.recognize(strip),
             key=lambda result: (
                 (result.bbox[0] + result.bbox[2]) / 2 if result.bbox is not None else float('inf')
             ),

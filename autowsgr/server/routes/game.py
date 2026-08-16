@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 
 from autowsgr.infra.logger import get_logger
 from autowsgr.server.device_lease import exclusive_device_operation
+from autowsgr.server.main import get_context
 from autowsgr.server.schemas import ApiResponse
 from autowsgr.server.serializers import (
     serialize_build_queue,
@@ -15,8 +16,6 @@ from autowsgr.server.serializers import (
     serialize_fleet,
     serialize_resources,
 )
-
-from ..main import get_context
 
 
 _log = get_logger('server')

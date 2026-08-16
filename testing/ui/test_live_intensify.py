@@ -2,7 +2,6 @@ import os
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import cv2
 import numpy as np
 import pytest
 
@@ -17,6 +16,8 @@ from autowsgr.ui.live_intensify import (
 )
 from autowsgr.vision.ocr import OCRResult
 
+from testing.images import read_rgb
+
 
 _ROOT = Path(os.environ.get('AUTOWSGR_LIVE_FIXTURE_ROOT', 'testing/fixtures/live-intensify'))
 
@@ -25,7 +26,7 @@ def _fixture(name: str) -> np.ndarray:
     path = _ROOT / name
     if not path.exists():
         pytest.skip(f'live intensify fixture unavailable: {path}')
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    return read_rgb(path)
 
 
 def test_target_selector_predicate_excludes_material_selector() -> None:

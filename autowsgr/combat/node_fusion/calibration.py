@@ -97,7 +97,7 @@ def _slot_mismatches(
             # 变体分歧或空槽没有唯一真值，不可核对。
             continue
         true_ship = next(iter(expected))
-        if true_ship not in SHIP_TYPES:
+        if true_ship is None or true_ship not in SHIP_TYPES:
             continue
         if raw_slots is None:
             continue
@@ -164,7 +164,8 @@ def recognition_mismatches(
         best = max(weights, key=weights.get) if weights else None
         node = tracker.map_data.nodes.get(best)
         if (
-            best == '0'
+            best is None
+            or best == '0'
             or node is None
             or node.silent
             or weights[best] < REFERENCE_THRESHOLD

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, call
 
 import pytest
@@ -13,12 +14,16 @@ from autowsgr.ops import startup
 from autowsgr.types import PageName
 
 
+if TYPE_CHECKING:
+    from autowsgr.context import GameContext
+
+
 _TODAY = date(2026, 8, 8)
 
 
-def _make_ctx(*, handled_on: date | None = None) -> SimpleNamespace:
+def _make_ctx(*, handled_on: date | None = None) -> GameContext:
     """构造浮层处理所需的最小游戏上下文。"""
-    return SimpleNamespace(ctrl=MagicMock(), daily_overlay_date=handled_on)
+    return cast('GameContext', SimpleNamespace(ctrl=MagicMock(), daily_overlay_date=handled_on))
 
 
 def _freeze_today(monkeypatch: pytest.MonkeyPatch) -> None:

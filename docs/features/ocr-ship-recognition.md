@@ -307,10 +307,9 @@ git diff --check upstream/main...HEAD
 | PR 全部变更文件的 pre-commit | 全部 hooks 通过 |
 | `git diff --check` | 通过 |
 
-Windows 工作树中的 `.claude/skills` 和 `CLAUDE.md` 是符号链接。全仓 pre-commit 的
-`end-of-file-fixer` 会把它们当普通指针文件并错误添加换行，因此全仓执行后恢复了这两个
-文件，再对本 PR 的全部变更文件运行相同 hooks；Ruff、格式化、codespell、大文件检查及
-其他 hooks 均通过。这两个符号链接未包含在本 PR 差异中。
+当时在 Windows 工作树运行全仓 pre-commit 时，`end-of-file-fixer` 给两个符号链接的
+指针文件添加了换行。恢复这两个文件后，对该 PR 的全部变更文件重跑了相同的 hooks，
+检查均通过。该 PR 未修改符号链接。
 
 ## 10. 结论与限制
 

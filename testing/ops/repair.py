@@ -17,9 +17,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 try:
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            reconfigure(encoding='utf-8', errors='replace')
 except Exception:  # noqa: S110
     pass
 from loguru import logger
@@ -51,12 +52,12 @@ def main() -> None:
     try:
         ctx = launch_for_test(serial, log_dir=Path('logs/e2e/repair'))
         ctrl = ctx.ctrl
-        logger.info(f'已连接: {ctrl.serial}')
-        print(f'  [OK] 已连接: {ctrl.serial}')
+        logger.info(f'已连接: {ctx.config.emulator.serial}')
+        print(f'  [OK] 已连接: {ctx.config.emulator.serial}')
 
         from autowsgr.ops.repair import repair_in_bath
 
-        repair_in_bath(ctrl)
+        repair_in_bath(ctx)
         logger.info('repair_in_bath() 已执行')
         print('  [OK] repair_in_bath() 已执行')
     except Exception as exc:

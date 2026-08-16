@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import cv2
@@ -18,9 +19,19 @@ from autowsgr.ui.decisive import map_controller as module
 from autowsgr.ui.decisive.map_controller import DecisiveMapController
 
 
-def make_controller() -> DecisiveMapController:
-    ctx = SimpleNamespace(ctrl=MagicMock(), ocr=None, stop_event=threading.Event())
-    return DecisiveMapController(ctx, DecisiveConfig(chapter=6))
+if TYPE_CHECKING:
+    from autowsgr.context import GameContext
+
+
+class _MockController(DecisiveMapController):
+    _ctrl: MagicMock
+
+
+def make_controller() -> _MockController:
+    ctx = cast(
+        'GameContext', SimpleNamespace(ctrl=MagicMock(), ocr=None, stop_event=threading.Event())
+    )
+    return _MockController(ctx, DecisiveConfig(chapter=6))
 
 
 def map_pixels() -> np.ndarray:
@@ -65,12 +76,13 @@ def test_observation_preserves_frame_crop_raw_result_and_timings(
     assert observation.node_label == 'J'
     assert observation.failure is None
     assert observation.locate_seconds >= 0
+    assert observation.native_seconds is not None
     assert observation.native_seconds >= 0
     dll.recognize_map.assert_called_once()
     np.testing.assert_array_equal(observation.crop, dll.recognize_map.call_args.args[0])
     assert np.shares_memory(observation.crop, frame.image)
     with pytest.raises(FrozenInstanceError):
-        observation.node_label = 'A'
+        observation.node_label = 'A'  # ty: ignore[invalid-assignment]  # 验证不可变性
     controller._ctrl.capture_frame.assert_not_called()
 
 
@@ -101,6 +113,7 @@ def test_observation_clamps_crop_to_real_frame_edges(
     monkeypatch.setattr(module, 'get_api_dll', lambda: dll)
     observation = make_controller().observe_node(CapturedFrame(pixels, 1, 1.0))
     assert observation.crop_bounds == bounds
+    assert observation.crop is not None
     assert observation.crop.shape == (720, bounds[2] - bounds[0], 3)
 
 
@@ -129,9 +142,11 @@ def test_native_error_is_observable_and_public_wrapper_still_returns_none(
     frame = CapturedFrame(map_pixels(), 1, 1.0)
     observation = controller.observe_node(frame)
     assert observation.failure == 'native_error'
+    assert observation.error
     assert 'native unavailable' in observation.error
     assert observation.node_label is None
     assert observation.raw_node is None
+    assert observation.native_seconds is not None
     assert observation.native_seconds >= 0
     assert controller.recognize_node(frame) is None
     assert dll.recognize_map.call_count == 2

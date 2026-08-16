@@ -43,7 +43,7 @@ class NamedPortraitMatcher:
     def __init__(self, root: str | Path) -> None:
         self._root = Path(root)
         self._records = self._load_records()
-        self._sift = cv2.SIFT_create()
+        self._sift = cv2.SIFT.create()
         self._matcher = cv2.BFMatcher(cv2.NORM_L2)
         self._descriptor_cache: dict[Path, tuple[int, np.ndarray | None]] = {}
 

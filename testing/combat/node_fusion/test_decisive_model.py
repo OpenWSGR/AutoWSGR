@@ -33,9 +33,11 @@ def _map() -> TrackingMap:
 
 
 def _enemy(name: str) -> EnemyObservation:
+    variants = _map().nodes[name].enemy_formations
+    assert variants
     return EnemyObservation(
         raw_slots=(),
-        ships=_map().nodes[name].enemy_formations[0].ships,
+        ships=variants[0].ships,
         formation=None,
         formation_text='',
         formation_confidence=None,
@@ -81,7 +83,7 @@ def test_resume_preserves_all_candidates_and_can_correct_initial_wrong_label() -
     assert first.current_node == 'A'
     assert first.node_weights['B'] > 0
     estimate = _phase(tracker, 'SPOT_ENEMY_SUCCESS', enemies=_enemy('B'), encounter_id='first')
-    assert max(estimate.node_weights, key=estimate.node_weights.get) == 'B'
+    assert max(estimate.node_weights, key=estimate.node_weights.__getitem__) == 'B'
     assert estimate.revisions
     _complete(tracker, 'first')
     estimate = _phase(tracker, encounter_id='second')
@@ -243,7 +245,9 @@ def test_unknown_expected_formation_is_not_a_mismatch() -> None:
     metadata = _map()
     tracker = FusionTracker(metadata, dynamics='decisive')
     for name in metadata.nodes:
-        assert metadata.nodes[name].enemy_formations[0].formation is None
+        variants = metadata.nodes[name].enemy_formations
+        assert variants
+        assert variants[0].formation is None
     only_formation = replace(_enemy('A'), ships=(None,) * 6, formation=3)
     result = _phase(tracker, 'SPOT_ENEMY_SUCCESS', enemies=only_formation)
     assert result.node_weights == pytest.approx(dict.fromkeys('ABC', 1 / 3))

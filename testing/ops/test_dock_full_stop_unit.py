@@ -8,18 +8,27 @@
 from __future__ import annotations
 
 import types
+from typing import TYPE_CHECKING, cast
 
 from autowsgr.combat import CombatResult
 from autowsgr.scheduler.triggers import NormalFightPlan, NormalFightTrigger
 from autowsgr.types import ConditionFlag
 
 
-def _ctx() -> types.SimpleNamespace:
+if TYPE_CHECKING:
+    from autowsgr.context import GameContext
+    from autowsgr.scheduler.scheduler import TaskScheduler
+
+
+def _ctx() -> GameContext:
     """最小 ctx 替身: 未启用 stop_max_* 上限时短路到 _has_plan, 不触碰其它字段。"""
-    return types.SimpleNamespace(
-        dropped_ship_count=0,
-        dropped_loot_count=0,
-        quick_repair_used=0,
+    return cast(
+        'GameContext',
+        types.SimpleNamespace(
+            dropped_ship_count=0,
+            dropped_loot_count=0,
+            quick_repair_used=0,
+        ),
     )
 
 
@@ -172,7 +181,7 @@ def test_register_normal_fight_defaults_stop_dock_full():
 
     with mock.patch.object(nf_mod, 'get_normal_fight_plan', return_value=plan):
         sched = _FakeScheduler()
-        _register_normal_fight(sched, cfg)  # type: ignore[arg-type]
+        _register_normal_fight(cast('TaskScheduler', sched), cfg)
 
     trigger = sched._triggers[-1]
     assert isinstance(trigger, NormalFightTrigger)

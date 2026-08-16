@@ -990,8 +990,10 @@ class TestParse:
             'B': {'position': [0.5, 0.6], 'next': 'ABC'},  # 字符串不得逐字符拆分
         }
         data = MapNodeData._parse(raw)
-        assert data.get('A').next_nodes == []
-        assert data.get('B').next_nodes == []
+        for name in ('A', 'B'):
+            node = data.get(name)
+            assert node is not None
+            assert node.next_nodes == []
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

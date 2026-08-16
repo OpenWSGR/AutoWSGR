@@ -125,7 +125,7 @@ def recognize_fleet_options(
     cost_img = cost_roi.crop(screen)
     cost_results = ocr.recognize(cost_img, allowlist='0123456789xX')
     # cost_results 按bbox[0]从小到大排序 保证顺序正确
-    cost_results.sort(key=lambda x: x.bbox[0])
+    cost_results.sort(key=lambda x: x.bbox[0] if x.bbox is not None else 0)
 
     costs: list[int] = []
     for r in cost_results:

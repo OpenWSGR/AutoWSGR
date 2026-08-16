@@ -349,15 +349,12 @@ class FleetPlanningMixin(FleetRuleMixin):
     ) -> list[int]:
         """主选目标优先，其余目标按逻辑槽位顺序处理。"""
         slots = [slot for slot, option in enumerate(assigned) if option is not None]
-        return sorted(
-            slots,
-            key=lambda slot: (
-                selectors[slot] is None
-                or selectors[slot].primary is None
-                or assigned[slot] != selectors[slot].primary,
-                slot,
-            ),
-        )
+
+        def order(slot: int) -> tuple[bool, int]:
+            rule = selectors[slot]
+            return rule is None or rule.primary is None or assigned[slot] != rule.primary, slot
+
+        return sorted(slots, key=order)
 
     @classmethod
     def _replacement_slot(

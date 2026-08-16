@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -18,6 +18,7 @@ from autowsgr.combat import CombatMode, CombatPlan, CombatResult
 from autowsgr.combat.fleet import (
     FleetSelectionSource,
     FleetSlotRule,
+    ResolvedFleetSelection,
     ShipSelector,
     exact_fleet_rules,
     resolve_fleet_selection,
@@ -31,8 +32,10 @@ from autowsgr.ui.battle.fleet_change._detect import FleetSnapshot
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from autowsgr.context import GameContext
 
-def _make_ctx() -> SimpleNamespace:
+
+def _make_ctx() -> GameContext:
     """构造满足 NormalFightRunner.__init__ 的最小 ctx mock。
 
     构造期仅访问 ``ctx.ctrl`` (存引用) 与 ``ctx.config`` 的两个拆船字段,
@@ -40,7 +43,7 @@ def _make_ctx() -> SimpleNamespace:
     """
 
     cfg = SimpleNamespace(dock_full_destroy=False, destroy_ship_types=None)
-    return SimpleNamespace(ctrl=None, config=cfg)
+    return cast('GameContext', SimpleNamespace(ctrl=None, config=cfg))
 
 
 class TestFleetChangeResult:
@@ -260,7 +263,7 @@ class TestFleetSelectionCallChain:
         self,
         monkeypatch: pytest.MonkeyPatch,
         plan: CombatPlan,
-    ) -> tuple[object, _BattlePreparationPage]:
+    ) -> tuple[ResolvedFleetSelection, _BattlePreparationPage]:
         selection = resolve_fleet_selection(plan)
         page = _BattlePreparationPage()
         monkeypatch.setattr(
@@ -334,12 +337,15 @@ class TestFleetSelectionCallChain:
 
         ctrl = MagicMock()
         ctrl.screenshot.return_value = np.zeros((100, 100, 3), dtype=np.uint8)
-        ctx = SimpleNamespace(
-            ctrl=ctrl,
-            config=SimpleNamespace(dock_full_destroy=False, destroy_ship_types=None),
-            ocr=MagicMock(),
-            sync_before_combat=MagicMock(),
-            sync_after_combat=MagicMock(),
+        ctx = cast(
+            'GameContext',
+            SimpleNamespace(
+                ctrl=ctrl,
+                config=SimpleNamespace(dock_full_destroy=False, destroy_ship_types=None),
+                ocr=MagicMock(),
+                sync_before_combat=MagicMock(),
+                sync_after_combat=MagicMock(),
+            ),
         )
         page = BattlePreparationPage(ctx)
         monkeypatch.setattr(normal_fight_module, 'BattlePreparationPage', lambda _ctx: page)
@@ -391,7 +397,7 @@ class TestFleetSelectionCallChain:
 
         runner.run()
 
-        page.start_battle.assert_called_once()
+        cast('MagicMock', page.start_battle).assert_called_once()
 
 
 class TestEventNormalMerge:
@@ -466,7 +472,7 @@ class TestDockFullDialogRoute:
     @staticmethod
     def _make_runner(*, dock_full_destroy: bool = True) -> NormalFightRunner:
         cfg = SimpleNamespace(dock_full_destroy=dock_full_destroy, destroy_ship_types=None)
-        ctx = SimpleNamespace(ctrl=None, config=cfg)
+        ctx = cast('GameContext', SimpleNamespace(ctrl=None, config=cfg))
         plan = CombatPlan.from_dict({'chapter': 2, 'map': 1})
         return NormalFightRunner(ctx, plan, resolve_fleet_selection(plan))
 
@@ -556,11 +562,14 @@ class TestSkipCheckLifecycle:
     @staticmethod
     def _make_runner() -> NormalFightRunner:
         cfg = SimpleNamespace(dock_full_destroy=False, destroy_ship_types=None)
-        ctx = SimpleNamespace(
-            ctrl=None,
-            config=cfg,
-            sync_before_combat=MagicMock(),
-            sync_after_combat=MagicMock(),
+        ctx = cast(
+            'GameContext',
+            SimpleNamespace(
+                ctrl=None,
+                config=cfg,
+                sync_before_combat=MagicMock(),
+                sync_after_combat=MagicMock(),
+            ),
         )
         plan = CombatPlan.from_dict({'chapter': 'H', 'map': 5})
         return NormalFightRunner(ctx, plan, resolve_fleet_selection(plan))

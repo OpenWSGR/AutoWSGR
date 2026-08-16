@@ -89,7 +89,7 @@ class TestOCRConfig:
         assert config.ship_name_corrections == {'误识别': '胡德'}
 
     def test_ship_name_corrections_skip_non_mapping(self):
-        config = OCRConfig(ship_name_corrections=['误识别', '胡德'])  # type: ignore[arg-type]
+        config = OCRConfig(ship_name_corrections=['误识别', '胡德'])
 
         assert config.ship_name_corrections == {}
 
@@ -340,7 +340,7 @@ class TestConfigCompat:
     def test_detect_non_dict_returns_empty(self):
         from autowsgr.infra.config_compat import detect_legacy_user_config
 
-        assert detect_legacy_user_config(None) == []  # type: ignore[arg-type]
+        assert detect_legacy_user_config(None) == []
 
     # ── migrate_raw_config (原地转换, 无副作用) ──
 
@@ -383,7 +383,7 @@ class TestConfigCompat:
     def test_non_dict_passthrough(self):
         from autowsgr.infra.config_compat import migrate_raw_config
 
-        assert migrate_raw_config(None) is None  # type: ignore[arg-type]
+        assert migrate_raw_config(None) is None
 
     def test_legacy_emulator_fields_migrated(self):
         """classic 平铺 emulator_type/start_cmd/name → 嵌套 emulator 块, 值透传。"""
@@ -585,7 +585,7 @@ class TestPlanCompat:
     def test_non_dict_passthrough(self):
         from autowsgr.infra.config_compat import migrate_plan_dict
 
-        assert migrate_plan_dict(None) is None  # type: ignore[arg-type]
+        assert migrate_plan_dict(None) is None
 
     def test_from_yaml_crashes_on_legacy_fleet(self, tmp_yaml: Callable[[str, str], Path]):
         """CombatPlan.from_yaml 检测到 classic 前导空 fleet → 崩溃提示迁移。"""

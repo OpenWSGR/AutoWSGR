@@ -297,7 +297,9 @@ class DecisiveMapController:
         )
         started = time.perf_counter()
         try:
-            raw = get_api_dll().recognize_map(observation.crop)
+            crop = observation.crop
+            assert crop is not None
+            raw = get_api_dll().recognize_map(crop)
         except Exception as exc:
             _log.warning('[地图控制器] DLL 节点识别异常', exc_info=True)
             return replace(
@@ -383,6 +385,7 @@ class DecisiveMapController:
         """OCR 识别战备舰队获取界面的可选项。"""
         if screen is None:
             screen = self.wait_for_fleet_overlay_stable()
+        assert self._ocr is not None
         return _fleet_ocr.recognize_fleet_options(
             self._ocr,
             screen,
@@ -417,6 +420,7 @@ class DecisiveMapController:
         """读取战备舰队最后一张卡的名称，用于首节点判定修正。"""
         if screen is None:
             screen = self._ctrl.screenshot()
+        assert self._ocr is not None
         return _fleet_ocr.detect_last_offer_name(self._ocr, screen)
 
     def buy_fleet_option(self, click_position: tuple[float, float]) -> None:
@@ -482,6 +486,7 @@ class DecisiveMapController:
 
     def use_skill(self) -> list[str]:
         """在地图页使用一次副官技能并返回识别到的舰船。"""
+        assert self._ocr is not None
         return _fleet_ocr.use_skill(self._ctrl, self._ocr)
 
     def check_fleet(
@@ -539,6 +544,7 @@ class DecisiveMapController:
             time.sleep(0.3)  # 等待选船列表内容稳定
             ship_list_screen = self._ctrl.screenshot()
 
+        assert self._ocr is not None
         available = _recognize_ships(self._ocr, ship_list_screen)
         _log.debug('[地图控制器] 选船列表识别结果: {}', sorted(available))
 
@@ -694,8 +700,9 @@ class DecisiveMapController:
         from autowsgr.infra.logger import save_image
 
         try:
+            log_dir = self._ctx.config.log.dir
             path = save_image(
-                screen, 'decisive-clear-error', Path(self._ctx.config.log.dir) / 'images'
+                screen, 'decisive-clear-error', Path(log_dir) / 'images' if log_dir else None
             )
             _log.error('[地图控制器] {}；现场={}', reason, path)
         except Exception as exc:
@@ -758,8 +765,12 @@ class DecisiveMapController:
                     last_drop = None
                 elif self._has_reward_drop(screen):
                     try:
-                        drop = recognize_ship_drop(screen, ocr=self._ocr)
-                        if drop.ship_name and drop.ship_name != last_drop:
+                        drop = (
+                            recognize_ship_drop(screen, ocr=self._ocr)
+                            if self._ocr is not None
+                            else None
+                        )
+                        if drop and drop.ship_name and drop.ship_name != last_drop:
                             collected.append(drop.ship_name)
                             last_drop = drop.ship_name
                     except Exception as exc:

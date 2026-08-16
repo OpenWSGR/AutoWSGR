@@ -44,8 +44,10 @@ from autowsgr.vision import ImageChecker
 
 if TYPE_CHECKING:
     from autowsgr.combat.node_fusion.enemy import EnemyObservation
+    from autowsgr.combat.node_fusion.integration import TrackingSession
     from autowsgr.combat.recognizer import CombatRecognizer
     from autowsgr.emulator import AndroidController
+    from autowsgr.emulator.frame import CapturedFrame
     from autowsgr.vision import OCREngine
 
 
@@ -101,6 +103,26 @@ class PhaseHandlersMixin:
     _recognizer: CombatRecognizer
     _node_count: int
     _formation_by_rule: Formation | None
+
+    if TYPE_CHECKING:
+        _tracking: TrackingSession | None
+
+        def _tracking_phase(
+            self,
+            phase: CombatPhase,
+            *,
+            frame: CapturedFrame | None = None,
+            enemies: EnemyObservation | None = None,
+        ) -> None: ...
+        def _tracking_action(
+            self,
+            action: str,
+            *,
+            clicked: bool | None = None,
+            page_left: bool | None = None,
+            timestamp: float | None = None,
+        ) -> None: ...
+        def _tracking_enemy_observation(self, mode: str) -> EnemyObservation | None: ...
 
     def _make_decision(self, phase: CombatPhase) -> ConditionFlag:
         """根据当前状态做出决策并执行操作。
@@ -614,7 +636,7 @@ class PhaseHandlersMixin:
 
     def _handle_get_ship(self) -> ConditionFlag:
         """处理获取舰船。"""
-        ship_name = get_ship_drop(self._device, self._ocr)
+        ship_name = get_ship_drop(self._device, self._ocr) if self._ocr is not None else None
         if ship_name:
             _log.info('[Combat] 获得舰船: {}', ship_name)
 

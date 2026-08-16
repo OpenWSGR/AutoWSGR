@@ -456,7 +456,7 @@ def test_smoothing_never_rewrites_raw_observations() -> None:
     assert asdict(first) == original
     assert asdict(tracker.observations[0]) == original
     with pytest.raises(FrozenInstanceError):
-        first.decision_node = 'A'
+        first.decision_node = 'A'  # ty: ignore[invalid-assignment]  # 验证不可变性
 
 
 def test_travel_timing_can_be_disabled_for_unverified_modes() -> None:

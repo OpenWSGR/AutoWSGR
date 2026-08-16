@@ -118,6 +118,9 @@ def check_apk(apk: Path, game: GameAPP) -> None:
 
 def install_game(device: AdbDevice, game: GameAPP, apk: Path | None) -> None:
     """限已选设备，安装后以安卓包管理器的结果为准。"""
+    serial = device.serial
+    if serial is None or not serial.strip():
+        raise SystemExit('无法确认目标设备的 ADB 序列号，已取消安装。')
     with tempfile.TemporaryDirectory() as directory:
         if apk is None:
             if game != GameAPP.official:
@@ -126,7 +129,7 @@ def install_game(device: AdbDevice, game: GameAPP, apk: Path | None) -> None:
             download_official(apk)
         check_apk(apk, game)
         subprocess.run(  # noqa: S603
-            [adb_path(), '-s', device.serial, 'install', str(apk.resolve())],
+            [adb_path(), '-s', serial, 'install', str(apk.resolve())],
             check=True,
             timeout=900,
         )

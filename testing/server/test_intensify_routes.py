@@ -206,6 +206,7 @@ def test_intensify_preview_is_device_free_and_explicitly_non_executable() -> Non
         device_operation_lease.release(token)
 
     assert response.success is True
+    assert response.data is not None
     assert response.data == {
         **_policy().model_dump(),
         'executable': False,

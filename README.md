@@ -19,6 +19,8 @@
 
 查看 [用户文档](docs/usage/README.md)，选择 [让 Agent 一键配置](docs/usage/usage_quickstart.md#让-agent-一键配置)、[Windows 图形界面](docs/usage/usage_quickstart.md#使用-windows-图形界面) 或 [手动安装](docs/usage/usage_quickstart.md#准备环境)。
 
+源码版支持 Python 3.12、3.13 和 3.14，uv 默认使用 3.12。
+
 ## 参与开发
 
 欢迎有一定 Python 基础的同学加入开发，共同完善这个项目。
@@ -27,9 +29,7 @@
 
 如果您有好的想法，也可以提出 Issue 或加社群讨论。一些经过讨论确定需要实现的任务在 [Projects](https://github.com/orgs/OpenWSGR/projects/2) 中有列出，你可以从中选择能力之内的项目着手贡献。
 
-开发前请阅读 [贡献指南](.github/CONTRIBUTING.md)，使用仓库源码和 `uv sync` 配置开发环境。架构说明和专题记录见 [文档索引](docs/README.md)。
-
-本项目使用 [Lunar](https://github.com/0xWelt/Lunar) 进行代码自动审查，所有 PR 都有概率触发 AI 的评论。
+开发前请阅读 [贡献指南](.github/CONTRIBUTING.md)，使用仓库源码和 `uv sync --extra dev` 配置开发环境。架构说明和专题记录见 [文档索引](docs/README.md)。
 
 ## 贡献者
 

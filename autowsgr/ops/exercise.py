@@ -140,7 +140,8 @@ class ExerciseOnceRunner(ExerciseRunner):
     远征等高优先级任务插队。
     """
 
-    def run(self) -> CombatResult:  # type: ignore[override]
+    # 单场调度返回一场结果，父类返回批次列表。
+    def run(self) -> CombatResult:  # ty: ignore[incompatible-method-override]
         """挑战下一个可用对手; 无对手返回 ``SKIP_FIGHT``。"""
         self._enter_exercise_page()
         rivals_status = MapPage(self._ctx).get_exercise_rival_status()

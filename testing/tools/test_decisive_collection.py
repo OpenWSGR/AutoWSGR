@@ -9,6 +9,7 @@ from dataclasses import asdict, replace
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
 
 import cv2
@@ -31,17 +32,22 @@ from autowsgr.ops.decisive.tracking import DecisiveTrackingSession
 from autowsgr.types import ConditionFlag, DecisiveEntryStatus, DecisivePhase, Formation, OSType
 from autowsgr.ui.decisive.map_controller import DecisiveMapController
 
+from testing.images import read_rgb
 from tools.decisive.collect import CollectionController, RecordingCombatEngine, main, parse_args
 from tools.decisive.recording import FileStopEvent, RecordingDevice, SampleArchive
 from tools.decisive.replay_collection import convert_collection
 
 
-def _user_config(**kwargs: object) -> UserConfig:
+if TYPE_CHECKING:
+    from autowsgr.context import GameContext
+
+
+def _user_config(**kwargs: Any) -> UserConfig:
     """固定环境的 UserConfig 工厂, 避免 os_type/emulator 默认值依赖宿主平台。"""
     return UserConfig(
         emulator=EmulatorConfig(serial='127.0.0.1:5555', path='/tmp/emulator'),
         os_type=OSType.linux,
-        **kwargs,  # type: ignore[arg-type]
+        **kwargs,
     )
 
 
@@ -66,14 +72,14 @@ def test_only_completed_combat_reaches_node_result(
     flag: ConditionFlag, stopped: bool, expected: DecisivePhase
 ) -> None:
     controller = DecisiveController.__new__(DecisiveController)
-    controller._ctx = SimpleNamespace(stop_event=threading.Event())
+    controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
     if stopped:
         controller._ctx.stop_event.set()
     controller._state = DecisiveState(stage=1, node='J', phase=DecisivePhase.IN_COMBAT)
     controller._tracking = DecisiveTrackingSession(6, 1)
     controller._tracking.map_ready(CapturedFrame(np.zeros((2, 2, 3), dtype=np.uint8), 1, 1.0), 'J')
     controller._ensure_tracking = MagicMock(return_value=controller._tracking)
-    controller._logic = SimpleNamespace(
+    controller._logic = MagicMock(
         get_formation=lambda _node: Formation.double_column, is_key_point=lambda _node: True
     )
     controller._run_combat = MagicMock(return_value=CombatResult(flag=flag))
@@ -85,7 +91,7 @@ def test_only_completed_combat_reaches_node_result(
 
 def test_stop_before_node_result_does_not_increment() -> None:
     controller = DecisiveController.__new__(DecisiveController)
-    controller._ctx = SimpleNamespace(stop_event=threading.Event())
+    controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
     controller._ctx.stop_event.set()
     controller._state = DecisiveState(stage=1, node='J', phase=DecisivePhase.NODE_RESULT)
     controller._tracking = None
@@ -96,7 +102,7 @@ def test_stop_before_node_result_does_not_increment() -> None:
 
 def test_finished_without_clear_is_not_success() -> None:
     controller = DecisiveController.__new__(DecisiveController)
-    controller._ctx = SimpleNamespace(stop_event=threading.Event())
+    controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
     controller._state = DecisiveState(phase=DecisivePhase.FINISHED)
     controller._tracking = None
     assert controller._main_loop() == DecisiveResult.ERROR
@@ -106,10 +112,10 @@ def test_enemy_uses_matched_frame_and_reuses_native_result(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     archive = SampleArchive(tmp_path)
-    ctx = SimpleNamespace(ctrl=MagicMock(), ocr=None)
+    ctx = cast('GameContext', SimpleNamespace(ctrl=MagicMock(), ocr=None))
     engine = RecordingCombatEngine(ctx, archive)
     frame = CapturedFrame(np.zeros((54, 96, 3), dtype=np.uint8), 41, 12.5)
-    engine._recognizer = SimpleNamespace(last_match=frame, capture_frame=MagicMock())
+    engine._recognizer = MagicMock(last_match=frame, capture_frame=MagicMock())
     evidence = EnemyObservation(
         raw_slots=('Airfield', 'BB', 'DD', 'BB', 'BC', 'AV'),
         ships=('机场', '战列', '驱逐', '战列', '战巡', '航战'),
@@ -128,22 +134,27 @@ def test_enemy_uses_matched_frame_and_reuses_native_result(
     assert counts['Airfield'] == 1
     assert formation == '复纵阵'
     engine._recognizer.capture_frame.assert_not_called()
-    ctx.ctrl.screenshot.assert_not_called()
+    cast('MagicMock', ctx.ctrl).screenshot.assert_not_called()
     row = json.loads((tmp_path / 'observations.jsonl').read_text(encoding='utf-8'))
     assert row['frame_sequence'] == 41
     assert row['observation']['ships'][0] == '机场'
 
 
-def _collection_controller() -> CollectionController:
-    controller = CollectionController.__new__(CollectionController)
+class _MockController(CollectionController):
+    _ctrl: MagicMock
+    _battle_page: MagicMock
+
+
+def _collection_controller() -> _MockController:
+    controller = _MockController.__new__(_MockController)
     controller._state = DecisiveState(stage=1, node='A')
-    controller._ctx = SimpleNamespace(stop_event=threading.Event())
+    controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
     controller._ctrl = MagicMock()
     controller._config = DecisiveConfig()
     controller._ocr = None
     controller._map = MagicMock()
     controller._battle_page = MagicMock()
-    controller.archive = SimpleNamespace(context={}, record=MagicMock())
+    controller.archive = MagicMock(context={}, record=MagicMock())
     controller.round_number = 1
     controller._tracking = None
     controller._known_start_stage = None
@@ -192,11 +203,14 @@ def collector_after_battle(
         return CapturedFrame(_map_pixels(), next(sequences), time.monotonic())
 
     config = DecisiveConfig(chapter=6)
-    ctx = SimpleNamespace(
-        ctrl=SimpleNamespace(capture_frame=capture, screenshot=lambda: capture().image),
-        ocr=None,
-        config=_user_config(decisive_battle=config),
-        stop_event=threading.Event(),
+    ctx = cast(
+        'GameContext',
+        SimpleNamespace(
+            ctrl=SimpleNamespace(capture_frame=capture, screenshot=lambda: capture().image),
+            ocr=None,
+            config=_user_config(decisive_battle=config),
+            stop_event=threading.Event(),
+        ),
     )
     archive = SampleArchive(tmp_path / 'collection')
     controller = CollectionController(ctx, config, archive)
@@ -211,6 +225,7 @@ def collector_after_battle(
     controller._record('combat_start', snapshot=False)
     frame = capture()
     session = controller._tracking
+    assert session is not None
     session.publish(
         FusionObservation(
             'phase',
@@ -305,7 +320,7 @@ def test_recording_preserves_committed_completion_on_interruption(
             return frame
 
         controller._ctrl.capture_frame = capture_and_stop
-        controller._map.detect_decisive_phase = lambda _image: None
+        controller._map.detect_decisive_phase = MagicMock(return_value=None)
     else:
         controller._POST_COMBAT_TIMEOUT = 0.0
     if interruption == 'timeout':
@@ -324,7 +339,7 @@ def test_recorded_terminal_completion_has_no_false_label_conflict(
     collector_after_battle: CollectionController,
 ) -> None:
     controller = collector_after_battle
-    controller._map.is_stage_clear = lambda _image: True
+    controller._map.is_stage_clear = MagicMock(return_value=True)
     controller._handle_node_result()
     assert controller.state.phase == DecisivePhase.STAGE_CLEAR
     rows = [
@@ -341,7 +356,9 @@ def test_recorded_terminal_completion_has_no_false_label_conflict(
 def test_current_map_start_does_not_navigate_or_reset() -> None:
     controller = _collection_controller()
     controller._record = MagicMock()
-    controller._map.detect_decisive_phase.return_value = DecisivePhase.PREPARE_COMBAT
+    cast(
+        'MagicMock', controller._map
+    ).detect_decisive_phase.return_value = DecisivePhase.PREPARE_COMBAT
     controller._main_loop = MagicMock(return_value=DecisiveResult.CHAPTER_CLEAR)
     controller._prepare_entry_state = MagicMock()
     assert controller.run_current_map(1, 'A') == DecisiveResult.CHAPTER_CLEAR
@@ -358,7 +375,9 @@ def test_current_map_only_confirmed_a_sets_known_start(node: str | None) -> None
     controller = _collection_controller()
     controller._record = MagicMock()
     controller._main_loop = MagicMock(return_value=DecisiveResult.STOPPED)
-    controller._map.detect_decisive_phase.return_value = DecisivePhase.PREPARE_COMBAT
+    cast(
+        'MagicMock', controller._map
+    ).detect_decisive_phase.return_value = DecisivePhase.PREPARE_COMBAT
     controller.run_current_map(1, node)
     assert controller._known_start_stage is None
     assert controller._label_node == node
@@ -369,7 +388,7 @@ def test_first_round_navigates_from_home_without_claiming_map_label(
 ) -> None:
     controller = _collection_controller()
     controller._record = MagicMock()
-    controller._map.detect_decisive_phase.return_value = None
+    cast('MagicMock', controller._map).detect_decisive_phase.return_value = None
     controller._main_loop = MagicMock(return_value=DecisiveResult.STOPPED)
     controller._prepare_entry_state = MagicMock()
     monkeypatch.setattr(
@@ -390,7 +409,10 @@ def test_recovery_from_preparation_returns_to_existing_map_without_reset(
     controller._record = MagicMock()
     controller._main_loop = MagicMock(return_value=DecisiveResult.STOPPED)
     controller._prepare_entry_state = MagicMock()
-    controller._map.detect_decisive_phase.side_effect = [None, DecisivePhase.PREPARE_COMBAT]
+    cast('MagicMock', controller._map).detect_decisive_phase.side_effect = [
+        None,
+        DecisivePhase.PREPARE_COMBAT,
+    ]
     monkeypatch.setattr(
         'tools.decisive.collect.BattlePreparationPage.is_current_page', lambda _screen: True
     )
@@ -413,7 +435,7 @@ def test_preparation_recovery_failure_does_not_fall_back_to_global_navigation(
     controller = _collection_controller()
     controller._record = MagicMock()
     controller._prepare_entry_state = MagicMock()
-    controller._map.detect_decisive_phase.return_value = None
+    cast('MagicMock', controller._map).detect_decisive_phase.return_value = None
     monkeypatch.setattr(
         'tools.decisive.collect.BattlePreparationPage.is_current_page', lambda _screen: True
     )
@@ -433,7 +455,7 @@ def test_stop_before_preparation_recovery_prevents_back_click(
 ) -> None:
     controller = _collection_controller()
     controller._record = MagicMock()
-    controller._map.detect_decisive_phase.return_value = None
+    cast('MagicMock', controller._map).detect_decisive_phase.return_value = None
 
     def matched_and_stopped(_screen: object) -> bool:
         controller._ctx.stop_event.set()
@@ -507,7 +529,7 @@ def test_controller_archive_uses_live_session_prediction() -> None:
     controller = _collection_controller()
     controller._set_label('A', 1, 'user_confirmed_start')
     controller._state.node = 'J'
-    controller._tracking = SimpleNamespace(current_node='B', encounter_id='first', log_path=None)
+    controller._tracking = MagicMock(current_node='B', encounter_id='first', log_path=None)
     controller._record('combat_end', snapshot=False)
     assert controller.archive.context['predicted_node'] == 'B'
     assert controller.archive.context['label_node'] == 'A'
@@ -525,9 +547,11 @@ def test_collector_does_not_duplicate_production_fleet_scan(
     controller._ensure_tracking = MagicMock(return_value=controller._tracking)
     controller._observe_map_ready = MagicMock()
     controller._sync_ship_states = MagicMock()
-    controller._map.detect_decisive_phase.return_value = DecisivePhase.PREPARE_COMBAT
-    controller._map.is_skill_used.return_value = True
-    controller._map.check_fleet.return_value = (
+    cast(
+        'MagicMock', controller._map
+    ).detect_decisive_phase.return_value = DecisivePhase.PREPARE_COMBAT
+    cast('MagicMock', controller._map).is_skill_used.return_value = True
+    cast('MagicMock', controller._map).check_fleet.return_value = (
         ['芝加哥', None, None, None, None, None],
         {},
         {'芝加哥'},
@@ -535,7 +559,7 @@ def test_collector_does_not_duplicate_production_fleet_scan(
     controller._logic = DecisiveLogic(controller._config, controller._state)
     monkeypatch.setattr('autowsgr.ops.decisive.handlers.time.sleep', lambda _seconds: None)
     controller._handle_prepare_combat()
-    controller._map.check_fleet.assert_called_once()
+    cast('MagicMock', controller._map).check_fleet.assert_called_once()
     assert not controller._inventory_refresh_required
 
 
@@ -544,9 +568,7 @@ def test_reset_then_next_stage_preserves_confirmed_a_and_new_session(
 ) -> None:
     controller = _collection_controller()
     controller.round_number = 2
-    controller._ctx.config = SimpleNamespace(
-        log=SimpleNamespace(dir=None, node_fusion_replay=False)
-    )
+    controller._ctx.config = MagicMock(log=SimpleNamespace(dir=None, node_fusion_replay=False))
     controller._record = MagicMock()
     controller._allow_reset = True
     controller._inventory_refresh_required = True
@@ -563,9 +585,11 @@ def test_reset_then_next_stage_preserves_confirmed_a_and_new_session(
     assert controller.label_source == 'confirmed_chapter_reset'
     assert controller._inventory_refresh_required
     first = controller._ensure_tracking()
+    assert first.tracker is not None
+    assert first.encounter_id is not None
     assert first.tracker.initial == {'A': 1.0}
     controller._sampled_encounters.add(first.encounter_id)
-    controller._map.confirm_stage_clear.return_value = []
+    cast('MagicMock', controller._map).confirm_stage_clear.return_value = []
     monkeypatch.setattr(
         'tools.decisive.collect.ImageChecker.find_any', lambda *_args, **_kwargs: object()
     )
@@ -591,10 +615,12 @@ def test_phase_archive_overrides_stale_controller_prediction(
 ) -> None:
     archive = SampleArchive(tmp_path)
     archive.context.update(predicted_node='J', encounter_id='old')
-    engine = RecordingCombatEngine(SimpleNamespace(ctrl=MagicMock(), ocr=None), archive)
+    engine = RecordingCombatEngine(
+        cast('GameContext', SimpleNamespace(ctrl=MagicMock(), ocr=None)), archive
+    )
     engine._node = 'B'
-    engine._tracking = SimpleNamespace(encounter_id='active')
-    engine._recognizer = SimpleNamespace(last_match=None)
+    engine._tracking = MagicMock(encounter_id='active')
+    engine._recognizer = MagicMock(last_match=None)
     monkeypatch.setattr(
         CombatEngine, '_make_decision', lambda _self, _phase: ConditionFlag.FIGHT_CONTINUE
     )
@@ -613,6 +639,7 @@ def test_labels_advance_once_only_after_session_commits(label: str | None) -> No
     controller._state.node = 'J'
     controller._sync_completed_label()
     assert controller._label_node == label
+    assert controller._battle_encounter_id is not None
     controller._tracking.complete_encounter(controller._battle_encounter_id)
     controller._sync_completed_label()
     controller._sync_completed_label()
@@ -625,6 +652,7 @@ def test_stop_preserves_already_committed_completion_label() -> None:
     controller._set_label('A', 1, 'user_confirmed_start')
     controller._tracking = DecisiveTrackingSession(6, 1, known_start=True)
     controller._battle_encounter_id = controller._tracking.encounter_id
+    assert controller._battle_encounter_id is not None
     controller._tracking.complete_encounter(controller._battle_encounter_id)
     controller._ctx.stop_event.set()
     controller._sync_completed_label()
@@ -648,6 +676,8 @@ def test_completion_archive_uses_accepted_event_before_later_ignored_attempt(
         'A',
     )
     monkeypatch.setattr(time, 'monotonic', lambda: 2.0)
+    assert controller._battle_encounter_id is not None
+    assert session.tracker is not None
     session.complete_encounter(controller._battle_encounter_id)
     completion = session.tracker.observations[-1]
     session.publish(replace(completion, timestamp=3.0))
@@ -671,10 +701,12 @@ def test_recording_engine_publishes_same_enemy_object_before_decision(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     archive = SampleArchive(tmp_path)
-    engine = RecordingCombatEngine(SimpleNamespace(ctrl=MagicMock(), ocr=None), archive)
+    engine = RecordingCombatEngine(
+        cast('GameContext', SimpleNamespace(ctrl=MagicMock(), ocr=None)), archive
+    )
     engine._tracking = DecisiveTrackingSession(6, 1, known_start=True)
     frame = CapturedFrame(np.zeros((54, 96, 3), dtype=np.uint8), 41, 12.5)
-    engine._recognizer = SimpleNamespace(last_match=frame, capture_frame=MagicMock())
+    engine._recognizer = MagicMock(last_match=frame, capture_frame=MagicMock())
     evidence = EnemyObservation(
         raw_slots=('CL', 'CL', 'NO', 'NO', 'NO', 'NO'),
         ships=('轻巡', '轻巡', None, None, None, None),
@@ -688,6 +720,7 @@ def test_recording_engine_publishes_same_enemy_object_before_decision(
     monkeypatch.setattr('tools.decisive.collect.observe_enemy', observe)
     engine._collect_spot_evidence()
     observe.assert_called_once()
+    assert engine._tracking.tracker is not None
     assert engine._tracking.tracker.observations[-1].enemies is evidence
     assert engine._node == 'A'
     engine._recognizer.capture_frame.assert_not_called()
@@ -745,8 +778,9 @@ def test_map_sampling_uses_supplied_frame_once_per_encounter(
     assert sample['raw_node'] == 'J'
     assert sample['used_for_tracking'] == (not known_start)
     assert sample['crop_bounds'] == [461, 0, 514, 720]
-    crop = cv2.cvtColor(cv2.imread(str(tmp_path / sample['crop'])), cv2.COLOR_BGR2RGB)
+    crop = read_rgb(tmp_path / sample['crop'])
     np.testing.assert_array_equal(crop, native.recognize_map.call_args.args[0])
+    assert controller._tracking.tracker is not None
     assert controller._tracking.tracker.observations[0].node_label == (None if known_start else 'J')
 
 
@@ -825,6 +859,7 @@ def test_collection_samples_again_only_for_requested_new_frame_or_new_encounter(
     controller._observe_map_ready(second)
     assert native.recognize_map.call_count == 2
     old_encounter = session.encounter_id
+    assert old_encounter is not None
     session.complete_encounter(old_encounter)
     controller._observe_map_ready(CapturedFrame(_map_pixels(), None, time.monotonic()))
     assert native.recognize_map.call_count == 3
@@ -850,6 +885,7 @@ def test_shared_observation_leaves_stage_membership_validation_to_session(
     native.recognize_map.return_value = 'Z-extra'
     monkeypatch.setattr('autowsgr.ui.decisive.map_controller.get_api_dll', lambda: native)
     controller._observe_map_ready(CapturedFrame(_map_pixels(), 51, 20.0))
+    assert controller._tracking.tracker is not None
     observation = controller._tracking.tracker.observations[-1]
     assert observation.node_label is None
     rows = [
@@ -937,15 +973,15 @@ def test_reward_resume_keeps_production_clear_contract_and_next_a(
 ) -> None:
     controller = _collection_controller()
     controller._record = MagicMock()
-    controller._ctx.config = SimpleNamespace(
-        log=SimpleNamespace(dir=None, node_fusion_replay=False)
-    )
-    controller._map.confirm_stage_clear.return_value = []
+    controller._ctx.config = MagicMock(log=SimpleNamespace(dir=None, node_fusion_replay=False))
+    cast('MagicMock', controller._map).confirm_stage_clear.return_value = []
     controller._main_loop = MagicMock(return_value=DecisiveResult.STOPPED)
     confirmation = MagicMock(return_value=object())
     monkeypatch.setattr('tools.decisive.collect.ImageChecker.find_any', confirmation)
     controller.run_stage_clear(1)
-    controller._map.confirm_stage_clear.assert_called_once_with(resume_rewards=True)
+    cast('MagicMock', controller._map).confirm_stage_clear.assert_called_once_with(
+        resume_rewards=True
+    )
     # 恢复奖励时不等待初始通关确认按钮，唯一模板检查是结算后入口。
     confirmation.assert_called_once()
     assert controller._known_start_stage == 2
@@ -954,6 +990,7 @@ def test_reward_resume_keeps_production_clear_contract_and_next_a(
     assert controller._tracking is None
     controller._state.stage = 2
     session = controller._ensure_tracking()
+    assert session.tracker is not None
     assert session.tracker.initial == {'A': 1.0}
 
 
@@ -968,9 +1005,12 @@ def test_stop_before_reward_resume_never_calls_settlement() -> None:
 def test_reward_resume_dispatches_fifty_remaining_battles_without_extra_round(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    ctx = SimpleNamespace(
-        ctrl=MagicMock(),
-        config=_user_config(decisive_battle=DecisiveConfig(chapter=6)),
+    ctx = cast(
+        'GameContext',
+        SimpleNamespace(
+            ctrl=MagicMock(),
+            config=_user_config(decisive_battle=DecisiveConfig(chapter=6)),
+        ),
     )
     controller = MagicMock()
     controller.run_stage_clear.return_value = DecisiveResult.CHAPTER_CLEAR
@@ -1011,7 +1051,7 @@ def test_first_round_dispatch_respects_explicit_entry_resume(
     from_entry: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     config = _user_config(decisive_battle=DecisiveConfig(chapter=6))
-    ctx = SimpleNamespace(ctrl=MagicMock(), config=config)
+    ctx = cast('GameContext', SimpleNamespace(ctrl=MagicMock(), config=config))
     controller = MagicMock()
     controller.run.return_value = DecisiveResult.CHAPTER_CLEAR
     controller.run_current_map.return_value = DecisiveResult.CHAPTER_CLEAR

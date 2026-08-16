@@ -174,7 +174,7 @@ def _migrate_delay(data: dict[str, Any]) -> None:
         return
     raw = data.pop('delay')
     try:
-        delay = float(raw)  # type: ignore[arg-type]
+        delay = float(raw)
     except (TypeError, ValueError):
         _log.warning(
             '[compat] delay={!r} 无法解析为数值, 已忽略; '

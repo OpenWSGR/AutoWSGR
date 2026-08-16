@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -30,6 +30,8 @@ from autowsgr.types import ConditionFlag, DecisivePhase, Formation
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from autowsgr.context import GameContext
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +81,7 @@ def test_known_a_skips_sampling_advances_once_and_replays(
     assert not session.sample_node_label
     session.map_ready(frame(1))
     encounter = session.encounter_id
+    assert encounter is not None
     session.phase(CombatPhase.RESULT, frame(2), 'A')
     monkeypatch.setattr(tracking_module.time, 'monotonic', lambda: 3.0)
     assert session.complete_encounter(encounter)
@@ -97,11 +100,14 @@ def test_completion_query_and_duplicate_survive_disabled_session(
     session = DecisiveTrackingSession(6, 1, known_start=True)
     session.phase(CombatPhase.RESULT, frame(1), 'A')
     encounter = session.encounter_id
+    assert encounter is not None
     monkeypatch.setattr(tracking_module.time, 'monotonic', lambda: 2.0)
     assert session.complete_encounter(encounter)
     model = session.tracker
+    assert model is not None
     completion = model.observations[-1]
     session.publish(replace(completion, timestamp=3.0))
+    assert session.estimate is not None
     assert session.estimate.ignored == 'duplicate encounter completion'
     assert session.completed_encounter(encounter) is completion
 
@@ -119,12 +125,14 @@ def test_decisive_ignored_observation_does_not_restore_action_cleared_node() -> 
     session.phase(CombatPhase.RESULT, frame(1), 'A')
     session.action('retreat', CombatPhase.RESULT, 'A', clicked=True, timestamp=2.0)
     assert session.current_node == '0'
+    assert session.estimate is not None
     assert session.estimate.current_node == 'A'
 
     session.publish(
         FusionObservation('action', 2.0, action='retreat', clicked=True, phase='RESULT')
     )
 
+    assert session.estimate is not None
     assert session.estimate.ignored == 'duplicate action event'
     assert session.current_node == '0'
     session.phase(CombatPhase.FORMATION, frame(3), '0')
@@ -134,6 +142,7 @@ def test_decisive_ignored_observation_does_not_restore_action_cleared_node() -> 
 def test_unknown_resume_enemy_corrects_bad_initial_label(monkeypatch: pytest.MonkeyPatch) -> None:
     session = DecisiveTrackingSession(6, 1)
     assert session.sample_node_label
+    assert session.estimate is not None
     assert set(session.estimate.node_weights) == set('ABC')
     session.map_ready(frame(1), 'A')
     evidence = EnemyObservation(
@@ -146,9 +155,11 @@ def test_unknown_resume_enemy_corrects_bad_initial_label(monkeypatch: pytest.Mon
         detour_score=None,
     )
     session.phase(CombatPhase.SPOT_ENEMY_SUCCESS, frame(2), session.current_node, evidence)
-    assert max(session.estimate.node_weights, key=session.estimate.node_weights.get) == 'B'
+    assert session.estimate is not None
+    assert max(session.estimate.node_weights, key=session.estimate.node_weights.__getitem__) == 'B'
     assert session.current_node == '0'  # 冲突时保留歧义，不冒充确定定位。
     monkeypatch.setattr(tracking_module.time, 'monotonic', lambda: 3.0)
+    assert session.encounter_id is not None
     session.complete_encounter(session.encounter_id)
     session.map_ready(frame(4))
     session.phase(
@@ -170,8 +181,10 @@ def test_unknown_resume_enemy_corrects_bad_initial_label(monkeypatch: pytest.Mon
 
 def test_sampling_hysteresis_preserves_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
     session = DecisiveTrackingSession(6, 1)
+    assert session.tracker is not None
     original = session.tracker.observe
     for confidence, expected in ((0.96, False), (0.9, False), (0.79, True), (0.9, True)):
+        assert session.estimate is not None
         value = replace(
             session.estimate,
             node_weights={'A': confidence, 'B': 1 - confidence},
@@ -187,7 +200,7 @@ def test_sampling_hysteresis_preserves_candidates(monkeypatch: pytest.MonkeyPatc
 def test_engine_borrows_session_and_does_not_close_it(monkeypatch: pytest.MonkeyPatch) -> None:
     session = DecisiveTrackingSession(6, 1, known_start=True)
     session.finish = MagicMock()
-    engine = CombatEngine(SimpleNamespace(ctrl=MagicMock(), ocr=MagicMock()))
+    engine = CombatEngine(cast('GameContext', SimpleNamespace(ctrl=MagicMock(), ocr=MagicMock())))
     monkeypatch.setattr(engine, '_step', lambda: ConditionFlag.FIGHT_END)
     result = engine.fight(CombatPlan(mode=CombatMode.DECISIVE), [], tracking_session=session)
     assert result.flag == ConditionFlag.OPERATION_SUCCESS
@@ -198,7 +211,7 @@ def test_engine_borrows_session_and_does_not_close_it(monkeypatch: pytest.Monkey
 
 def test_ambiguous_tactics_use_fallback_and_same_tactics_can_proceed() -> None:
     session = DecisiveTrackingSession(6, 1)
-    engine = CombatEngine(SimpleNamespace(ctrl=MagicMock(), ocr=MagicMock()))
+    engine = CombatEngine(cast('GameContext', SimpleNamespace(ctrl=MagicMock(), ocr=MagicMock())))
     fallback = NodeDecision(formation=Formation.double_column, night=True)
     selected = NodeDecision(formation=Formation.single_column, night=False)
     engine._plan = CombatPlan(
@@ -220,6 +233,7 @@ def test_ignored_completion_keeps_local_encounter(monkeypatch: pytest.MonkeyPatc
     session = DecisiveTrackingSession(6, 1, known_start=True)
     session.map_ready(frame(10))
     encounter = session.encounter_id
+    assert encounter is not None
     monkeypatch.setattr(tracking_module.time, 'monotonic', lambda: 3.0)
     with pytest.raises(RuntimeError, match='completed decisive encounter'):
         session.complete_encounter(encounter)
@@ -236,7 +250,7 @@ def test_controller_waits_for_page_and_submits_one_step(
     session.phase(CombatPhase.RESULT, frame(2), session.current_node)
     monkeypatch.setattr(tracking_module.time, 'monotonic', lambda: 3.0)
     controller = DecisiveController.__new__(DecisiveController)
-    controller._ctx = SimpleNamespace(stop_event=threading.Event())
+    controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
     controller._ctrl = MagicMock()
     controller._ctrl.capture_frame.return_value = frame(4)
     controller._state = DecisiveState(chapter=6, stage=1, node=session.current_node)
@@ -249,8 +263,10 @@ def test_controller_waits_for_page_and_submits_one_step(
     controller._handle_node_result()
     expected = DecisivePhase.STAGE_CLEAR if real_clear else DecisivePhase.CHOOSE_FLEET
     assert controller.state.phase == expected
+    assert session.tracker is not None
     assert sum(obs.action == 'encounter_complete' for obs in session.tracker.observations) == 1
     if real_clear:
+        assert session.estimate is not None
         assert session.estimate.node_weights == {'C': 1.0}
         controller._map.confirm_stage_clear.return_value = []
         controller._handle_stage_clear()
@@ -258,5 +274,6 @@ def test_controller_waits_for_page_and_submits_one_step(
         assert controller._known_start_stage == 2
         assert controller.state.node == 'A'
     else:
+        assert session.estimate is not None
         assert session.estimate.node_weights['B'] > 0
         assert not any(row['stage'] == 'TERMINAL_PENDING' for row in session.estimate.state_weights)

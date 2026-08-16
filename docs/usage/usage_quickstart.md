@@ -22,14 +22,21 @@ Windows 10/11 x64 用户可从独立项目的 [稳定版发布页](https://githu
 ## 准备环境
 
 1. 在 Windows 或 macOS 上安装安卓模拟器和战舰少女 R。建议将安卓画面设为横屏 16:9（如 1280×720），开启 ADB 调试，手动登录并停在游戏主界面。
-2. 安装 [Git](https://git-scm.com/downloads) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。本仓库支持 Python 3.12 和 3.13，下面由 uv 准备 3.12。
-3. 在 PowerShell 或终端中执行以下命令。后续命令都从仓库根目录（能看到 `pyproject.toml` 和 `examples`）运行。
+2. 安装 [Git](https://git-scm.com/downloads) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。源码支持 Python 3.12、3.13 和 3.14，uv 默认准备 3.12，无需手动升级 Python。
+3. 打开 PowerShell 或终端。进入仓库后，后续命令都在仓库根目录（能看到 `pyproject.toml` 和 `examples`）运行。
+
+如需沿用 Python 3.13 或 3.14，每次打开终端后先设置 `UV_PYTHON`，以免 uv 按[仓库默认版本](../../.python-version)重建环境。以下以 3.14 为例，使用 3.13 时替换版本号即可。
+
+- PowerShell 运行 `$env:UV_PYTHON = "3.14"`。
+- macOS 或 WSL 运行 `export UV_PYTHON=3.14`。
+
+首次安装时运行以下命令。
 
 ```sh
 git clone https://github.com/OpenWSGR/AutoWSGR.git
 cd AutoWSGR
-uv sync --python 3.12
-uv run python examples/auto_daily.py --help
+uv sync --locked
+uv run --locked python examples/auto_daily.py --help
 ```
 
 看到参数列表就说明脚本可以加载。这一步不会连接游戏。
@@ -85,10 +92,12 @@ uv run python examples/auto_daily.py --config local.yaml
 
 ```sh
 git pull --ff-only
-uv sync
+uv sync --locked
 ```
 
-更新后对照 [配置定义](../../autowsgr/infra/config.py) 检查改动。只升级 PyPI 包不会更新另行下载的示例。若只需安装发布版库，可在独立的 Python 3.12 或 3.13 虚拟环境中执行 `python -m pip install -U autowsgr`。
+更新后对照 [配置定义](../../autowsgr/infra/config.py) 检查改动。开发者按[贡献指南](../../.github/CONTRIBUTING.md#开发设置-development-setup)同步开发依赖。
+
+若只需安装发布版库，请按 [PyPI](https://pypi.org/project/autowsgr/) 上所选版本的 Python 要求，在独立虚拟环境中运行 `uv pip install -U autowsgr`。升级发布版库不会更新另行下载的示例。
 
 若提示检测到 classic 旧版格式，先用 [迁移工具](../../tools/migrate_config.py) 预览。把路径改成实际文件和目录。省略某个输入参数时，工具会查找当前目录的 `usersettings.yaml` 或 `plans/`，请核对预览列出的输入。
 

@@ -12,22 +12,28 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+          python-version: ${{ matrix.python }}
+      # pytest and its plugins are in the dev extra. A fresh `uv run` only
+      # installs the default dependencies, then fails with `Failed to spawn: pytest`.
       - name: Run tests with coverage
-        run: uv run pytest -n auto --cov=autowsgr --cov-report=xml --cov-report=term-missing --junitxml=junit.xml
+        run: uv run --extra dev --frozen pytest --cov-report=xml --junitxml=junit.xml
       - name: Upload coverage to Codecov
+        if: matrix.python == '3.12'
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           slug: OpenWSGR/AutoWSGR
       - name: Upload test results to Codecov
-        if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@v7
+        if: ${{ !cancelled() && matrix.python == '3.12' }}
+        uses: codecov/test-results-action@v1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          slug: OpenWSGR/AutoWSGR
-          report_type: test_results

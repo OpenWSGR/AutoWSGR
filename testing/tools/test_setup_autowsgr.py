@@ -101,6 +101,7 @@ def test_skip_installed_and_preserve_config(device: Mock, monkeypatch: pytest.Mo
     assert cfg.account.game_app == GameAPP.xiaomi
     assert cfg.emulator.serial == ARGS[1]
     assert cfg.dock_full_mode == 0
+    assert cfg.daily_automation is not None
     assert cfg.daily_automation.auto_expedition
     assert not cfg.daily_automation.auto_normal_fight
     original = path.read_bytes() + b'# personal settings\n'
@@ -174,6 +175,18 @@ def test_no_target_no_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit):
         setup.main(['--serial', '', '--emulator', 'MuMu', '--install'])
     client.device.assert_not_called()
+
+
+@pytest.mark.parametrize('serial', [None, '', '  '])
+def test_no_download_without_device_serial(
+    device: Mock, monkeypatch: pytest.MonkeyPatch, serial: str | None
+) -> None:
+    device.serial = serial
+    download = Mock()
+    monkeypatch.setattr(setup, 'download_official', download)
+    with pytest.raises(SystemExit, match='ADB 序列号'):
+        setup.install_game(device, GameAPP.official, None)
+    download.assert_not_called()
 
 
 def test_invalid_manifest(tmp_path: Path) -> None:

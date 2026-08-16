@@ -98,7 +98,9 @@ def test_real_classic_map_without_start_or_routes_can_locate_one_fresh_frame() -
     assert '0' not in metadata.nodes
     assert not metadata.capabilities['topology']
     tracker = FusionTracker(metadata, FusionProfile(min_travel_seconds=None))
-    moving = _motion(tracker, 1.0, metadata.nodes['D'].position)
+    position = metadata.nodes['D'].position
+    assert position is not None
+    moving = _motion(tracker, 1.0, position)
     assert moving.current_node is None
     assert moving.diagnostics['ray']['available'] is False
     arrived = _phase(tracker, 2.0)
@@ -132,7 +134,9 @@ def test_unknown_types_can_cross_multiple_real_edges_without_inventing_silent_no
     assert arrived.current_node == 'D'
     assert all(node.node_type is None for node in tracker.map_data.nodes.values())
     for source, destination in zip(arrived.best_route, arrived.best_route[1:], strict=False):
-        assert destination in tracker.map_data.nodes[source].next_nodes
+        successors = tracker.map_data.nodes[source].next_nodes
+        assert successors
+        assert destination in successors
 
 
 def test_new_encounter_without_new_motion_does_not_reuse_previous_ship_position() -> None:
@@ -180,7 +184,7 @@ def test_weak_early_winner_does_not_remove_other_legal_branch() -> None:
     )
     _motion(tracker, 1.0, (0.2, 0.21))
     initial = _phase(tracker, 2.0)
-    assert max(initial.node_weights, key=initial.node_weights.get) == 'A'
+    assert max(initial.node_weights, key=initial.node_weights.__getitem__) == 'A'
     assert initial.node_weights.get('B', 0) > 0
     _proceed(tracker, 3.0)
     _motion(tracker, 4.0, (0.85, 0.9))
@@ -206,7 +210,9 @@ def test_coordinate_route_cycle_can_return_to_previous_encounter() -> None:
     )
     for index, node in enumerate(('A', 'B', 'A')):
         start = 1.0 + index * 3
-        _motion(tracker, start, tracker.map_data.nodes[node].position)
+        position = tracker.map_data.nodes[node].position
+        assert position is not None
+        _motion(tracker, start, position)
         arrived = _phase(tracker, start + 1)
         assert arrived.current_node == node
         if index < 2:

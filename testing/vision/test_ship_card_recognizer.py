@@ -468,7 +468,7 @@ def test_wsg_ncc_data_directory_loader_adds_bundled_python_runtime(
     )
     cascade = MagicMock(return_value=MagicMock())
     cascade_module = types.ModuleType('cascade_ncc')
-    cascade_module.CascadeRecognizer = cascade
+    monkeypatch.setattr(cascade_module, 'CascadeRecognizer', cascade, raising=False)
     monkeypatch.setitem(sys.modules, 'cascade_ncc', cascade_module)
     monkeypatch.setattr(sys, 'path', [entry for entry in sys.path if entry != str(python_root)])
 
@@ -493,7 +493,7 @@ def test_wsg_ncc_data_zip_loader_reads_codebook_and_metadata(tmp_path: Path) -> 
     with pytest.MonkeyPatch.context() as monkeypatch:
         cascade = MagicMock(return_value=engine)
         cascade_module = types.ModuleType('cascade_ncc')
-        cascade_module.CascadeRecognizer = cascade
+        monkeypatch.setattr(cascade_module, 'CascadeRecognizer', cascade, raising=False)
         monkeypatch.setitem(sys.modules, 'cascade_ncc', cascade_module)
         WsgNccShipCardRecognizer.from_data_root(
             archive_path,

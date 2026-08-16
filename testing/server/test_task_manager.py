@@ -5,13 +5,17 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from autowsgr.server import task_manager as task_manager_module
 from autowsgr.server.device_lease import DeviceOperationBusyError, DeviceOperationLease
 from autowsgr.server.task_manager import TaskManager, TaskOutcome, TaskStatus
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _wait_until_finished(manager: TaskManager, timeout: float = 1.0) -> None:
@@ -204,7 +208,7 @@ def test_task_owns_device_until_worker_exits() -> None:
         lambda _task: (_ for _ in ()).throw(RuntimeError('crashed')),
     ],
 )
-def test_task_releases_device_after_failure(executor: object) -> None:
+def test_task_releases_device_after_failure(executor: Callable[[object], TaskOutcome]) -> None:
     """Failed outcomes and unexpected exceptions both release ownership."""
     lease = DeviceOperationLease()
     manager = TaskManager(device_lease=lease)
@@ -212,7 +216,7 @@ def test_task_releases_device_after_failure(executor: object) -> None:
     manager.start_task(
         task_type='normal_fight',
         total_rounds=1,
-        executor=executor,  # type: ignore[arg-type]
+        executor=executor,
     )
     assert manager.wait_for_completion(timeout=1) is True
 

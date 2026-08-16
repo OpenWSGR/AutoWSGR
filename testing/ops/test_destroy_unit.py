@@ -7,11 +7,19 @@ destroy_ships)。通过 monkeypatch 拦截导航 / UI 层, 不触发真实 IO。
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
 import pytest
 
+from autowsgr.context import GameContext
 from autowsgr.ops import destroy as destroy_module
 from autowsgr.ops.destroy import CLICK_DOCK_DIALOG_DESTROY
 from autowsgr.types import DestroyShipWorkMode, PageName, ShipType
+
+
+if TYPE_CHECKING:
+    from autowsgr.emulator import AndroidController
+    from autowsgr.infra import UserConfig
 
 
 class _FakeConfig:
@@ -28,10 +36,10 @@ class _FakeConfig:
         self.remove_equipment_mode = remove_eq
 
 
-class _FakeCtx:
+class _FakeCtx(GameContext):
     def __init__(self, cfg: _FakeConfig) -> None:
-        self.config = cfg
-        self.ctrl = None
+        self.config = cast('UserConfig', cfg)
+        self.ctrl = cast('AndroidController', None)
 
 
 @pytest.fixture

@@ -115,7 +115,7 @@ def is_on_main_page(ctrl: AndroidController) -> bool:
     screen = ctrl.screenshot()
     result = MainPage.is_current_page(screen)
     _log.debug('[Startup] 主页面检测: {}', '是' if result else '否')
-    return result
+    return bool(result)
 
 
 def wait_for_game_ui(

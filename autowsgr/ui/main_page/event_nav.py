@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from autowsgr.emulator import AndroidController
-    from autowsgr.vision import ImageTemplate
+    from autowsgr.vision import ImageTemplate, PageMatch
 
 _log = get_logger('ui')
 
@@ -65,7 +65,7 @@ def _get_event_icon_templates() -> list[ImageTemplate]:
 
 def _try_navigate_to_event(
     ctrl: AndroidController,
-    event_checker: Callable[[np.ndarray], bool],
+    event_checker: Callable[[np.ndarray], bool | PageMatch],
     *,
     icon_wait: float = 3.0,
     nav_wait: float = 5.0,
