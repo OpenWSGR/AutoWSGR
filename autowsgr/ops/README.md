@@ -1,117 +1,39 @@
-﻿````markdown
-## 测试计划
+# 操作层测试
 
-### 测试需求
-
-- startup
-- normal_fight
-- campaign
-- decisive
-- exercise
-- expedition
-- build
-- repair
-- destroy
-- cook
-- reward
-
-每个模块只有少量功能，全部做 e2e 测试即可。测试脚本统一放在 `testing/ops/` 下。
-
-| 模块 | 功能 | 状态 |
-|------|------|------|
-| `startup` | 游戏启动与初始化 | ✅ E2E 测试通过 |
-| `normal_fight` | 常规战执行 | ✅ E2E 测试通过 |
-| `campaign` | 战役执行 | ✅ E2E 测试通过 |
-| `expedition` | 远征收取 | ✅ E2E 测试通过 |
-| `decisive` | 决战任务 | ❌ 未做 |
-| `exercise` | 演习对抗 | ✅ E2E 测试通过 |
-| `build` | 建造收取 | ❌ 未做 |
-| `repair` | 修理 | ❌ 部分测试通过 |
-| `destroy` | 解装舰船 | ✅ E2E 测试通过 |
-| `cook` | 舰食制作 | ✅ E2E 测试通过 |
-| `reward` | 任务奖励 | ✅ E2E 测试通过 |
-
----
-
-### startup 测试 ✅
+[离线用例](../../tests/unit/ops/) 验证任务编排、状态变化和异常处理。运行某个模块时可指定测试文件。
 
 ```bash
-python testing/ops/startup.py
-python testing/ops/startup.py 127.0.0.1:16384
+uv run --extra dev --frozen pytest -n0 --no-cov tests/unit/ops/test_normal_fight.py
 ```
 
-### normal_fight 测试 ✅
+## 手动验证
+
+[操作脚本](../../tests/manual/ops/) 会连接设备。运行前确认 `usersettings.yaml`、
+设备序列号、账号、编队和资源。部分脚本启动后直接操作游戏，解装会移除舰船。
+
+从仓库根目录运行，使用 `--help` 查看当前选项。第一个位置参数为可选的设备序列号。
+计划可以传 YAML 路径，也可以传 `autowsgr/data/plan/` 下相应分类的计划名。
 
 ```bash
-python testing/ops/normal_fight.py
-python testing/ops/normal_fight.py 127.0.0.1:16384 3  # 指定设备和次数
-python testing/ops/normal_fight.py --plan examples/plans/normal_fight/7-46SS-all.yaml
+uv run --extra dev --frozen python tests/manual/ops/normal_fight.py --help
+uv run --extra dev --frozen python tests/manual/ops/campaign.py --help
+uv run --extra dev --frozen python tests/manual/ops/scheduler.py --help
 ```
 
-### campaign 测试 ✅
+| 脚本 | 验证内容 | 可选参数示例 |
+|---|---|---|
+| `startup.py` | 重启配置中的游戏并等待有效截图 | `--package` 临时覆盖包名 |
+| `normal_fight.py` | 常规战 | `--plan 7-4周常` |
+| `event_fight.py` | 活动战 | `--plan H5A夜战` |
+| `scheduler.py` | 活动战与定时远征 | `--times 1 --expedition-interval 900` |
+| `campaign.py` | 战役 | 设备号后接战役名和次数 |
+| `decisive_battle.py` | 决战 | `--chapter 6 --times 1` |
+| `exercise.py` | 演习 | `--fleet 1 --rival 3` |
+| `expedition.py` | 收取远征 | |
+| `build.py` | 收取已完成的建造 | |
+| `repair.py` | 浴室修理 | |
+| `destroy.py` | 解装舰船 | `--types` 限定舰种，确认前检查筛选范围 |
+| `cook.py` | 食堂做菜 | 设备号后接菜谱编号 1 到 3 |
+| `reward.py` | 领取任务奖励 | |
 
-```bash
-python testing/ops/campaign.py                              # 困难驱逐 x1
-python testing/ops/campaign.py 127.0.0.1:16384 困难航母 3  # 指定战役和次数
-python testing/ops/campaign.py "" 简单驱逐 2
-```
-
-### expedition 测试 ✅
-
-```bash
-python testing/ops/expedition.py
-python testing/ops/expedition.py 127.0.0.1:16384
-```
-
-### decisive 测试 ❌
-
-未做
-
-### exercise 测试 ✅
-
-```bash
-python testing/ops/exercise.py --fleet 1
-python testing/ops/exercise.py --fleet 1 --rival 3
-```
-
-### build 测试 ❌
-
-```bash
-python testing/ops/build.py
-python testing/ops/build.py 127.0.0.1:16384
-```
-
-### repair 测试 ❌
-
-#### 修复第一艘舰船 ✅
-
-```bash
-python testing/ops/repair.py
-python testing/ops/repair.py 127.0.0.1:16384
-```
-
-#### 按照名称修复舰船 ❌
-
-未做
-
-### destroy 测试 ✅
-
-```bash
-python testing/ops/destroy.py
-python testing/ops/destroy.py 127.0.0.1:16384
-```
-
-### cook 测试 ✅
-
-```bash
-python testing/ops/cook.py
-python testing/ops/cook.py 127.0.0.1:16384 2
-```
-
-### reward 测试 ✅
-
-```bash
-python testing/ops/reward.py
-python testing/ops/reward.py 127.0.0.1:16384
-python testing/ops/reward.py 127.0.0.1:16384 --auto
-```
+页面识别与导航可单独运行 [UI 测试](../../tests/manual/ui/README.md)。

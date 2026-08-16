@@ -6,9 +6,11 @@ log/
 
 # 测试图片包
 test_pkg/
-# Local decisive captures and raw replay samples; keep outside published history.
-/testing/fixtures/decisive-clear/
-/testing/fixtures/decisive-observations/
+# 私有截图和回放样本，包括切换分支后可能残留的旧目录。
+/tests/fixtures/decisive-clear/
+/tests/fixtures/decisive-observations/
+/tests/fixtures/live-intensify/
+/testing/fixtures/
 dev/
 copilot-instructions.md
 

@@ -172,11 +172,11 @@ FastOCR 原图平均 10.47ms/槽，EasyOCR 优化原图平均 14.57ms/槽，Easy
 
 涉及的测试文件：
 
-- `testing/vision/test_ocr.py`
-- `testing/ops/test_launcher_unit.py`
-- `testing/ui/battle_preparation/test_unit.py`
-- `testing/ui/test_choose_ship_page.py`
-- `testing/ui/test_ship_list.py`
+- `tests/unit/vision/test_ocr.py`
+- `tests/unit/scheduler/test_launcher.py`
+- `tests/unit/ui/battle/`
+- `tests/unit/ui/test_choose_ship_page.py`
+- `tests/unit/ui/utils/test_ship_list.py`
 
 ## 6. 模型资源校验
 
@@ -242,8 +242,8 @@ FastOCR 原图平均 10.47ms/槽，EasyOCR 优化原图平均 14.57ms/槽，Easy
 
 一期逻辑测试集中在：
 
-- `testing/ui/battle_preparation/test_unit.py`
-- `testing/ops/test_normal_fight_unit.py`
+- `tests/unit/ui/battle/`
+- `tests/unit/ops/test_normal_fight.py`
 
 覆盖场景包括：
 
@@ -263,7 +263,7 @@ FastOCR 原图平均 10.47ms/槽，EasyOCR 优化原图平均 14.57ms/槽，Easy
 | 检查 | 结果 |
 |---|---|
 | 智能换船聚焦测试 | 160 passed |
-| 全量 `uv run pytest -q` | 845 passed |
+| 全量 `uv run --extra dev --frozen pytest -q` | 845 passed |
 | PR 变更文件 pre-commit | 全部 hooks 通过 |
 | `git diff --check` | 通过 |
 | GitHub Actions `test` / `lint` | 通过 |
@@ -274,27 +274,27 @@ FastOCR 原图平均 10.47ms/槽，EasyOCR 优化原图平均 14.57ms/槽，Easy
 FastOCR 与卡片绑定聚焦测试：
 
 ```powershell
-uv run pytest -q `
-  testing/vision/test_ocr.py `
-  testing/ops/test_launcher_unit.py `
-  testing/ui/battle_preparation/test_unit.py `
-  testing/ui/test_choose_ship_page.py `
-  testing/ui/test_ship_list.py
+uv run --extra dev --frozen pytest -q `
+  tests/unit/vision/test_ocr.py `
+  tests/unit/scheduler/test_launcher.py `
+  tests/unit/ui/battle/ `
+  tests/unit/ui/test_choose_ship_page.py `
+  tests/unit/ui/utils/test_ship_list.py
 ```
 
 智能换船一期聚焦测试：
 
 ```powershell
-uv run pytest -q `
-  testing/ui/battle_preparation/test_unit.py `
-  testing/ops/test_normal_fight_unit.py
+uv run --extra dev --frozen pytest -q `
+  tests/unit/ui/battle/ `
+  tests/unit/ops/test_normal_fight.py
 ```
 
 完整验证：
 
 ```powershell
-uv run pytest -q
-uv run pre-commit run --all-files
+uv run --extra dev --frozen pytest -q
+uv run --extra dev --frozen pre-commit run --all-files
 git diff --check upstream/main...HEAD
 ```
 
@@ -303,7 +303,7 @@ git diff --check upstream/main...HEAD
 | 检查 | 结果 |
 |---|---|
 | 上述 5 个 OCR 聚焦测试文件 | 244 passed |
-| 全量 `uv run pytest -q` | 815 passed |
+| 全量 `uv run --extra dev --frozen pytest -q` | 815 passed |
 | PR 全部变更文件的 pre-commit | 全部 hooks 通过 |
 | `git diff --check` | 通过 |
 

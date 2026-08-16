@@ -41,6 +41,7 @@ dev = [
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",
     "requests>=2.32.5",
+    "httpx2>=2.0.0",
     "beautifulsoup4",
     "apkinspector>=1.4,<2",
     "defusedxml>=0.7.1",
@@ -60,7 +61,7 @@ packages = ["autowsgr"]
 target-version = "py312"
 line-length = 100
 output-format = "full"
-src = ["autowsgr", "testing", "examples", "tools"]
+src = ["autowsgr", "tests", "examples", "tools"]
 
 [tool.ruff.format]
 quote-style = "single"
@@ -170,7 +171,7 @@ extend-safe-fixes = [
 "__init__.py" = [
     "F401",    # unused-import
 ]
-"testing/**" = [
+"tests/**" = [
     "T201",    # print
 ]
 "tools/**" = [
@@ -190,7 +191,7 @@ max-statements = 60
 
 [tool.ruff.lint.isort]
 known-first-party = ["autowsgr"]
-known-local-folder = ["testing", "tools", "examples"]
+known-local-folder = ["tests", "tools", "examples"]
 lines-after-imports = 2
 
 [tool.ruff.lint.flake8-annotations]
@@ -206,7 +207,7 @@ runtime-evaluated-decorators = ["pydantic.validate_call"]
 ban-relative-imports = "parents"
 
 [tool.pytest.ini_options]
-testpaths = ["testing"]
+testpaths = ["tests/unit"]
 timeout = 30
 addopts = "-n auto --import-mode=importlib --cov=autowsgr --cov-report=term-missing --cov-report=html:htmlcov --tb=short --strict-markers"
 markers = [
