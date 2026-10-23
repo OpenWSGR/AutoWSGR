@@ -372,8 +372,8 @@ class StartScreenPage:
     @staticmethod
     def is_current_page(screen) -> bool: ...
 
-    def click_enter(self) -> None:
-        """点击「点击进入」按钮，进入游戏主流程。"""
+    def click_enter(self, *, deadline: float | None = None) -> None:
+        """点击「点击进入」按钮，点击后最多等到指定的单调时钟截止时间。"""
 ```
 
 ---

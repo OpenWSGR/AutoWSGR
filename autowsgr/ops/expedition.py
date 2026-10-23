@@ -34,7 +34,6 @@ def collect_expedition(ctx: GameContext) -> bool:
     """
     _log.info('[OPS] 开始检查远征收取')
     recover_to_main_or_restart(ctx, ctx.config.account.game_app)
-    goto_page(ctx, PageName.MAIN)
     screen = ctx.ctrl.screenshot()
     if not MainPage.has_expedition_ready(screen):
         _log.debug('[OPS] 无远征可收取')

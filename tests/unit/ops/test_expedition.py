@@ -45,7 +45,8 @@ def test_main_and_map_completion_notices_allow_collection(
     page.collect_expedition.return_value = collected
     page_type = MagicMock(wraps=MapPage, return_value=page)
     goto = MagicMock()
-    monkeypatch.setattr(expedition_ops, 'recover_to_main_or_restart', MagicMock())
+    recover = MagicMock()
+    monkeypatch.setattr(expedition_ops, 'recover_to_main_or_restart', recover)
     monkeypatch.setattr(expedition_ops, 'goto_page', goto)
     monkeypatch.setattr(expedition_ops, 'MapPage', page_type)
 
@@ -53,11 +54,8 @@ def test_main_and_map_completion_notices_allow_collection(
 
     page.switch_panel.assert_called_once_with(MapPanel.EXPEDITION)
     page.collect_expedition.assert_called_once_with()
-    assert goto.call_args_list == [
-        call(ctx, PageName.MAIN),
-        call(ctx, PageName.MAP),
-        call(ctx, PageName.MAIN),
-    ]
+    recover.assert_called_once_with(ctx, ctx.config.account.game_app)
+    assert goto.call_args_list == [call(ctx, PageName.MAP), call(ctx, PageName.MAIN)]
 
 
 def test_main_notice_but_map_bonus_does_not_collect(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -68,7 +66,8 @@ def test_main_notice_but_map_bonus_does_not_collect(monkeypatch: pytest.MonkeyPa
     page.collect_expedition.return_value = 1
     page_type = MagicMock(wraps=MapPage, return_value=page)
     goto = MagicMock()
-    monkeypatch.setattr(expedition_ops, 'recover_to_main_or_restart', MagicMock())
+    recover = MagicMock()
+    monkeypatch.setattr(expedition_ops, 'recover_to_main_or_restart', recover)
     monkeypatch.setattr(expedition_ops, 'goto_page', goto)
     monkeypatch.setattr(expedition_ops, 'MapPage', page_type)
 
@@ -76,11 +75,8 @@ def test_main_notice_but_map_bonus_does_not_collect(monkeypatch: pytest.MonkeyPa
 
     page.switch_panel.assert_not_called()
     page.collect_expedition.assert_not_called()
-    assert goto.call_args_list == [
-        call(ctx, PageName.MAIN),
-        call(ctx, PageName.MAP),
-        call(ctx, PageName.MAIN),
-    ]
+    recover.assert_called_once_with(ctx, ctx.config.account.game_app)
+    assert goto.call_args_list == [call(ctx, PageName.MAP), call(ctx, PageName.MAIN)]
 
 
 def test_no_main_notice_does_not_enter_expedition(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,11 +85,13 @@ def test_no_main_notice_does_not_enter_expedition(monkeypatch: pytest.MonkeyPatc
     ctx = GameContext(ctrl=ctrl, config=MagicMock(), ocr=None)
     page_type = MagicMock(wraps=MapPage)
     goto = MagicMock()
-    monkeypatch.setattr(expedition_ops, 'recover_to_main_or_restart', MagicMock())
+    recover = MagicMock()
+    monkeypatch.setattr(expedition_ops, 'recover_to_main_or_restart', recover)
     monkeypatch.setattr(expedition_ops, 'goto_page', goto)
     monkeypatch.setattr(expedition_ops, 'MapPage', page_type)
 
     assert expedition_ops.collect_expedition(ctx) is False
 
     page_type.assert_not_called()
-    goto.assert_called_once_with(ctx, PageName.MAIN)
+    recover.assert_called_once_with(ctx, ctx.config.account.game_app)
+    goto.assert_not_called()

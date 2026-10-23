@@ -147,11 +147,23 @@ DecisiveResult
 |------------------------------------|-----------------------------------|
 | `is_game_running(ctrl, package)`   | 检查游戏进程是否运行                |
 | `is_on_main_page(ctrl)`           | 截图检测是否在主页面                |
-| `wait_for_game_ui(ctrl, timeout)` | 轮询等待游戏 UI 就绪               |
-| `start_game(ctrl, app, package)`  | 启动游戏并等待                     |
-| `go_main_page(ctrl)`              | 导航到主页面                       |
-| `restart_game(ctrl, app)`         | 完整重启周期 (停止→启动→等待)       |
+| `wait_for_game_ui(ctrl, timeout=120, interval=1, allow_start_screen=True)` | 等待启动页或已注册游戏页面，超时返回 `False` |
+| `start_game(ctrl, package)`       | 启动游戏、点击进入并等待游戏内页面   |
+| `go_main_page(ctx)`               | 导航到主页面、清除浮层并确认基础页面 |
+| `restart_game(ctrl, package)`     | 完整重启周期 (停止→启动→等待)       |
+| `recover_to_main_or_restart(ctx, app, timeout=20)` | 尝试登录和回主页，恢复失败后重启一次 |
 | `ensure_game_ready(ctx, app)`     | 确保游戏就绪 (启动+检查+到主页面)   |
+
+`app` 接受 `GameAPP` 渠道或包名字符串，`package` 只接受 Android 包名。
+冷启动和恢复都会检查「点击进入」画面。点击后仅接受已注册的游戏页面（包括带公告或签到的主页），
+避免在标题页误报登录成功。冷启动的加载和登录共用 `startup_timeout`（默认 120 秒）。
+
+已运行的游戏使用恢复流程。加载和登录只等待恢复期限的剩余时间（默认共 20 秒）。
+登录超时或反复导航失败后重启一次，重新计算冷启动期限。重启后仍未进入游戏会抛出
+`TimeoutError`，无法到达主页或清除浮层会抛出 `NavigationError`。
+
+正常返回主页时按日检查浮层，重新登录后当天也会再次检查。处理后需确认已回到无浮层的主页。
+可用 `dismiss_overlays=False` 跳过清理和验证。只需等待游戏内页面时，可直接调用 `start_game`。
 
 ### 页面导航
 

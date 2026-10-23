@@ -8,8 +8,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import ValidationError
 
-from autowsgr.infra import EmulatorConfig, OCRConfig, UserConfig
+from autowsgr.infra import AccountConfig, EmulatorConfig, OCRConfig, UserConfig
 from autowsgr.scheduler.launcher import Launcher
+from autowsgr.types import GameAPP
 from autowsgr.vision import OCREngine
 
 
@@ -104,6 +105,22 @@ def test_invalid_destroy_config_fails_before_connect(
     ):
         launcher.launch()
     connect.assert_not_called()
+
+
+@pytest.mark.parametrize('channel', list(GameAPP))
+def test_connect_follows_configured_channel_display(channel: GameAPP) -> None:
+    config = UserConfig(
+        emulator=EmulatorConfig(serial='test-device', path='test'),
+        account=AccountConfig(game_app=channel),
+    )
+    launcher = Launcher()
+    launcher.set_config(config)
+    with patch('autowsgr.scheduler.launcher.ScrcpyController') as controller:
+        assert launcher.connect() is controller.return_value
+    controller.assert_called_once_with(
+        serial='test-device', config=config.emulator, package_name=channel.package_name
+    )
+    controller.return_value.connect.assert_called_once_with()
 
 
 def test_ctrl_not_connected_raises() -> None:

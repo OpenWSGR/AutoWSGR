@@ -77,9 +77,36 @@ class AndroidController(Protocol):
 ctrl = ScrcpyController(
     serial='emulator-5554',   # ADB serial，可为 None (自动检测)
     config=emulator_config,    # EmulatorConfig
+    package_name='com.huanmeng.zhanjian2',  # 按游戏包名选择显示屏
 )
 ctrl.connect()  # → DeviceInfo(resolution, device_name)
 ```
+
+### MuMu 等多显示屏模拟器
+
+新版 MuMu 可能将游戏放在独立的 Android 显示屏上，而 0 号屏仍显示启动器。
+`Launcher` 会传入账号渠道的游戏包名。控制器先检查游戏进程，再从
+`dumpsys activity activities` 的逐屏活动列表定位游戏，优先使用已恢复的游戏活动。
+进程不存在或逐屏记录中没有该游戏时使用 0 号屏。若查询超时、权限不足或输出无法解析，
+保留上次选择的显示屏，初次连接时使用 0 号屏。
+
+启动应用前会先关闭旧视频与触控连接，避免 MuMu 把新活动放到临时镜像屏。
+启动后和视频流重连时会重新检测，正常截图期间最多每 2 秒检测一次，
+屏幕编号改变时同时重建视频与触控连接。因此无需将某次运行的编号写死。
+
+默认配置使用自动检测，也可为特殊设备手动指定非负的逻辑显示屏编号。
+
+```yaml
+emulator:
+  display_id: null  # 按游戏包名自动检测，0 表示固定使用默认屏
+```
+
+手动编号优先于自动检测。直接使用 `ScrcpyController` 时，在构造函数传入
+`package_name`，或通过 `start_app(package)` 设置跟踪的包名。
+每次启动 scrcpy server 都分配新的 `scid`，视频和触控连接通过同一套接字名
+指向该服务的 `display_id`。重建连接时关闭旧连接、等待解码线程退出并丢弃旧帧。
+若重连或手势执行期间发生换屏，控制器会抛出 `EmulatorConnectionError` 并中止原屏输入。
+调用方需要重新截图确认页面。同屏重连仍按新尺寸重试一次。
 
 ### 连接流程
 

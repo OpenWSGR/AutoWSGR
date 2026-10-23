@@ -34,6 +34,17 @@ Get-Process | Where-Object {
 | `127.0.0.1:62001` | 旧版 MuMu |
 | `127.0.0.1:5555`、`127.0.0.1:5565` | 蓝叠 |
 
+## 游戏所在的显示屏
+
+MuMu 开启后台保活时，同一实例的桌面和游戏可能位于不同的 Android 显示屏。确认目标实例后执行以下只读检查。
+
+1. 在[渠道列表](../../../../autowsgr/types.py)中核对 `account.game_app` 对应的包名。用 `adb -s 序列号 shell pidof 包名` 确认游戏进程存在。
+2. 在 `adb -s 序列号 shell dumpsys activity activities` 输出中，找该包名对应活动所属的 `Display #N`，优先看已恢复的活动。排查时只记录相关屏号和包名，避免公开完整设备记录。
+3. 对照启动日志中的 `display_id`。省略 `emulator.display_id` 或填 `null` 会自动跟踪游戏。若固定了旧编号，先恢复自动选择，再复查同一实例的截图。
+4. 如设备拒绝查询，可用已核实的逻辑屏号手动指定 `emulator.display_id`，其中 `0` 固定主屏。不要填 ADB 端口或物理显示器 ID。重启后逻辑屏号可能变化。
+
+直接构造 `ScrcpyController` 且只传序列号时，初次连接默认使用主屏。要验证自动选屏，使用加载账号配置的 `Launcher.connect()` 或显式传入 `package_name`。
+
 ## 按报错定位故障
 
 | 报错或现象 | 排查和处理 |

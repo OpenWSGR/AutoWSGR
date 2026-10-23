@@ -108,12 +108,15 @@ class StartScreenPage:
 
     # ── 操作动作 ──────────────────────────────────────────────────────────
 
-    def click_enter(self) -> None:
+    def click_enter(self, *, deadline: float | None = None) -> None:
         """点击右下角「点击进入」按钮，进入游戏主流程。
 
         点击坐标为 :data:`CLICK_ENTER` ``(0.9, 0.85)``，点击后等待
-        :data:`_CLICK_SETTLE` 秒让画面稳定，之后可开始检测登录浮层。
+        :data:`_CLICK_SETTLE` 秒让画面稳定。传入单调时钟截止时间时只等剩余时长。
         """
         _log.info('[UI] 点击「点击进入」按钮 {}', CLICK_ENTER)
         self._ctrl.click(*CLICK_ENTER)
-        time.sleep(_CLICK_SETTLE)
+        settle = _CLICK_SETTLE
+        if deadline is not None:
+            settle = min(settle, max(0.0, deadline - time.monotonic()))
+        time.sleep(settle)
