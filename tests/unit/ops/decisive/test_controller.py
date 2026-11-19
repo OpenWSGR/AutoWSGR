@@ -35,7 +35,10 @@ def test_failure_releases_tracking(decisive: DecisiveController, stop: bool) -> 
         raise RuntimeError('interrupted')
 
     with (
+        patch.object(decisive, '_resume_interrupted_sortie', return_value=False),
         patch.object(decisive, '_prepare_entry_state'),
+        patch.object(decisive, '_pause_before_retry', return_value=False),
+        patch.object(decisive, '_recover_phase'),
         patch.object(decisive, '_handle_enter_map', side_effect=fail),
     ):
         result = decisive.run()
@@ -59,7 +62,7 @@ def test_next_round_requires_clear(decisive: DecisiveController, outcome: Decisi
     [
         (DecisivePhase.LEAVE, DecisiveResult.LEAVE),
         (DecisivePhase.CHAPTER_CLEAR, DecisiveResult.CHAPTER_CLEAR),
-        (DecisivePhase.INIT, DecisiveResult.ERROR),
+        (DecisivePhase.FINISHED, DecisiveResult.ERROR),
     ],
 )
 def test_terminal_phases(

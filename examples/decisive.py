@@ -1,42 +1,39 @@
-"""最小示例 — 刷决战 (第 6 章)。
+"""在已登录的母港或决战总览，按个人配置执行决战。
 
-执行 1 轮完整决战 (3 个小关)。
-需根据自己的舰船配置修改 level1 / level2 / flagship_priority。
+从仓库根目录运行 uv run --no-sync python examples/decisive.py --config local.yaml。
+章节、轮数、阵容和重置授权取自配置。仅续打时将 allow_reset 设为 false。
 """
 
-from autowsgr.infra import DecisiveConfig
-from autowsgr.ops import DecisiveController
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from autowsgr.ops import DecisiveController, DecisiveResult
 from autowsgr.scheduler import launch
 
 
-"""
-U-1206
-U-96
-U-47
-鹦鹉螺
-鲃鱼
-伊-25
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, required=True, help='已预览的个人配置')
+    args = parser.parse_args()
+    if not args.config.is_file():
+        parser.error('未找到指定的个人配置')
 
-M-296
-大青花鱼
-U-1405
-射水鱼
-"""
+    ctx = launch(args.config, ensure_game=False)
+    try:
+        config = ctx.config.decisive_battle
+        if config is None:
+            parser.error('未配置 decisive_battle')
+        # 示例只执行决战，不在节点间或等待维修时穿插日常任务。
+        settings = ctx.config.model_copy(update={'daily_automation': None})
+        controller = DecisiveController(ctx, config, user_config=settings)
+        results = controller.run_for_times(config.decisive_rounds)
+        print(f'决战结果 {[r.value for r in results]}')
+        return int(results != [DecisiveResult.CHAPTER_CLEAR] * config.decisive_rounds)
+    finally:
+        ctx.ctrl.disconnect()
 
 
-# 1. 启动
-ctx = launch('usersettings.yaml')
-
-# 2. 配置决战参数
-config = DecisiveConfig(
-    chapter=6,
-    decisive_rounds=3,
-    level1=['U-1206', 'U-96', 'U-47', '鹦鹉螺', '鲃鱼', '伊-25'],
-    level2=['M-296', '大青花鱼', 'U-1405', '射水鱼'],
-    flagship_priority=['U-1206'],
-)
-
-controller = DecisiveController(ctx, config)
-results = controller.run_for_times(config.decisive_rounds)
-
-print(f'决战结果: {[r.value for r in results]}')
+if __name__ == '__main__':
+    raise SystemExit(main())

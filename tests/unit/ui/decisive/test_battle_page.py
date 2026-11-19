@@ -18,6 +18,7 @@ def test_retries_unreadable_frame_before_switching(
     fake_clock: MagicMock, initial: str, expected: tuple[float, float]
 ) -> None:
     ctx = MagicMock()
+    ctx.stop_event.is_set.return_value = False
     ctx.ctrl.screenshot.return_value = np.zeros((540, 960, 3), dtype=np.uint8)
     ctx.ocr.recognize_single.side_effect = [OCRResult(t, 1.0) for t in ('Ex-', initial, 'Ex-3')]
     with patch.object(battle_page, 'time', fake_clock):
@@ -28,6 +29,7 @@ def test_retries_unreadable_frame_before_switching(
 
 def test_repeated_ocr_failure_does_not_click(fake_clock: MagicMock) -> None:
     ctx = MagicMock()
+    ctx.stop_event.is_set.return_value = False
     ctx.ctrl.screenshot.return_value = np.zeros((540, 960, 3), dtype=np.uint8)
     ctx.ocr.recognize_single.return_value = OCRResult('', 0)
     with (

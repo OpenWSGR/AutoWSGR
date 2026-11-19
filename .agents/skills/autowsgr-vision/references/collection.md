@@ -1,6 +1,6 @@
 # 决战原始观察采集与中断恢复
 
-[采集器](../scripts/collect_decisive.py)会实际编队、维修、战斗和结算。只分析样本时用[离线回放](replay.md)，普通决战走[使用技能](../../autowsgr-usage/references/decisive.md)。采集前确认用户已指定目标实例、章数、可用资源和是否允许重置。没有授权的操作无法排除时保留现场。
+[采集器](../scripts/collect_decisive.py)会实际编队、维修、战斗和结算。只分析样本时用[离线回放](replay.md)，采集期间禁用日常任务，仍遵守个人配置中的 `allow_reset` 限制。普通决战走[使用技能](../../autowsgr-usage/references/decisive.md)。采集前确认用户已指定目标实例、章数、可用资源和是否允许重置。没有授权的操作无法排除时保留现场。
 
 ## 首次采集
 

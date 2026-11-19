@@ -14,6 +14,8 @@ _FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures' / 'enemy_glyphs'
 
 # 锁定迁移前的识别结果，文件名中的旧预测不能当作人工标注。
 _EXPECTED = {
+    'decisive_G_战列.png': 'BB',
+    'decisive_H_战巡.png': 'BC',
     'AP_2_115920_35.PNG': 'AP',
     'CVL1.png': 'CVL',
     'CVL2.png': 'CVL',
@@ -53,7 +55,7 @@ def test_replay_real_crops() -> None:
 
 def test_recognition_covers_all_templates_and_caches_them() -> None:
     samples = sorted(glyphs._TEMPLATE_DIR.glob('*.png'), key=lambda path: path.name)
-    assert len(samples) == 25
+    assert len(samples) == 27
     matcher, codes = glyphs._matcher()
     assert ApiDll().recognize_enemy([_read(path) for path in samples]).split() == list(codes)
     assert glyphs._matcher()[0] is matcher

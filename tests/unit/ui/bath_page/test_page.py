@@ -37,7 +37,7 @@ def test_repair_longest_skips_blocked_and_unnamed_cards(closed: bool, expected: 
             page, 'recognize_repair_ships', side_effect=[[blocked] * 5, [unknown, shorter, target]]
         ),
         patch.object(page, '_swipe_left') as swipe,
-        patch.object(page, '_try_wait_overlay_close', return_value=closed),
+        patch.object(page, 'wait_repair_accepted', return_value=closed),
     ):
         assert page.repair_longest(blacklist={'A'}) == expected
     swipe.assert_called_once_with()
@@ -61,8 +61,28 @@ def test_partial_last_page_never_repeats_or_clicks_an_excluded_ship() -> None:
     ctx.ctrl.click.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ('time', 'seconds'), [('', 0), ('bad', 0), ('01:xx:03', 0), ('10:02:03', 36123)]
-)
+@pytest.mark.parametrize(('time', 'seconds'), [('00:00:00', 0), ('10:02:03', 36123)])
 def test_repair_duration(time: str, seconds: int) -> None:
     assert RepairShipInfo('A', (0.5, 0.5), time).repair_seconds == seconds
+
+
+@pytest.mark.parametrize('time', ['', 'bad', '01:xx:03'])
+def test_unreadable_duration_never_means_zero_seconds(time: str) -> None:
+    with pytest.raises(ValueError, match='时长'):
+        _ = RepairShipInfo('A', (0.5, 0.5), time).repair_seconds
+
+
+@pytest.mark.parametrize('unreadable', ['', '01:61:00'])
+def test_unreadable_card_does_not_block_another_confirmed_quote(unreadable: str) -> None:
+    ctx = MagicMock()
+    page = BathPage(ctx)
+    unknown = RepairShipInfo('甲', (0.2, 0.5), unreadable)
+    target = RepairShipInfo('乙', (0.4, 0.5), '00:00:00')
+    accepted = MagicMock()
+    with (
+        patch.object(page, 'recognize_repair_ships', return_value=[unknown, target]),
+        patch.object(page, 'wait_repair_accepted', return_value=True),
+    ):
+        assert page.repair_longest(on_accepted=accepted) == 0
+    ctx.ctrl.click.assert_called_once_with(*target.position)
+    accepted.assert_called_once_with('乙', 0)

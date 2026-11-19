@@ -87,7 +87,7 @@ UserConfig (顶层)
 ├── daily_automation: DailyAutomationConfig | None
 │     auto_expedition, auto_battle, auto_exercise, ...
 ├── decisive_battle: DecisiveConfig | None
-│     chapter, level1, level2, flagship_priority, repair_level, ...
+│     chapter, decisive_rounds, allow_reset, level1, level2, flagship_priority, repair_level, ...
 │
 ├── os_type: OSType              # 自动检测
 ├── operation_delay_min: float   # UI 操作延迟下界 (秒)
@@ -95,6 +95,7 @@ UserConfig (顶层)
 ├── dock_full_destroy: bool      # 船坞满自动清空
 ├── repair_manually: bool        # 手动修理模式
 ├── bathroom_count: int          # 修理位置总数
+├── quick_repair_threshold_seconds: int | None  # 决战按维修时长分流的阈值
 ├── destroy_ship_work_mode       # 解装范围 (all/destroy_only/keep_only)
 ├── destroy_ship_types           # 解装舰种列表
 └── remove_equipment_mode: bool  # 解装前卸装备
@@ -135,11 +136,13 @@ UserConfig (顶层)
 | 字段                  | 类型          | 默认值                       | 说明                 |
 |-----------------------|---------------|------------------------------|---------------------|
 | `chapter`             | `int`         | `6`                          | 决战章节 (1-6)       |
+| `decisive_rounds`     | `int`         | `1`                          | 连续执行轮数，未通关则停止 |
+| `allow_reset`         | `bool`        | `True`                       | 是否允许消耗磁盘重置章节 |
 | `level1`              | `list[str]`   | 预设 6 艘潜艇                | 一级舰队             |
 | `level2`              | `list[str]`   | 预设 2 艘潜艇                | 二级舰队             |
 | `flagship_priority`   | `list[str]`   | 预设旗舰优先级               | 旗舰优先队列          |
 | `repair_level`        | `int`         | `1`                          | 1=中破修, 2=大破修   |
-| `use_quick_repair`    | `bool`        | `True`                       | 是否使用快修          |
+| `use_quick_repair`    | `bool`        | `True`                       | 缺员时是否允许消耗快修桶 |
 | `full_destroy`        | `bool`        | `False`                      | 船舱满解装            |
 | `useful_skill`        | `bool`        | `False`                      | 充分利用技能          |
 | `useful_skill_strict` | `bool`        | `False`                      | 严格利用技能          |

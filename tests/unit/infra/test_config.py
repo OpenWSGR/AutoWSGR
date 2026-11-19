@@ -133,6 +133,14 @@ class TestDecisiveConfig:
         with pytest.raises(ValueError, match='决战章节'):
             DecisiveConfig(chapter=0)
 
+    def test_valid_decisive_limits(self):
+        with pytest.raises(ValueError, match='decisive_rounds'):
+            DecisiveConfig(decisive_rounds=0)
+        for value in (0, 3):
+            with pytest.raises(ValueError, match='repair_level'):
+                DecisiveConfig(repair_level=value)
+        assert DecisiveConfig().allow_reset is True
+
     def test_fleet_change_algorithm_is_disabled_by_default(self):
         assert DecisiveConfig().use_new_fleet_change_algorithm is False
 

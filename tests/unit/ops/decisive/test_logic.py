@@ -104,7 +104,7 @@ class TestChooseShips:
             'B1': FleetSelection('B1', 2, (0.0, 0.0)),
         }
         result = logic.choose_ships(selections)
-        assert result == ['A1', 'A2']
+        assert result == ['A1', 'A2', 'B1']
 
     def test_fleet_count_one_respects_cost_limit(self) -> None:
         state = DecisiveState(fleet=['', 'X', '', '', '', '', ''], score=5)
@@ -115,7 +115,7 @@ class TestChooseShips:
             'B1': FleetSelection('B1', 2, (0.0, 0.0)),
         }
         result = logic.choose_ships(selections)
-        assert result == ['A1']
+        assert result == ['A1', 'B1']
 
     def test_fleet_count_two_can_buy_level1(self) -> None:
         state = DecisiveState(fleet=['', 'X', 'Y', '', '', '', ''], score=10)
@@ -145,11 +145,12 @@ class TestChooseShips:
             'B1': FleetSelection('B1', 1, (0.0, 0.0)),
         }
         result = logic.choose_ships(selections)
-        assert result == ['A3']
+        assert result == ['A3', 'B1']
 
     def test_full_fleet_all_level1_allows_skills(self) -> None:
         state = DecisiveState(
             fleet=['', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6'],
+            ships={'A1', 'A2', 'A3', 'A4', 'A5', 'A6'},
             score=10,
         )
         logic = make_logic(
@@ -162,6 +163,26 @@ class TestChooseShips:
         }
         result = logic.choose_ships(selections)
         assert result == ['长跑训练']
+
+    @pytest.mark.parametrize('limited', [False, True])
+    def test_limited_buckets_buy_reserves_then_upgrade_active_ships(self, limited: bool) -> None:
+        primary = [f'A{i}' for i in range(6)]
+        state = DecisiveState(
+            ships={*primary, 'B1'},
+            fleet=['', *primary[1:], 'B1'],
+            score=4,
+        )
+        config = DecisiveConfig(level1=primary, level2=['B1', 'B2'], use_quick_repair=limited)
+        logic = DecisiveLogic(config, state, prefer_healthy=limited)
+        cards = {
+            name: FleetSelection(name, cost, (0.0, 0.0))
+            for name, cost in [('A0', 1), ('B1', 2), ('B2', 2)]
+        }
+        assert logic.choose_ships(cards) == ['B2', 'B1']
+        state.score = 2
+        assert logic.choose_ships(cards) == ['B2']
+        state.score = 5
+        assert logic.choose_ships(cards) == ['B2', 'B1', 'A0']
 
     def test_first_node_adds_level2(self) -> None:
         state = DecisiveState(fleet=[''] * 7, score=10)
@@ -353,9 +374,11 @@ class TestGetBestFleet:
         ctx = MagicMock()
         ctx.is_ship_available.side_effect = lambda name: name == 'A1'
         state = DecisiveState(ships={'A1', 'A2'})
-        config = DecisiveConfig(level1=['A1', 'A2'])
+        config = DecisiveConfig(level1=['A2', 'A1'])
         logic = DecisiveLogic(config, state, ctx=ctx)
-        assert logic.get_best_fleet() == ['', 'A1', '', '', '', '', '']
+        # 伤舰可留在候选队末尾接受复查，明确在修的船不能入队。
+        assert logic.get_best_fleet() == ['', 'A1', 'A2', '', '', '', '']
+        assert logic.get_best_fleet(blocked=frozenset({'A2'})) == ['', 'A1', '', '', '', '', '']
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

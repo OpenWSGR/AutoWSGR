@@ -58,6 +58,21 @@ def test_preview_resolves_defaults_and_plan(
     assert config.read_text(encoding='utf-8') == content
 
 
+def test_preview_decisive_resume_only(config: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config.write_text(
+        _BASE
+        + 'bathroom_count: 3\nquick_repair_threshold_seconds: 180\ndecisive_battle:\n  allow_reset: false\n',
+        encoding='utf-8',
+    )
+    runpy.run_path(str(_SCRIPT), run_name='__main__')
+    data = json.loads(capsys.readouterr().out)
+    assert data['bathroom_count'] == 3
+    assert data['quick_repair_threshold_seconds'] == 180
+    assert data['decisive_battle']['allow_reset'] is False
+    assert data['decisive_battle']['decisive_rounds'] == 1
+    assert data['daily_automation'] is None
+
+
 def test_preview_only_selected_plan(
     config: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

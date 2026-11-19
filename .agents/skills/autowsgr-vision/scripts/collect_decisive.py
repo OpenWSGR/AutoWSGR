@@ -482,9 +482,10 @@ def main(argv: list[str] | None = None) -> int:
         ctx.ctrl = RecordingDevice(ctx.ctrl, archive, stop)  # ty: ignore[invalid-assignment]  # 透明代理
         ctx.config = ctx.config.model_copy(
             update={
+                'daily_automation': None,
                 'log': ctx.config.log.model_copy(
-                    update={'node_fusion_replay': True, 'dir': str(archive.output)}
-                )
+                    update={'node_fusion_replay': True, 'dir': archive.output}
+                ),
             }
         )
         archive.write_json('effective_log_config.json', ctx.config.log.model_dump(mode='json'))

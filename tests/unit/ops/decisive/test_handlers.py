@@ -8,7 +8,8 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import pytest
 
-from autowsgr.types import FleetSelection, ShipDamageState
+from autowsgr.combat.history import CombatResult
+from autowsgr.types import ConditionFlag, DecisivePhase, FleetSelection, ShipDamageState
 
 
 if TYPE_CHECKING:
@@ -56,3 +57,45 @@ def test_closed_overlay_aborts_retry(decisive: DecisiveController) -> None:
         with pytest.raises(RuntimeError, match='界面已关闭'):
             decisive._recognize_fleet_options_with_retry(None)
     ui.wait_for_fleet_overlay_stable.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ('flag', 'stop', 'expected'),
+    [
+        (ConditionFlag.SL, False, DecisivePhase.FINISHED),
+        (ConditionFlag.DOCK_FULL, False, DecisivePhase.DOCK_FULL),
+        (ConditionFlag.OPERATION_SUCCESS, True, DecisivePhase.FINISHED),
+    ],
+)
+def test_incomplete_combat_does_not_overwrite_damage(
+    decisive: DecisiveController,
+    flag: ConditionFlag,
+    stop: bool,
+    expected: DecisivePhase,
+) -> None:
+    decisive.state.stage = 1
+    decisive.state.fleet = ['', '甲', '', '', '', '', '']
+    decisive.state.ship_stats = [ShipDamageState.MODERATE] * 6
+    if stop:
+        decisive._ctx.stop_event.set()
+    result = CombatResult(flag=flag, ship_stats=[ShipDamageState.NORMAL] * 6)
+    with (
+        patch.object(decisive, '_run_combat', return_value=result),
+        patch.object(decisive, '_sync_ship_states') as sync,
+    ):
+        decisive._handle_combat()
+    assert decisive.state.phase is expected
+    assert decisive.state.ship_stats == [ShipDamageState.MODERATE] * 6
+    sync.assert_not_called()
+
+
+def test_final_settlement_does_not_invent_a_fourth_stage(decisive: DecisiveController) -> None:
+    decisive.state.stage, decisive.state.node = 3, 'J'
+    with (
+        patch.object(decisive._map, 'confirm_stage_clear', return_value=[]),
+        patch.object(decisive._repairs, 'park_after_settlement', return_value=False),
+    ):
+        decisive._handle_stage_clear()
+    assert decisive.state.phase is DecisivePhase.CHAPTER_CLEAR
+    assert decisive.state.expected_stage is decisive._known_start_stage is None
+    assert decisive.state.node == 'J'

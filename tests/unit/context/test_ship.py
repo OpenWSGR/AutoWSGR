@@ -60,11 +60,16 @@ def test_available_repairing() -> None:
 
 
 def test_set_repair() -> None:
-    """set_repair 应设置结束时间并恢复状态。"""
+    """入浴期间不可出击，快修后才恢复可用。"""
     ship = Ship(damage_state=ShipDamageState.MODERATE)
     ship.set_repair(600)
-    assert ship.damage_state == ShipDamageState.NORMAL
+    assert ship.damage_state == ShipDamageState.REPAIRING
     assert ship.repair_end_time > time.time()
+    assert not ship.available
+    ship.set_repair(0)
+    assert ship.damage_state == ShipDamageState.NORMAL
+    assert ship.repair_end_time == 0
+    assert ship.available
 
 
 def test_needs_repair_moderate() -> None:
