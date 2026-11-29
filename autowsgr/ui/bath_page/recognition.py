@@ -22,7 +22,7 @@ import cv2
 from autowsgr.constants import SHIPNAMES
 from autowsgr.infra.logger import get_logger
 from autowsgr.ui.bath_page.page import RepairShipInfo
-from autowsgr.vision.ocr import _fuzzy_match
+from autowsgr.vision.ocr import _fuzzy_match, apply_ship_patches
 
 
 if TYPE_CHECKING:
@@ -75,8 +75,14 @@ _NAME_Y_MAX = 150
 名称 mid_y 约 134，级别描述 mid_y 约 155，此上限排除级别描述。
 """
 
-_NAME_CONF_MIN = 0.1
-"""名称 OCR 置信度下限。低于此值的识别结果不可信。"""
+_NAME_CONF_MIN = 0.05
+"""名称 OCR 置信度下限。
+
+小字号罕见字舰名（如 ``鲃鱼``）实测置信度只有 0.07~0.10，原先的 0.1 会在
+应用误读规则之前就丢弃。此下限只用于滤掉明显噪声，真正的把关交给
+:func:`~autowsgr.vision.ocr.apply_ship_patches` 的显式规则与
+:func:`~autowsgr.vision.ocr._fuzzy_match` 的唯一编辑距离判定。
+"""
 
 _TIME_Y_MIN = 200
 """时间文本 y 坐标下限 (相对于卡片下半部分)。"""
@@ -204,9 +210,9 @@ def _ocr_card(
             continue
         mid_y = (r.bbox[1] + r.bbox[3]) / 2
 
-        # 名称区域: 直接对已识别文本做模糊匹配
+        # 名称区域: 先应用集中登记的舰名误读规则，再做模糊匹配
         if _NAME_Y_MIN < mid_y < _NAME_Y_MAX:
-            text = r.text.strip()
+            text = apply_ship_patches(r.text.strip())
             if text and name is None and r.confidence >= _NAME_CONF_MIN:
                 matched = _fuzzy_match(text, SHIPNAMES, threshold=3)
                 if matched:

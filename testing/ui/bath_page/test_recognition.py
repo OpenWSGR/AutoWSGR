@@ -58,3 +58,27 @@ def test_card_accepts_only_complete_time(raw: str, expected: str) -> None:
     card = _ocr_card(np.zeros((480, 174, 3), np.uint8), ocr, 100, 174, 1280)
     assert card is not None
     assert (card.name, card.repair_time) == ('胡德', expected)
+
+
+def test_low_confidence_misread_name_uses_registered_correction() -> None:
+    """罕见字舰名置信度仅 0.07 时，仍应通过集中登记的误读规则命中。"""
+    ocr = MagicMock()
+    ocr.recognize.side_effect = [
+        [OCRResult('鲍鱼', 0.07, (64, 120, 110, 148))],
+        [OCRResult('耗时:  00.29.59', 0.35, (10, 218, 164, 246))],
+    ]
+    card = _ocr_card(np.zeros((514, 174, 3), np.uint8), ocr, 451, 174, 1280)
+    assert card is not None
+    assert (card.name, card.repair_time) == ('鲃鱼', '00:29:59')
+
+
+def test_low_confidence_noise_inside_name_band_is_rejected() -> None:
+    """降低置信度门槛后，名称带内的无关文本不得被猜成舰名。"""
+    ocr = MagicMock()
+    ocr.recognize.side_effect = [
+        [OCRResult('呜喵王', 0.06, (10, 125, 60, 140))],
+        [OCRResult('02:01:45', 1, (0, 0, 80, 12))],
+    ]
+    card = _ocr_card(np.zeros((514, 174, 3), np.uint8), ocr, 100, 174, 1280)
+    assert card is not None
+    assert (card.name, card.repair_time) == ('', '02:01:45')
