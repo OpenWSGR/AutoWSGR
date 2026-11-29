@@ -81,14 +81,23 @@ def _stub_pages(
     bath.has_choose_repair_overlay.return_value = False
     card = RepairShipInfo('351', (0.3, 0.4), '00:12:18')
     bath.recognize_repair_ships.return_value = [card]
-    bath.wait_repair_accepted.side_effect = record('确认 351 入浴', True)
     monkeypatch.setattr('autowsgr.ops.decisive.repair.BathPage', lambda _ctx: bath)
 
     fleet = _E_FLEET.copy()
+    in_bath = {'value': False}
+
+    def accept_repair(*_args: object, **_kwargs: object) -> bool:
+        in_bath['value'] = True
+        events.append('确认 351 入浴')
+        return True
+
+    bath.wait_repair_accepted.side_effect = accept_repair
 
     def snapshot(**_kwargs: bool) -> tuple[list[str], dict[int, Damage]]:
+        # 351 入浴前是准备页上的中破，入浴后才是「维修中」标记。
+        damaged = Damage.REPAIRING if in_bath['value'] else Damage.MODERATE
         return fleet.copy(), {
-            i: Damage.REPAIRING if name == '351' else Damage.NORMAL for i, name in enumerate(fleet)
+            i: damaged if name == '351' else Damage.NORMAL for i, name in enumerate(fleet)
         }
 
     def swap(_fleet_id: int | None, target: list[str]) -> bool:
@@ -152,12 +161,14 @@ def test_351_enters_bath_after_f_purchase_then_u96_sorties_once(
     monkeypatch.setattr(ctrl, '_run_combat', combat)
     assert ctrl._main_loop() is DecisiveResult.STOPPED
     # 暂离前可能已经认出了 F，重进地图后仍要从新画面识别 F。
+    # 买到的替补要先核对入库，暂离决策才看得到它，因此暂离前会多扫一次船舱。
     left = events.index('暂离至总览')
     assert [event for event in events[:left] if event != '识别 F'] == [
         'E 战果 351 中破',
         '购买肌肉记忆',
         '关闭战备',
         '确认稳定地图',
+        '检查 F 技能',
     ]
     assert events[left:] == [
         '暂离至总览',

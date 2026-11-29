@@ -458,11 +458,9 @@ class DecisivePhaseHandlers(DecisiveBase):
 
     def _prepare_node_supplies(self) -> bool:
         """使用本节点技能，处理首次战备浮窗并核实已获得的舰船。"""
-        # 战果页已核实的受伤舰，在确认地图可暂离后优先派修。
-        if self._repairs.needs_dispatch:
-            self._leave_for_repairs(None)
-            return False
-
+        # 战果页已核实的受伤舰在这里不立刻派修：本节点战备浮窗刚买的替补舰
+        # 还没核对入库，暂离前不做库存刷新会让可用池少算一艘，把“有替补可打”
+        # 误判成“凑不满整队”。派修统一放到下面的库存刷新之后再判。
         # 技能必须先于船舱扫描使用：此时 state.ships 仍是上次确认的库存，
         # 加上本节点已点击的购舰，就足以判定技能是否拿到重复舰。
         current_node = self._state.node

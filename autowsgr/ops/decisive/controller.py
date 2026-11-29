@@ -388,9 +388,9 @@ class DecisiveController(DecisivePhaseHandlers, DecisiveChapterOps):
         if self._state.phase is DecisivePhase.PREPARE_COMBAT:
             if not self._prepare_map_tracking():
                 return False
-            if self._repairs.needs_dispatch:
-                self._leave_for_repairs(None)
-                return False
+            # 维修在这里不做判定：本节点战备浮窗刚买的舰船还没核对入库，
+            # 此刻暂离会让替补舰缺席可用池，误判成“凑不满整队只能等修”。
+            # 派修统一交给出征准备阶段在库存刷新之后再决定。
             self._state.at_node_boundary = True
         elif self._state.phase is not DecisivePhase.ENTER_MAP:
             return False
