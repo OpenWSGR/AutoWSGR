@@ -257,7 +257,8 @@ def test_reset_waits_for_real_first_stage_without_repeating_clicks(
     monkeypatch.setattr(ImageChecker, 'template_exists', lambda *_args, **_kw: False)
     assert page.reset_chapter(6)
     assert ctx.ctrl.click.call_args_list == [call(*CLICK_RESET_CHAPTER), call(*button)]
-    assert wait.call_count == len(transition)
+    # 点击确认后先等一次动画，之后每轮检测失败各等一次。
+    assert wait.call_count == len(transition) + 1
 
 
 @pytest.mark.parametrize(
@@ -425,6 +426,8 @@ def test_run_resumes_saved_repair_only_after_fresh_health(
 
     page.read_repair_snapshot.side_effect = read_slots
     controller._ctx.stop_event.wait = MagicMock(side_effect=wait)
+    # 退避等待与维修轮询共用 stop_event，这里隔离掉，避免污染 180 秒的断言。
+    controller._pause_before_retry = lambda: False
     page.start_battle.side_effect = controller._ctx.stop_event.set
     result = controller.run()
     assert now == 180
@@ -498,6 +501,7 @@ def test_retry_after_reentry_recovers_inside_map(controller: DecisiveController)
         side_effect=[TimeoutError(), DecisiveResult.NODE_COMPLETE]
     )
     controller._prepare_entry_state = MagicMock()
+    controller._pause_before_retry = lambda: False
 
     assert controller._advance_node() is DecisiveResult.RETRY
     assert not controller._park_for_daily()

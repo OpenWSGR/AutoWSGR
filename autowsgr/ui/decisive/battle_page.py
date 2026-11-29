@@ -119,6 +119,12 @@ _CHAPTER_NAV_MAX_ATTEMPTS: int = 8
 MAX_CHAPTER: int = 6
 MIN_CHAPTER: int = 1
 
+_RESET_CONFIRM_WAIT: float = 2.0
+"""点击重置确认后等待动画播放的时间 (秒)，同时作为后续每次检测的间隔。"""
+
+_RESET_STAGE_TIMEOUT: float = 10.0
+"""等待重置后第一小关入口的总超时 (秒)。"""
+
 # ── recognize_stage 检测点 ──
 
 _STAGE_CHECK_POINTS: dict[int, list[tuple[float, float]]] = {
@@ -511,12 +517,15 @@ class DecisiveBattlePage:
                 return True  # 留给调用方报告无法出击。
             return self.detect_stage(image, chapter) == 1 and self._read_chapter(image) == chapter
 
-        click_and_wait_for_page(
+        # 点击确认后先等重置动画播完：动画横幅会盖住小关入口，此时读到的是重置前的旧画面。
+        self._ctrl.click(*button.center)
+        self._ctx.stop_event.wait(_RESET_CONFIRM_WAIT)
+        wait_for_page(
             self._ctrl,
-            button.center,
             first_stage_visible,
             target=f'重置后第 {chapter} 章第一小关入口',
-            config=NavConfig(timeout=5.0, interval=0.3),
+            timeout=_RESET_STAGE_TIMEOUT,
+            interval=_RESET_CONFIRM_WAIT,
             stop_event=self._ctx.stop_event,
             timeout_error=ResetConfirmationTimeoutError,
         )

@@ -42,6 +42,13 @@ if TYPE_CHECKING:
 
 _log = get_logger('ops.decisive')
 
+_RETRY_DELAY: float = 2.0
+"""单次尝试失败后、重新入队前的等待 (秒)。
+
+异常往往发生在界面动画播放期间，立即重试只会重复读取同一帧画面，
+把 3 次机会在几十毫秒内耗尽。
+"""
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 结果枚举
 # ─────────────────────────────────────────────────────────────────────────────
@@ -365,9 +372,16 @@ class DecisiveController(DecisivePhaseHandlers, DecisiveChapterOps):
             self._log_failure_screen(self._failures)
             if self._failures == 3 or isinstance(exc, (ActionFailedError, DockFullError)):
                 return DecisiveResult.ERROR
+            # 等界面从动画/过渡帧恢复，否则重试等于原地重放同一帧。
+            if self._pause_before_retry():
+                return DecisiveResult.STOPPED
             return DecisiveResult.RETRY
         self._failures = 0
         return result
+
+    def _pause_before_retry(self) -> bool:
+        """失败后等待界面恢复；返回 True 表示收到停止请求。"""
+        return self._ctx.stop_event.wait(_RETRY_DELAY)
 
     def _finish_node(self) -> bool:
         """已结算的战斗，等到下一节点地图或小关总览再交回队列。"""
