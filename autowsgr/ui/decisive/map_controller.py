@@ -97,6 +97,15 @@ STAGE_CLEAR_SELECTED = PixelSignature(
 )
 
 
+FORMATION_SETTLE_SECONDS = 1.0
+"""出征准备页「开始出征」按钮出现后，等舰船卡片入场动画结束的时间 (秒)。
+
+页面识别只匹配右下角的「开始出征」按钮模板，按钮在 6 张舰船卡片的滑入
+动画之前就已渲染完成；此时立刻截图会把舰名和血条整体读偏一个槽位，
+因此须等动画收敛后再读编队和伤情。
+"""
+
+
 @dataclass(frozen=True, slots=True)
 class MapNodeObservation:
     """同一 RGB 帧的字母观察；元数据不可变，图像沿用 CapturedFrame 的只读借用。"""
@@ -673,6 +682,8 @@ class DecisiveMapController:
             stop_event=self._ctx.stop_event,
             timeout_error=TimeoutError,
         )
+        # 按钮已渲染不代表卡片到位：等入场动画结束后再让调用方截图读编队。
+        self._ctx.stop_event.wait(FORMATION_SETTLE_SECONDS)
 
     def click_sortie(self) -> None:
         """点击右下角「出征」按钮。"""
