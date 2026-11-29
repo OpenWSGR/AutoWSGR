@@ -147,6 +147,8 @@ class DecisivePhaseHandlers(DecisiveBase):
         except Exception:
             self._state.ships, self._state.fleet, self._state.ship_stats = previous
             raise
+        # 购舰已由本次扫描确认入库，判重不再需要待确认记录。
+        self._state.pending_purchases.clear()
         self._inventory_refresh_required = False
 
     def _verify_prepared_fleet(
@@ -353,6 +355,9 @@ class DecisivePhaseHandlers(DecisiveBase):
                 # 点击不代表购买成功（费用 OCR 错误、余额不足或点击被动画吞掉）。
                 # 包括免费卡和技能卡在内，都复用准备阶段的真实库存扫描确认结果。
                 # 不把未经确认的卡片名称加入库存，否则后续编队会寻找不存在的舰船。
+                # 但严格模式判重要用：技能在船舱扫描之前执行，得知道刚买过什么。
+                if name not in DECISIVE_SKILL_NAMES:
+                    self._state.pending_purchases.add(name)
 
         check_stop(self._ctx.stop_event)
         if self._map.close_fleet_overlay():
@@ -376,6 +381,7 @@ class DecisivePhaseHandlers(DecisiveBase):
         fallback = min(affordable, key=lambda offer: offer.cost)
         check_stop(self._ctx.stop_event)
         self._map.buy_fleet_option(fallback.click_position)
+        self._state.pending_purchases.add(fallback.name)
         check_stop(self._ctx.stop_event)
         if not self._map.close_fleet_overlay():
             raise RuntimeError('决战选船界面在购买最低费舰卡后仍未关闭')
@@ -457,27 +463,19 @@ class DecisivePhaseHandlers(DecisiveBase):
             self._leave_for_repairs(None)
             return False
 
-        # 先使用技能，再注册舰船，如果是未知节点，也判定一下技能是否使用
+        # 技能必须先于船舱扫描使用：此时 state.ships 仍是上次确认的库存，
+        # 加上本节点已点击的购舰，就足以判定技能是否拿到重复舰。
         current_node = self._state.node
         time.sleep(0.5)  # 等待动画稳定后截图判定
         skill_used = self._map.is_skill_used()
         _log.debug('[决战] 节点: {}, 技能已使用检测: {}', current_node, skill_used)
 
         if not skill_used:
-            if (
-                self._config.useful_skill
-                and self._config.useful_skill_strict
-                and self._inventory_refresh_required
-            ):
-                self._refresh_inventory()
-                if self._repairs.needs_dispatch:
-                    self._leave_for_repairs(None)
-                    return False
             # 点击后可能实际获得舰船，即使结果 OCR 失败也必须重新核实。
             self._inventory_refresh_required = True
             gained = self._map.use_skill()
             _log.debug('[决战] 执行技能使用获得: {}', gained)
-            # 技能结果文字同样来自 OCR；与购舰合并为本次准备前的一次库存刷新。
+            # 技能结果文字同样来自 OCR；与购舰合并为使用后的一次库存刷新。
             if gained and self._config.useful_skill and not self._logic.check_useful_skill(gained):
                 _log.info('[决战] 技能获得: {}, 效果不佳，撤退重试', gained)
                 self._state.phase = DecisivePhase.RETREAT
@@ -493,7 +491,9 @@ class DecisivePhaseHandlers(DecisiveBase):
             self._state.phase = DecisivePhase.WAITING_FOR_MAP
             return False
 
+        # 技能结束后统一扫一次船舱，确认购舰与技能获得的舰船，再据此编队。
         if self._inventory_refresh_required:
+            _log.info('[决战] 核对船舱（节点 {}，技能已使用={}）', current_node, skill_used)
             self._refresh_inventory()
         if self._repairs.needs_dispatch:
             self._leave_for_repairs(None)

@@ -204,8 +204,11 @@ class DecisiveLogic:
         """
         if len(gained) == 1:
             ship = gained[0]
-            # 严格模式下检查重复舰船
-            if self.config.useful_skill_strict and ship in self.state.ships:
+            # 严格模式下检查重复舰船；船舱扫描在技能之后，因此这里对比的是
+            # 上一次确认的库存，加上本节点已点击、尚未确认的购舰。
+            if self.config.useful_skill_strict and ship in (
+                self.state.ships | self.state.pending_purchases
+            ):
                 _log.info(
                     '[决战] 处于严格模式，获取到重复舰船：{}, 舰队{}',
                     ship,

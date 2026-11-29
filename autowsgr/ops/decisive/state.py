@@ -26,7 +26,9 @@ class DecisiveState:
     score:
         当前可用资源分数 (蜂蜜)。
     ships:
-        已获取的全部舰船名集合。
+        已获取的全部舰船名集合（只由船舱扫描确认）。
+    pending_purchases:
+        已点击购买、尚未经船舱确认的舰名，仅用于严格模式的重复舰船判定。
     fleet:
         当前编队舰船列表 (索引 0 留空, 1-6 为位置)。
     ship_stats:
@@ -39,6 +41,7 @@ class DecisiveState:
     phase: DecisivePhase = DecisivePhase.INIT
     score: int = 10
     ships: set[str] = field(default_factory=set)
+    pending_purchases: set[str] = field(default_factory=set)
     fleet: list[str] = field(default_factory=lambda: [''] * 7)
     ship_stats: list[ShipDamageState] = field(default_factory=lambda: [ShipDamageState.NO_SHIP] * 6)
 

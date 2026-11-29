@@ -106,6 +106,7 @@ def test_purchase_click_requires_inventory_confirmation(name: str, cost: int) ->
     controller._handle_choose_fleet()
     controller._map.buy_fleet_option.assert_called_once_with((0.25, 0.5))
     assert controller.state.ships == before
+    assert controller.state.pending_purchases == (set() if name == '长跑训练' else {name})
     assert controller._inventory_refresh_required
     assert controller.state.phase == DecisivePhase.PREPARE_COMBAT
 
@@ -343,22 +344,17 @@ def test_refresh_publishes_three_in_team_ships_without_reserve_inventory() -> No
     ]
 
 
-def test_strict_skill_refreshes_full_pre_skill_inventory_before_duplicate_check(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_strict_skill_retreats_without_scanning_cabin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """技能先于船舱扫描；结果不佳时直接撤退，不为判重提前开准备页。"""
     controller = _controller(strict=True)
     controller._inventory_refresh_required = True
     controller._map.is_skill_used.return_value = False
-    all_ships = set(controller._config.level1) | {f'other-{index}' for index in range(9)}
     trace = []
-    controller._map.check_fleet.side_effect = lambda _report: (
-        trace.append('scan') or ([None] * 6, {}, all_ships)
-    )
-    controller._map.use_skill.side_effect = lambda: trace.append('skill') or ['U-96']
+    controller._map.use_skill.side_effect = lambda: trace.append('skill') or ['U-1206']
     page = _page(monkeypatch, [None] * 6)
     controller._handle_prepare_combat()
-    assert trace == ['scan', 'skill']
-    assert controller.state.ships == all_ships
+    assert trace == ['skill']
+    controller._map.check_fleet.assert_not_called()
     assert controller.state.phase == DecisivePhase.RETREAT
     assert controller._inventory_refresh_required
     page.change_fleet.assert_not_called()
@@ -367,7 +363,7 @@ def test_strict_skill_refreshes_full_pre_skill_inventory_before_duplicate_check(
 
 
 @pytest.mark.parametrize('strict', [False, True])
-def test_skill_and_purchase_refreshes_merge_unless_strict_needs_pre_skill_snapshot(
+def test_skill_and_inventory_refresh_scan_once_after_skill(
     monkeypatch: pytest.MonkeyPatch, strict: bool
 ) -> None:
     controller = _controller(strict=strict)
@@ -382,17 +378,45 @@ def test_skill_and_purchase_refreshes_merge_unless_strict_needs_pre_skill_snapsh
         return (
             ['U-1206', 'M-296', None, None, None, None],
             _damage(['U-1206', 'M-296', None, None, None, None]),
-            before if trace == ['scan'] else after,
+            after,
         )
 
     controller._map.check_fleet.side_effect = scan
     controller._map.use_skill.side_effect = lambda: trace.append('skill') or ['U-96']
     page = _page(monkeypatch, ['U-1206', 'U-96', 'M-296', None, None, None])
     controller._handle_prepare_combat()
-    assert trace == (['scan', 'skill', 'scan'] if strict else ['skill', 'scan'])
+    assert trace == ['skill', 'scan']
     assert controller.state.ships == after
     assert not controller._inventory_refresh_required
     page.start_battle.assert_called_once()
+
+
+def test_pending_purchase_counts_as_owned_for_strict_skill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """本节点已点击但未确认入库的购舰也要参与重复判定。"""
+    controller = _controller(strict=True)
+    controller._inventory_refresh_required = True
+    controller._map.is_skill_used.return_value = False
+    controller.state.pending_purchases = {'U-96'}
+    controller._map.use_skill.return_value = ['U-96']
+    page = _page(monkeypatch, [None] * 6)
+    controller._handle_prepare_combat()
+    assert controller.state.phase == DecisivePhase.RETREAT
+    assert controller.state.pending_purchases == {'U-96'}
+    controller._map.check_fleet.assert_not_called()
+    page.start_battle.assert_not_called()
+
+
+def test_inventory_scan_confirms_and_clears_pending_purchases() -> None:
+    controller = _controller()
+    controller._inventory_refresh_required = True
+    controller.state.pending_purchases = {'U-96'}
+    fleet = ['U-1206', 'U-96', None, None, None, None]
+    controller._map.check_fleet.return_value = (fleet, _damage(fleet), {'U-1206', 'U-96'})
+    controller._refresh_inventory()
+    assert controller.state.pending_purchases == set()
+    assert controller.state.ships == {'U-1206', 'U-96'}
 
 
 @pytest.mark.parametrize(
