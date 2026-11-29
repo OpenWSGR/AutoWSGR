@@ -285,6 +285,16 @@ class TestFuzzyMatch:
         result = _fuzzy_match('abcd', ['abce'], threshold=3)
         assert result == 'abce'  # distance = 1
 
+    def test_missing_separator_matches_after_plain_attempt(self):
+        # OCR 把 'U-47' 认成 '147'：原文距离 2 且与多个三字舰名并列，忽略分隔符后唯一。
+        set_ship_name_match_confidence(0.0)
+        assert _fuzzy_match('147', SHIPNAMES, threshold=2) == 'U-47'
+
+    def test_compact_retry_requires_minimum_body_length(self):
+        # 去掉分隔符后不足 3 个字符时不二次比对，避免在全池中猜测。
+        set_ship_name_match_confidence(0.0)
+        assert _fuzzy_match('71', SHIPNAMES, threshold=2) is None
+
 
 # ─────────────────────────────────────────────
 # OCREngine.recognize_single
