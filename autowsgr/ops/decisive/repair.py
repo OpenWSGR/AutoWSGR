@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from autowsgr.context import GameContext
     from autowsgr.context.ship import Ship
     from autowsgr.infra import DecisiveConfig, UserConfig
+    from autowsgr.ops.repair_policy import RepairDecision
     from autowsgr.ui.bath_page.page import RepairShipInfo
     from autowsgr.ui.decisive.battle_page import DecisiveBattlePage
     from autowsgr.ui.decisive.map_controller import DecisiveMapController
@@ -560,6 +561,25 @@ class DecisiveRepairCoordinator:
             card = self._find_card(page, identity)
         return card
 
+    def _register_skip(
+        self, decision: RepairDecision, identity: str, name: str, seconds: int | None
+    ) -> bool:
+        """登记不必入浴的舰船；返回 True 表示这艘船本轮已处理完毕。"""
+        if decision.action is RepairAction.RECHECK:
+            self._failed_quotes.add(identity)
+            _log.warning(
+                '[决战] 重读 {} 次后仍未读到 {} 的维修时长，本次跳过这艘船',
+                QUOTE_RETRY_LIMIT,
+                name,
+            )
+        elif decision.action is RepairAction.QUICK:
+            self._long_repairs.add(identity)
+            _log.info('[决战] {} 需修 {} 秒，保留为缺员时的快修候选', name, seconds)
+        else:
+            return False
+        self._retry_at.pop(identity, None)
+        return True
+
     def _quote_and_dispatch(self, page: BathPage, identity: str, name: str) -> bool:
         """读取时长并处理一艘舰。浴室无法接单时暂停本批操作。"""
         try:
@@ -583,19 +603,7 @@ class DecisiveRepairCoordinator:
             repair_seconds=seconds,
             quick_threshold_seconds=self._settings.quick_repair_threshold_seconds,
         )
-        if decision.action is RepairAction.RECHECK:
-            self._failed_quotes.add(identity)
-            self._retry_at.pop(identity, None)
-            _log.warning(
-                '[决战] 重读 {} 次后仍未读到 {} 的维修时长，本次跳过这艘船',
-                QUOTE_RETRY_LIMIT,
-                name,
-            )
-            return True
-        if decision.action is RepairAction.QUICK:
-            self._long_repairs.add(identity)
-            self._retry_at.pop(identity, None)
-            _log.info('[决战] {} 需修 {} 秒，保留为缺员时的快修候选', name, seconds)
+        if self._register_skip(decision, identity, name, seconds):
             return True
         assert card is not None
         assert decision.action is RepairAction.BATH
