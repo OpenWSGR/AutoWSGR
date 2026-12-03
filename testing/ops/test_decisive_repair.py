@@ -13,6 +13,9 @@ from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.infra import ActionFailedError, DecisiveConfig, EmulatorConfig, UserConfig
 from autowsgr.ops.decisive.controller import DecisiveController
 from autowsgr.ops.decisive.repair import (
+    BATH_FULL_RECHECK_SECONDS,
+    BATH_RETRY_LIMIT,
+    BATH_RETRY_SECONDS,
     QUOTE_RETRY_LIMIT,
     QUOTE_RETRY_SECONDS,
     RepairOutcome,
@@ -683,3 +686,24 @@ def test_bath_deadline_counts_from_dispatch_click(monkeypatch: pytest.MonkeyPatc
     bath.wait_repair_accepted.side_effect = confirm
     _prepare(ctrl, {'U-0': Damage.MODERATE})
     assert _save(ctrl, monkeypatch).wait_seconds == 28
+
+
+def test_rejected_bath_retries_quickly_then_waits_ten_minutes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctrl, clock = _controller(threshold=1800, count=1)
+    bath = _bath(monkeypatch, ctrl, [RepairShipInfo('U-0', (0.1, 0.5), '00:10:00')])
+    bath.wait_repair_accepted.return_value = False
+    _prepare(ctrl, {'U-0': Damage.SEVERE})
+    monkeypatch.setattr('autowsgr.ops.decisive.repair.goto_page', MagicMock())
+    ctrl._repairs.save_progress(MagicMock(), MagicMock())
+
+    waits = []
+    for _ in range(BATH_RETRY_LIMIT):
+        waits.append(ctrl._repairs.dispatch_pending().wait_seconds)
+        clock.return_value += waits[-1]
+    assert waits == [BATH_RETRY_SECONDS] * (BATH_RETRY_LIMIT - 1) + [BATH_FULL_RECHECK_SECONDS]
+    # 判定浴位数不足后不再快速重试，保持 10 分钟一次的核实间隔。
+    assert ctrl._repairs.dispatch_pending().wait_seconds == BATH_FULL_RECHECK_SECONDS
+    assert ctrl._ctx.get_ship('U-0').repair_end_time == 0
+    assert ctrl._ctx.ctrl.click.call_count == BATH_RETRY_LIMIT + 1

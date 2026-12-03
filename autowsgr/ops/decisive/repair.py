@@ -44,6 +44,15 @@ QUOTE_RETRY_SECONDS = 1.0
 QUOTE_RETRY_LIMIT = 2
 """浴室卡片没读到舰名或维修时长时，最多再重读的次数。"""
 
+BATH_RETRY_SECONDS = 5.0
+"""入浴未被接受后按短间隔重试的等待时间 (秒)。"""
+
+BATH_RETRY_LIMIT = 3
+"""入浴连续未被接受的次数上限，达到后按浴位数不足处理。"""
+
+BATH_FULL_RECHECK_SECONDS = 600.0
+"""判定浴位数不足后，再次核实的间隔 (秒)。"""
+
 
 class RepairStatus(StrEnum):
     READY = 'ready'
@@ -109,6 +118,7 @@ class DecisiveRepairCoordinator:
         self._settled = False
         self._retry_at: dict[str, float] = {}
         self._failed_quotes: set[str] = set()
+        self._bath_strikes = 0
 
     @property
     def saved(self) -> bool:
@@ -599,16 +609,46 @@ class DecisiveRepairCoordinator:
         self._ctx.ctrl.click(*card.position)
         if not page.wait_repair_accepted():
             self._ctx.bathroom.mark_unknown()
-            self._retry_at[identity] = self._clock() + 5.0
+            self._note_bath_rejected(name)
             return False
         assert seconds is not None
         deadline = dispatched_at + seconds
         self._acquired[identity].record_bath(deadline)
         self._retry_at.pop(identity, None)
+        self._bath_strikes = 0
         _log.info('[决战] {} 已入浴，{} 秒后复查', name, seconds)
         self._ctx.bathroom.occupy(seconds)
         self._check_stop()
         return True
+
+    def _note_bath_rejected(self, name: str) -> None:
+        """入浴未被接受：先按短间隔重试，连续失败后按浴位数不足长退避。
+
+        浴室槽位由游戏维护，脚本只能看到自己派出的维修；先给几次快速重试的
+        机会，仍进不去就视为浴位数不足，改为每 :data:`BATH_FULL_RECHECK_SECONDS`
+        秒核实一次，避免反复跳页空转。
+        """
+        self._bath_strikes += 1
+        if self._bath_strikes >= BATH_RETRY_LIMIT:
+            wait = BATH_FULL_RECHECK_SECONDS
+            _log.warning(
+                '[决战] {} 连续 {} 次未能入浴，按浴位数不足处理，{:.0f} 分钟后再核实',
+                name,
+                self._bath_strikes,
+                wait / 60,
+            )
+        else:
+            wait = BATH_RETRY_SECONDS
+            _log.info(
+                '[决战] {} 入浴未被接受（浴场已满），{} 秒后重试（第 {}/{} 次）',
+                name,
+                wait,
+                self._bath_strikes,
+                BATH_RETRY_LIMIT,
+            )
+        at = self._clock() + wait
+        for identity in self._pending:
+            self._retry_at[identity] = at
 
     def dispatch_pending(self) -> RepairOutcome:
         """到浴室逐一核实待修舰名和耗时，立即安排短修。"""
