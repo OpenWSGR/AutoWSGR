@@ -38,6 +38,12 @@ if TYPE_CHECKING:
 
 _log = get_logger('ops.decisive')
 
+QUOTE_RETRY_SECONDS = 1.0
+"""浴室卡片没读到舰名或维修时长时，重读前等待的时间 (秒)。"""
+
+QUOTE_RETRY_LIMIT = 2
+"""浴室卡片没读到舰名或维修时长时，最多再重读的次数。"""
+
 
 class RepairStatus(StrEnum):
     READY = 'ready'
@@ -491,12 +497,15 @@ class DecisiveRepairCoordinator:
     def _card_signature(cards: Sequence[RepairShipInfo]) -> tuple:
         return tuple((card.name, round(card.position[0], 2)) for card in cards)
 
-    def _find_card(self, page: BathPage, identity: str) -> RepairShipInfo | None:
+    def _open_choose_repair(self, page: BathPage) -> None:
         self._check_stop()
         if page.has_choose_repair_overlay(self._ctx.ctrl.screenshot()):
             page.close_choose_repair_overlay()
         self._check_stop()
         page.go_to_choose_repair()
+
+    def _find_card(self, page: BathPage, identity: str) -> RepairShipInfo | None:
+        """在当前打开的选择修理列表里按名找卡，找不到就两边滚到页尾。"""
         # 弹窗可能保留上次的滚动位置，两边都查到页尾。遇到目标舰即按这张卡的时长处理。
         for toward_start in (True, False):
             seen = set()
@@ -520,10 +529,31 @@ class DecisiveRepairCoordinator:
                     page._swipe_left()
         return None
 
+    def _locate_card(self, page: BathPage, identity: str, name: str) -> RepairShipInfo | None:
+        """找到待修舰船的卡片；舰名或时长没读到就隔 1 秒重读，最多再读两次。"""
+        self._open_choose_repair(page)
+        card = self._find_card(page, identity)
+        for attempt in range(1, QUOTE_RETRY_LIMIT + 1):
+            if card is not None and parse_repair_duration(card.repair_time) is not None:
+                break
+            _log.info(
+                '[决战] 未读到 {} 的{}，{} 秒后重读（第 {}/{} 次）',
+                name,
+                '维修时长' if card is not None else '舰名',
+                QUOTE_RETRY_SECONDS,
+                attempt,
+                QUOTE_RETRY_LIMIT,
+            )
+            self._ctx.stop_event.wait(QUOTE_RETRY_SECONDS)
+            if self._ctx.stop_event.is_set():
+                break
+            card = self._find_card(page, identity)
+        return card
+
     def _quote_and_dispatch(self, page: BathPage, identity: str, name: str) -> bool:
         """读取时长并处理一艘舰。浴室无法接单时暂停本批操作。"""
         try:
-            card = self._find_card(page, identity)
+            card = self._locate_card(page, identity, name)
         except NavigationError:
             self._check_stop()
             screen = self._ctx.ctrl.screenshot()
@@ -533,6 +563,8 @@ class DecisiveRepairCoordinator:
             self._retry_at[identity] = self._clock() + max(
                 5.0, self._ctx.bathroom.get_waiting_time()
             )
+            return False
+        if self._ctx.stop_event.is_set():
             return False
         seconds = parse_repair_duration(card.repair_time) if card else None
         decision = decide_repair(
@@ -544,7 +576,11 @@ class DecisiveRepairCoordinator:
         if decision.action is RepairAction.RECHECK:
             self._failed_quotes.add(identity)
             self._retry_at.pop(identity, None)
-            _log.warning('[决战] 在浴室未读到 {} 的维修时长，本次跳过这艘船', name)
+            _log.warning(
+                '[决战] 重读 {} 次后仍未读到 {} 的维修时长，本次跳过这艘船',
+                QUOTE_RETRY_LIMIT,
+                name,
+            )
             return True
         if decision.action is RepairAction.QUICK:
             self._long_repairs.add(identity)

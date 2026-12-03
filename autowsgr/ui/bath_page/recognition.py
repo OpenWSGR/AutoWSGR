@@ -229,12 +229,17 @@ def _ocr_card(
     time_results = ocr.recognize(scaled)
 
     time_text: str = ''
+    raw_times: list[str] = []
     for r in time_results:
         if r.bbox is None:
             continue
+        raw_times.append(r.text.strip())
         time_text = _normalize_time(r.text)
         if time_text:
             break
+    if not time_text:
+        # 留着原始文本，便于判断是数字缺位、还是整行没识别到。
+        _log.debug('[修理识别] 时间未解析出时长: name={} raw={}', name or '', raw_times)
 
     if name is None and time_text == '':
         return None

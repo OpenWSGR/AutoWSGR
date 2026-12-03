@@ -8,22 +8,27 @@ import pytest
 
 from autowsgr.constants import ship_name_identity
 from autowsgr.ops.decisive.controller import DecisiveResult
+from autowsgr.ops.decisive.repair import QUOTE_RETRY_LIMIT, QUOTE_RETRY_SECONDS
 from autowsgr.types import DecisivePhase
 from autowsgr.types import ShipDamageState as Damage
 from autowsgr.ui.bath_page.page import RepairShipInfo
 from testing.ops.test_decisive_repair import _bath, _controller, _snapshot
 
 
+# 读不出时长时，每艘船先隔 1 秒重读两次，之后才轮到等维修结束。
+_RETRIES = [QUOTE_RETRY_SECONDS] * QUOTE_RETRY_LIMIT
+
+
 @pytest.mark.parametrize(
     ('count', 'waiting_ship', 'expected_waits', 'expected'),
     [
-        (7, False, [], DecisiveResult.CHAPTER_CLEAR),
-        (7, True, [7], DecisiveResult.CHAPTER_CLEAR),
-        (1, False, [], DecisiveResult.ERROR),
-        (2, True, [], DecisiveResult.ERROR),
-        (7, True, [7], DecisiveResult.STOPPED),
+        (7, False, _RETRIES, DecisiveResult.CHAPTER_CLEAR),
+        (7, True, [*_RETRIES, 5], DecisiveResult.CHAPTER_CLEAR),
+        (1, False, _RETRIES, DecisiveResult.ERROR),
+        (2, True, _RETRIES, DecisiveResult.ERROR),
+        (7, True, [QUOTE_RETRY_SECONDS], DecisiveResult.STOPPED),
     ],
-    ids=['reserve', 'repair-can-fill', 'only-ship', 'repair-cannot-fill', 'stop-during-wait'],
+    ids=['reserve', 'repair-can-fill', 'only-ship', 'repair-cannot-fill', 'stop-during-retry'],
 )
 def test_failed_quote_through_scheduler(
     monkeypatch: pytest.MonkeyPatch,

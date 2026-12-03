@@ -12,7 +12,12 @@ from autowsgr.context import GameContext
 from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.infra import ActionFailedError, DecisiveConfig, EmulatorConfig, UserConfig
 from autowsgr.ops.decisive.controller import DecisiveController
-from autowsgr.ops.decisive.repair import RepairOutcome, RepairStatus
+from autowsgr.ops.decisive.repair import (
+    QUOTE_RETRY_LIMIT,
+    QUOTE_RETRY_SECONDS,
+    RepairOutcome,
+    RepairStatus,
+)
 from autowsgr.types import OSType
 from autowsgr.types import ShipDamageState as Damage
 from autowsgr.ui.bath_page.page import RepairShipInfo
@@ -279,10 +284,44 @@ def test_unreadable_duration_fails_without_dispatch(
     assert outcome.wait_seconds is None
     assert 'U-0' in outcome.detail
     bath._swipe_left.assert_not_called()
-    bath.recognize_repair_ships.assert_called_once()
+    assert bath.recognize_repair_ships.call_count == QUOTE_RETRY_LIMIT + 1
     ctrl._ctx.ctrl.click.assert_not_called()
     assert not ctrl._repairs.due_identities
     assert ctrl._ctx.get_ship('U-0').repair_end_time == 0
+
+
+def test_blank_duration_reread_before_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctrl, _ = _controller(threshold=60, count=1)
+    blank = RepairShipInfo('U-0', (0.1, 0.5), '')
+    quoted = RepairShipInfo('U-0', (0.1, 0.5), '00:00:30')
+    bath = _bath(monkeypatch, ctrl, [blank])
+    bath.recognize_repair_ships.side_effect = [[blank], [blank], [quoted]]
+    _prepare(ctrl, {'U-0': Damage.SEVERE})
+    outcome = _save(ctrl, monkeypatch)
+    assert (outcome.status, outcome.wait_seconds) == (RepairStatus.WAITING, 30)
+    assert bath.recognize_repair_ships.call_count == QUOTE_RETRY_LIMIT + 1
+    ctrl._ctx.ctrl.click.assert_called_once_with(*quoted.position)
+    assert ctrl._ctx.get_ship('U-0').repair_end_time == 1030
+
+
+def test_quote_retry_waits_one_second_between_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctrl, _ = _controller(threshold=60, count=1)
+    blank = RepairShipInfo('U-0', (0.1, 0.5), '')
+    quoted = RepairShipInfo('U-0', (0.1, 0.5), '00:00:30')
+    bath = _bath(monkeypatch, ctrl, [blank])
+    bath.recognize_repair_ships.side_effect = [[blank], [quoted]]
+    waits: list[float] = []
+
+    def wait(seconds: float) -> bool:
+        waits.append(seconds)
+        return False
+
+    monkeypatch.setattr(ctrl._ctx.stop_event, 'wait', wait)
+    _prepare(ctrl, {'U-0': Damage.SEVERE})
+    _save(ctrl, monkeypatch)
+    assert waits == [QUOTE_RETRY_SECONDS]
+    assert bath.recognize_repair_ships.call_count == 2
+    ctrl._ctx.ctrl.click.assert_called_once_with(*quoted.position)
 
 
 @pytest.mark.parametrize(('duration', 'seconds'), [('00:00:00', 0), ('00:00:59', 59)])
