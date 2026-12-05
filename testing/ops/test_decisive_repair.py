@@ -15,13 +15,12 @@ from autowsgr.ops.decisive.controller import DecisiveController
 from autowsgr.ops.decisive.repair import (
     BATH_FULL_RECHECK_SECONDS,
     BATH_RETRY_LIMIT,
-    BATH_RETRY_SECONDS,
     QUOTE_RETRY_LIMIT,
     QUOTE_RETRY_SECONDS,
     RepairOutcome,
     RepairStatus,
 )
-from autowsgr.types import OSType
+from autowsgr.types import OSType, PageName
 from autowsgr.types import ShipDamageState as Damage
 from autowsgr.ui.bath_page.page import RepairShipInfo
 from autowsgr.ui.bath_page.recognition import _ocr_card
@@ -434,12 +433,14 @@ def test_bath_refuses_to_open_keeps_pending_and_backs_off(monkeypatch: pytest.Mo
     bath.go_to_choose_repair.side_effect = NavigationError('overlay unavailable')
     _prepare(ctrl, {'U-0': Damage.SEVERE})
     result = _save(ctrl, monkeypatch)
+    # 列表打不开和浴场满走同一条原地重试，连续 3 次后按浴位数不足长退避。
     assert (result.status, result.wait_seconds, result.targets) == (
         RepairStatus.WAITING,
-        5,
+        BATH_FULL_RECHECK_SECONDS,
         ('U-0',),
     )
-    clock.return_value += 5
+    assert bath.go_to_choose_repair.call_count == BATH_RETRY_LIMIT
+    clock.return_value += BATH_FULL_RECHECK_SECONDS
     assert ctrl._repairs.poll().status is RepairStatus.NEEDS_BATH
     ctrl._ctx.ctrl.click.assert_not_called()
 
@@ -688,25 +689,57 @@ def test_bath_deadline_counts_from_dispatch_click(monkeypatch: pytest.MonkeyPatc
     assert _save(ctrl, monkeypatch).wait_seconds == 28
 
 
-def test_rejected_bath_retries_quickly_then_waits_ten_minutes(
+def test_rejected_bath_retries_in_place_then_waits_ten_minutes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctrl, clock = _controller(threshold=1800, count=1)
     bath = _bath(monkeypatch, ctrl, [RepairShipInfo('U-0', (0.1, 0.5), '00:10:00')])
     bath.wait_repair_accepted.return_value = False
     _prepare(ctrl, {'U-0': Damage.SEVERE})
+    nav = MagicMock()
+    monkeypatch.setattr('autowsgr.ops.decisive.repair.goto_page', nav)
+    ctrl._repairs.save_progress(MagicMock(), MagicMock())
+
+    result = ctrl._repairs.dispatch_pending()
+    assert (result.status, result.wait_seconds) == (
+        RepairStatus.WAITING,
+        BATH_FULL_RECHECK_SECONDS,
+    )
+    # 快速重试都留在浴室里：只去了浴室和主页，没有回决战重读准备页。
+    assert [call.args[1] for call in nav.call_args_list] == [PageName.BATH, PageName.MAIN]
+    assert bath.wait_repair_accepted.call_count == BATH_RETRY_LIMIT
+    # 判定浴位数不足后，下一次核实只点一次，不再快速重试。
+    clock.return_value += BATH_FULL_RECHECK_SECONDS
+    assert ctrl._repairs.dispatch_pending().wait_seconds == BATH_FULL_RECHECK_SECONDS
+    assert bath.wait_repair_accepted.call_count == BATH_RETRY_LIMIT + 1
+    assert ctrl._ctx.get_ship('U-0').repair_end_time == 0
+
+
+def test_reopened_list_without_target_is_treated_as_dispatched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctrl, clock = _controller(threshold=1800, count=1)
+    card = RepairShipInfo('U-0', (0.1, 0.5), '00:10:00')
+    bath = _bath(monkeypatch, ctrl, [card])
+    bath.wait_repair_accepted.return_value = False  # 点击后没等到列表关闭
+    reads: list[list[RepairShipInfo]] = [[card], []]
+
+    def read_cards() -> list[RepairShipInfo]:
+        return reads.pop(0) if reads else []
+
+    bath.recognize_repair_ships.side_effect = read_cards
+    _prepare(ctrl, {'U-0': Damage.SEVERE})
     monkeypatch.setattr('autowsgr.ops.decisive.repair.goto_page', MagicMock())
     ctrl._repairs.save_progress(MagicMock(), MagicMock())
 
-    waits = []
-    for _ in range(BATH_RETRY_LIMIT):
-        waits.append(ctrl._repairs.dispatch_pending().wait_seconds)
-        clock.return_value += waits[-1]
-    assert waits == [BATH_RETRY_SECONDS] * (BATH_RETRY_LIMIT - 1) + [BATH_FULL_RECHECK_SECONDS]
-    # 判定浴位数不足后不再快速重试，保持 10 分钟一次的核实间隔。
-    assert ctrl._repairs.dispatch_pending().wait_seconds == BATH_FULL_RECHECK_SECONDS
-    assert ctrl._ctx.get_ship('U-0').repair_end_time == 0
-    assert ctrl._ctx.ctrl.click.call_count == BATH_RETRY_LIMIT + 1
+    result = ctrl._repairs.dispatch_pending()
+    # 重开列表后目标消失：说明上一次点击其实生效了，只是确认超时。
+    assert (result.status, result.wait_seconds) == (
+        RepairStatus.WAITING,
+        BATH_FULL_RECHECK_SECONDS,
+    )
+    assert ctrl._ctx.get_ship('U-0').repair_end_time == clock() + BATH_FULL_RECHECK_SECONDS
+    assert bath.wait_repair_accepted.call_count == 1
 
 
 def test_settled_fleet_reenters_instead_of_waiting_for_bath(
@@ -745,5 +778,5 @@ def test_settled_fleet_waits_when_no_reserve_can_fill_it(
     outcome = ctrl._repairs.dispatch_pending()
     assert (outcome.status, outcome.wait_seconds) == (
         RepairStatus.WAITING,
-        BATH_RETRY_SECONDS,
+        BATH_FULL_RECHECK_SECONDS,
     )

@@ -55,6 +55,16 @@ BATH_FULL_RECHECK_SECONDS = 600.0
 """判定浴位数不足后，再次核实的间隔 (秒)。"""
 
 
+class _Attempt(StrEnum):
+    """单次派修的结局。"""
+
+    DONE = 'done'
+    """这艘船本轮已处理完毕：入浴成功、无需入浴或暂不派修。"""
+
+    REJECTED = 'rejected'
+    """浴场没有接受这次点击，可以重开待修列表再试。"""
+
+
 class RepairStatus(StrEnum):
     READY = 'ready'
     NEEDS_BATH = 'needs_bath'
@@ -580,23 +590,18 @@ class DecisiveRepairCoordinator:
         self._retry_at.pop(identity, None)
         return True
 
-    def _quote_and_dispatch(self, page: BathPage, identity: str, name: str) -> bool:
-        """读取时长并处理一艘舰。浴室无法接单时暂停本批操作。"""
-        try:
-            card = self._locate_card(page, identity, name)
-        except NavigationError:
-            self._check_stop()
-            screen = self._ctx.ctrl.screenshot()
-            if not page.is_current_page(screen) or page.has_choose_repair_overlay(screen):
-                raise
-            # 浴室没有打开选船页，等有空闲浴位后再派这艘船入浴。
-            self._retry_at[identity] = self._clock() + max(
-                5.0, self._ctx.bathroom.get_waiting_time()
-            )
-            return False
-        if self._ctx.stop_event.is_set():
-            return False
-        seconds = parse_repair_duration(card.repair_time) if card else None
+    def _dispatch_once(
+        self, page: BathPage, identity: str, name: str, quoted: int | None
+    ) -> tuple[_Attempt, int | None]:
+        """重开待修列表读一次并尝试派修；``quoted`` 是上一轮读到的时长。"""
+        # _locate_card 在列表已打开时会先关闭再重开，所以每次拿到的都是新帧。
+        card = self._locate_card(page, identity, name)
+        if card is None and quoted is not None:
+            # 重开列表后目标已消失：上一次点击其实被接受了，只是确认超时。
+            _log.info('[决战] 重开待修列表后 {} 已不在其中，按已入浴处理', name)
+            self._accept_bath(identity, name, quoted)
+            return _Attempt.DONE, None
+        seconds = parse_repair_duration(card.repair_time) if card is not None else None
         decision = decide_repair(
             required=True,
             repairing=False,
@@ -604,59 +609,86 @@ class DecisiveRepairCoordinator:
             quick_threshold_seconds=self._settings.quick_repair_threshold_seconds,
         )
         if self._register_skip(decision, identity, name, seconds):
-            return True
+            return _Attempt.DONE, seconds
         assert card is not None
         assert decision.action is RepairAction.BATH
         if not self._ctx.bathroom.is_available():
             self._retry_at[identity] = self._clock() + max(
                 1.0, self._ctx.bathroom.get_waiting_time()
             )
-            return True
+            return _Attempt.DONE, seconds
         self._check_stop()
         dispatched_at = self._clock()
         self._ctx.ctrl.click(*card.position)
         if not page.wait_repair_accepted():
             self._ctx.bathroom.mark_unknown()
-            self._note_bath_rejected(name)
-            return False
+            return _Attempt.REJECTED, seconds
         assert seconds is not None
-        deadline = dispatched_at + seconds
-        self._acquired[identity].record_bath(deadline)
+        self._accept_bath(identity, name, seconds, dispatched_at=dispatched_at)
+        return _Attempt.DONE, seconds
+
+    def _accept_bath(
+        self, identity: str, name: str, seconds: int, *, dispatched_at: float | None = None
+    ) -> None:
+        """登记已入浴的舰船，按点击时刻推算复查时间。"""
+        clicked_at = self._clock() if dispatched_at is None else dispatched_at
+        self._acquired[identity].record_bath(clicked_at + seconds)
         self._retry_at.pop(identity, None)
         self._bath_strikes = 0
         _log.info('[决战] {} 已入浴，{} 秒后复查', name, seconds)
         self._ctx.bathroom.occupy(seconds)
-        self._check_stop()
-        return True
 
-    def _note_bath_rejected(self, name: str) -> None:
-        """入浴未被接受：先按短间隔重试，连续失败后按浴位数不足长退避。
+    def _quote_and_dispatch(self, page: BathPage, identity: str, name: str) -> bool:
+        """读取时长并处理一艘舰；浴场满时留在浴室重开列表重试。"""
+        quoted: int | None = None
+        while True:
+            if self._ctx.stop_event.is_set():
+                return False
+            try:
+                attempt, seconds = self._dispatch_once(page, identity, name, quoted)
+            except NavigationError:
+                self._check_stop()
+                screen = self._ctx.ctrl.screenshot()
+                if not page.is_current_page(screen) or page.has_choose_repair_overlay(screen):
+                    raise
+                # 选船列表打不开通常也是浴场满，走同一条原地重试路径。
+                attempt, seconds = _Attempt.REJECTED, None
+            if seconds is not None:
+                quoted = seconds
+            if attempt is not _Attempt.REJECTED:
+                return True
+            wait = self._note_bath_rejected(name)
+            if wait is None:
+                return False
+            self._ctx.stop_event.wait(wait)
+
+    def _note_bath_rejected(self, name: str) -> float | None:
+        """登记一次入浴被拒；返回原地重试前要等的秒数，None 表示改按浴位数不足处理。
 
         浴室槽位由游戏维护，脚本只能看到自己派出的维修；先给几次快速重试的
         机会，仍进不去就视为浴位数不足，改为每 :data:`BATH_FULL_RECHECK_SECONDS`
-        秒核实一次，避免反复跳页空转。
+        秒核实一次。快速重试都留在浴室里做，不必每轮返回决战重读准备页。
         """
         self._bath_strikes += 1
-        if self._bath_strikes >= BATH_RETRY_LIMIT:
-            wait = BATH_FULL_RECHECK_SECONDS
-            _log.warning(
-                '[决战] {} 连续 {} 次未能入浴，按浴位数不足处理，{:.0f} 分钟后再核实',
-                name,
-                self._bath_strikes,
-                wait / 60,
-            )
-        else:
-            wait = BATH_RETRY_SECONDS
+        if self._bath_strikes < BATH_RETRY_LIMIT:
             _log.info(
-                '[决战] {} 入浴未被接受（浴场已满），{} 秒后重试（第 {}/{} 次）',
+                '[决战] {} 入浴未被接受（浴场已满），{} 秒后重开待修列表重试（第 {}/{} 次）',
                 name,
-                wait,
+                BATH_RETRY_SECONDS,
                 self._bath_strikes,
                 BATH_RETRY_LIMIT,
             )
-        at = self._clock() + wait
+            return BATH_RETRY_SECONDS
+        _log.warning(
+            '[决战] {} 连续 {} 次未能入浴，按浴位数不足处理，{:.0f} 分钟后再核实',
+            name,
+            self._bath_strikes,
+            BATH_FULL_RECHECK_SECONDS / 60,
+        )
+        at = self._clock() + BATH_FULL_RECHECK_SECONDS
         for identity in self._pending:
             self._retry_at[identity] = at
+        return None
 
     def dispatch_pending(self) -> RepairOutcome:
         """到浴室逐一核实待修舰名和耗时，立即安排短修。"""
