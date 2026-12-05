@@ -26,7 +26,9 @@ class DecisiveState:
     score:
         当前可用资源分数 (蜂蜜)。
     ships:
-        已获取的全部舰船名集合。
+        已获取的全部舰船名集合（只由船舱扫描确认）。
+    pending_purchases:
+        已点击购买、尚未经船舱确认的舰名，仅用于严格模式的重复舰船判定。
     fleet:
         当前编队舰船列表 (索引 0 留空, 1-6 为位置)。
     ship_stats:
@@ -39,8 +41,16 @@ class DecisiveState:
     phase: DecisivePhase = DecisivePhase.INIT
     score: int = 10
     ships: set[str] = field(default_factory=set)
+    pending_purchases: set[str] = field(default_factory=set)
     fleet: list[str] = field(default_factory=lambda: [''] * 7)
     ship_stats: list[ShipDamageState] = field(default_factory=lambda: [ShipDamageState.NO_SHIP] * 6)
+
+    # 战果已提交后，收完选路、战备或掉落，才能在下一节点交回调度。
+    node_completed: bool = False
+    at_node_boundary: bool = False
+    # 其他任务接管过页面时，先导航回总览，并核对将要进入的小关。
+    navigate_to_entry: bool = False
+    expected_stage: int | None = None
 
     def reset(self) -> None:
         """重置状态 (保留 chapter)。"""
