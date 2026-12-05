@@ -715,6 +715,24 @@ def test_rejected_bath_retries_in_place_then_waits_ten_minutes(
     assert ctrl._ctx.get_ship('U-0').repair_end_time == 0
 
 
+def test_reset_stage_keeps_bath_full_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctrl, _clock = _controller(threshold=1800, count=1)
+    bath = _bath(monkeypatch, ctrl, [RepairShipInfo('U-0', (0.1, 0.5), '00:10:00')])
+    bath.wait_repair_accepted.return_value = False
+    _prepare(ctrl, {'U-0': Damage.SEVERE})
+    monkeypatch.setattr('autowsgr.ops.decisive.repair.goto_page', MagicMock())
+    ctrl._repairs.save_progress(MagicMock(), MagicMock())
+    assert ctrl._repairs.dispatch_pending().wait_seconds == BATH_FULL_RECHECK_SECONDS
+    assert bath.wait_repair_accepted.call_count == BATH_RETRY_LIMIT
+
+    # 换小关只清本小关的登记：浴场满沿用原判定，不再重做一轮快速重试。
+    ctrl._repairs.reset_stage()
+    _prepare(ctrl, {'U-0': Damage.SEVERE})
+    ctrl._repairs.save_progress(MagicMock(), MagicMock())
+    assert ctrl._repairs.dispatch_pending().wait_seconds == BATH_FULL_RECHECK_SECONDS
+    assert bath.wait_repair_accepted.call_count == BATH_RETRY_LIMIT + 1
+
+
 def test_reopened_list_without_target_is_treated_as_dispatched(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

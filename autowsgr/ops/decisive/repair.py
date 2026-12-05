@@ -114,10 +114,16 @@ class DecisiveRepairCoordinator:
         self._ctx = ctx
         self._config = config
         self._configured = _named_ships([*config.level1, *config.level2])
+        # 浴场满不随小关变化，连击计数跨小关保留，避免每个小关都重做一轮快速重试。
+        self._bath_strikes = 0
         self.reset_stage()
 
     def reset_stage(self) -> None:
-        """开始新一轮或确认切换小关时，清理本小关的登记。"""
+        """开始新一轮或确认切换小关时，清理本小关的登记。
+
+        浴场是否已满属于浴室的状态而非小关的状态，因此 :attr:`_bath_strikes`
+        不在这里清零，只在成功入浴后归零。
+        """
         self._chapter_stage: tuple[int, int] | None = None
         self._acquired: dict[str, Ship] = {}  # 只引用本小关实见舰船在 ctx 中的记录
         self._damage: dict[str, ShipDamageState] = {}
@@ -129,7 +135,6 @@ class DecisiveRepairCoordinator:
         self._settled = False
         self._retry_at: dict[str, float] = {}
         self._failed_quotes: set[str] = set()
-        self._bath_strikes = 0
 
     @property
     def saved(self) -> bool:
