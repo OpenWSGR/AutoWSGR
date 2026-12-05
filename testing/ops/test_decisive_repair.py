@@ -707,3 +707,43 @@ def test_rejected_bath_retries_quickly_then_waits_ten_minutes(
     assert ctrl._repairs.dispatch_pending().wait_seconds == BATH_FULL_RECHECK_SECONDS
     assert ctrl._ctx.get_ship('U-0').repair_end_time == 0
     assert ctrl._ctx.ctrl.click.call_count == BATH_RETRY_LIMIT + 1
+
+
+def test_settled_fleet_reenters_instead_of_waiting_for_bath(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctrl, _ = _controller(threshold=1800, count=2)
+    bath = _bath(monkeypatch, ctrl, [RepairShipInfo('U-9', (0.1, 0.5), '00:10:00')])
+    bath.wait_repair_accepted.return_value = False
+    # U-9 是掉落舰，不在配置里；它被浴场挡住不影响配置编队凑齐。
+    ctrl._repairs.observe_inventory(
+        [*ctrl._config.level1, 'U-9'],
+        chapter=1,
+        stage=1,
+        damage={'U-0': Damage.NORMAL, 'U-1': Damage.NORMAL, 'U-9': Damage.SEVERE},
+    )
+    monkeypatch.setattr('autowsgr.ops.decisive.repair.goto_page', MagicMock())
+    assert ctrl._repairs.park_after_settlement()
+    outcome = ctrl._repairs.dispatch_pending()
+    assert (outcome.status, outcome.wait_seconds) == (RepairStatus.REENTER, None)
+
+
+def test_settled_fleet_waits_when_no_reserve_can_fill_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctrl, _ = _controller(threshold=1800, count=2)
+    bath = _bath(monkeypatch, ctrl, [RepairShipInfo('U-0', (0.1, 0.5), '00:10:00')])
+    bath.wait_repair_accepted.return_value = False
+    ctrl._repairs.observe_inventory(
+        ctrl._config.level1,
+        chapter=1,
+        stage=1,
+        damage={'U-0': Damage.SEVERE, 'U-1': Damage.NORMAL},
+    )
+    monkeypatch.setattr('autowsgr.ops.decisive.repair.goto_page', MagicMock())
+    assert ctrl._repairs.park_after_settlement()
+    outcome = ctrl._repairs.dispatch_pending()
+    assert (outcome.status, outcome.wait_seconds) == (
+        RepairStatus.WAITING,
+        BATH_RETRY_SECONDS,
+    )

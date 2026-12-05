@@ -704,9 +704,10 @@ class DecisiveRepairCoordinator:
     def _next_resume(self, now: float, pool: set[str]) -> RepairOutcome:
         slot_waits = [at - now for at in self._retry_at.values() if at > now]
         if self._settled:
-            if slot_waits:
-                return self._outcome(RepairStatus.WAITING, wait_seconds=min(slot_waits))
-            return self._outcome(RepairStatus.REENTER)
+            # 浴场满只挡住派修，不该连出征一起停：通关后先看能否带替补续战。
+            if self.due_identities or self.can_continue_without_pending or not slot_waits:
+                return self._outcome(RepairStatus.REENTER)
+            return self._outcome(RepairStatus.WAITING, wait_seconds=min(slot_waits))
         # 有些候补舰只知道舰名，要换入编队后才能核对伤情。
         if self._failed_quotes and len(pool - self._failed_quotes) < self.target_size:
             names = '、'.join(self._pending[key] for key in sorted(self._failed_quotes & pool))
