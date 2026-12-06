@@ -555,10 +555,11 @@ def test_missing_or_ambiguous_price_cannot_shift_adjacent_cards() -> None:
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     ocr = MagicMock()
     ocr.recognize_number.return_value = 8
+    # 费用行送入 OCR 前会放大 3 倍，mock 返回的 bbox 需处于放大后的坐标空间。
     ocr.recognize.return_value = [
-        OCRResult('x5', 0.9, (380, 4, 402, 26)),  # 第三张卡
-        OCRResult('x1', 0.9, (55, 4, 80, 26)),  # 第一张卡的两次读数冲突
-        OCRResult('x4', 0.9, (65, 4, 92, 26)),
+        OCRResult('x5', 0.9, (1140, 12, 1206, 78)),  # 第三张卡
+        OCRResult('x1', 0.9, (165, 12, 240, 78)),  # 第一张卡的两次读数冲突
+        OCRResult('x4', 0.9, (195, 12, 276, 78)),
         OCRResult('x3', 0.9),
     ]
     ocr.recognize_ship_name.return_value = 'U-96'

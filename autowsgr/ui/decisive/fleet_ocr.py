@@ -37,6 +37,30 @@ if TYPE_CHECKING:
 
 _log = get_logger('ui.decisive')
 
+_COST_OCR_SCALE = 3
+"""费用行 OCR 前的放大倍数。费用文字仅约 12px 高，原尺寸识别易把 x8 读成 3。"""
+
+
+def _scale_image(image: np.ndarray, scale: int) -> np.ndarray:
+    """按整数倍放大图像，保持通道顺序与色彩。"""
+    if image.size == 0 or scale <= 1:
+        return image
+    return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+
+def _prepare_cost_roi(image: np.ndarray, *, scale: int = _COST_OCR_SCALE) -> np.ndarray:
+    """费用行放大：先转灰度再放大，避免彩色插值污染小字笔画。
+
+    费用文字是彩色字，放大插值会把颜色扩散到笔画边缘；EasyOCR 又把输入按 BGR
+    解释（本项目传入 RGB），通道错位下彩色笔画更易被读错。转灰度后实测
+    放大 2 到 6 倍都能稳定读出 x6/x8/x12/x24，故这里不做二值化，避免整张卡被丢掉。
+    """
+    if image.size == 0:
+        return image
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    gray = _scale_image(gray, scale)
+    return cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+
 
 def _parse_offer_cost_text(text: str) -> int | None:
     """解析战备舰队购买界面的费用文本，兼容 x4 / X4 格式。"""
@@ -56,7 +80,7 @@ def _prepare_text_roi(image: np.ndarray, *, scale: int = 4) -> np.ndarray:
         return image
 
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-    gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    gray = _scale_image(gray, scale)
     gray = cv2.GaussianBlur(gray, (3, 3), 0)
     norm = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
     binary = cv2.threshold(norm, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
@@ -74,6 +98,23 @@ def _prepare_name_roi(image: np.ndarray) -> np.ndarray:
     lightness_channel = cv2.equalizeHist(lightness_channel)
     enhanced = cv2.merge((lightness_channel, a, b))
     return cv2.cvtColor(enhanced, cv2.COLOR_LAB2RGB)
+
+
+def _ordered_slot_costs(costs: dict[int, list[int]]) -> list[int | str | None]:
+    """按卡位顺序整理识别到的费用。
+
+    ``None`` 表示该卡位没读到；``'6/8'`` 表示同一卡位读出多个互相矛盾的值。
+    """
+    ordered: list[int | str | None] = []
+    for slot in range(len(SHIP_NAME_X_RANGES)):
+        values = costs.get(slot, [])
+        if not values:
+            ordered.append(None)
+        elif len(values) == 1:
+            ordered.append(values[0])
+        else:
+            ordered.append('/'.join(str(value) for value in values))
+    return ordered
 
 
 def recognize_fleet_options(
@@ -115,14 +156,16 @@ def recognize_fleet_options(
         score = 0
         _log.warning('[舰队OCR] 分数 OCR 失败')
 
-    # 2. 恢复原版费用识别：整行 OCR + 本地解析 x4/x5
+    # 2. 费用识别：整行放大后再 OCR + 本地解析 x4/x5
     cost_roi = ROI(
         x1=COST_AREA[0][0],
         y1=COST_AREA[1][1],
         x2=COST_AREA[1][0],
         y2=COST_AREA[0][1],
     )
-    cost_img = cost_roi.crop(screen)
+    # 费用文字仅约 12px 高，原尺寸直接识别会把 x8 读成 3、x12 读成 32。
+    # 先裁剪再放大，bbox 需按 _COST_OCR_SCALE 换算回原始 ROI 坐标再归属卡位。
+    cost_img = _prepare_cost_roi(cost_roi.crop(screen))
     cost_results = ocr.recognize(cost_img, allowlist='0123456789xX')
     # OCR 漏掉一张卡的费用时，其余费用仍按画面位置归属。
     costs: dict[int, list[int]] = {}
@@ -131,11 +174,15 @@ def recognize_fleet_options(
         cost = _parse_offer_cost_text(result.text)
         if result.bbox is None or cost is None or cost < 0:
             continue
-        center = (int(cost_roi.x1 * width) + (result.bbox[0] + result.bbox[2]) / 2) / width
+        bbox_center = (result.bbox[0] + result.bbox[2]) / 2 / _COST_OCR_SCALE
+        center = (int(cost_roi.x1 * width) + bbox_center) / width
         for slot, (left, right) in enumerate(SHIP_NAME_X_RANGES):
             if left <= center <= right:
                 costs.setdefault(slot, []).append(cost)
                 break
+
+    # 按卡位顺序输出每个卡位识别到的费用，用于核对费用行识别质量。
+    _log.debug('[舰队OCR] 卡位费用: {}', _ordered_slot_costs(costs))
 
     selections: dict[str, FleetSelection] = {}
     for i, values in sorted(costs.items()):
