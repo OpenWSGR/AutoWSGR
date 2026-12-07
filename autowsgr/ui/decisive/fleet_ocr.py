@@ -230,21 +230,31 @@ def use_skill(
     ctx: GameContext,
     ocr: OCREngine,
 ) -> list[str]:
-    """在地图页使用一次副官技能并返回识别到的舰船。"""
+    """在地图页使用一次副官技能并返回识别到的舰船。
+
+    技能横幅可能延迟出现，扫描为空时等待 1s 重试，最多共扫描 3 次。
+    """
     skill_pos = (0.2143, 0.894)
     ship_area = ROI(x1=0.26, y1=0.685, x2=0.74, y2=0.715)
+    max_scans = 3
 
     check_stop(ctx.stop_event)
     ctx.ctrl.click(*skill_pos)
     ctx.stop_event.wait(1.0)
-    check_stop(ctx.stop_event)
 
-    screen = ctx.ctrl.screenshot()
-    crop = ship_area.crop(screen)
-    result = ocr.recognize_ship_names(crop)
     acquired: list[str] = []
-    if result is not None:
-        acquired.extend(result)
+    for attempt in range(max_scans):
+        check_stop(ctx.stop_event)
+        screen = ctx.ctrl.screenshot()
+        crop = ship_area.crop(screen)
+        result = ocr.recognize_ship_names(crop)
+        if result is not None:
+            acquired.extend(result)
+        if acquired:
+            break
+        if attempt < max_scans - 1:
+            _log.debug('[舰队OCR] 技能扫描第 {} 次为空, 等待 1s 后重试', attempt + 1)
+            ctx.stop_event.wait(1.0)
 
     check_stop(ctx.stop_event)
     ctx.ctrl.click(*skill_pos)  # 快进一下
