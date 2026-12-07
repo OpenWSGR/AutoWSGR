@@ -361,6 +361,7 @@ class DecisivePhaseHandlers(DecisiveBase):
 
         check_stop(self._ctx.stop_event)
         if self._map.close_fleet_overlay():
+            self._fallback_leaves = 0
             self._state.phase = DecisivePhase.PREPARE_COMBAT
             return
 
@@ -385,7 +386,36 @@ class DecisivePhaseHandlers(DecisiveBase):
         check_stop(self._ctx.stop_event)
         if not self._map.close_fleet_overlay():
             raise RuntimeError('决战选船界面在购买最低费舰卡后仍未关闭')
-        self._state.phase = DecisivePhase.RETREAT
+        self._fallback_exit()
+
+    def _fallback_exit(self) -> None:
+        """选船弹窗关闭兜底的退出决策。
+
+        依据当前节点决定退出方式：A 点或未知节点直接撤退重来；
+        其他节点撤退会重置小节进度，改为暂离后重进，从原节点继续。
+        兜底暂离连续触发 2 次（期间未成功正常关闭弹窗）时抛出异常终止。
+        """
+        node = self._state.node
+        if node in {'A', 'U'}:
+            _log.info('[决战] 兜底退出: 节点 {} 允许撤退', node)
+            self._state.phase = DecisivePhase.RETREAT
+            return
+        self._fallback_leaves += 1
+        if self._fallback_leaves >= 2:
+            raise RuntimeError(
+                f'决战选船弹窗关闭兜底已连续暂离 {self._fallback_leaves} 次, 终止本轮'
+            )
+        _log.info(
+            '[决战] 兜底退出: 节点 {} 不允许撤退, 执行暂离后重进 (第 {} 次)',
+            node,
+            self._fallback_leaves,
+        )
+        self._execute_leave()
+        self._state.expected_stage = self._state.stage
+        self._state.navigate_to_entry = True
+        self._has_chosen_fleet = False
+        self._inventory_refresh_required = True
+        self._state.phase = DecisivePhase.ENTER_MAP
 
     def _handle_advance_choice(self) -> None:
         """选择前进点。"""

@@ -44,6 +44,7 @@ class DecisiveBase:
         _has_chosen_fleet  是否已经历过战备舰队获取
         _wait_deadline     等待超时截止时间
         _use_last_fleet_attempts  使用上次舰队尝试次数
+        _fallback_leaves   选船弹窗兜底暂离的连续触发次数
 
     继承体系::
 
@@ -107,6 +108,7 @@ class DecisiveBase:
         self._tracking: DecisiveTrackingSession | None = None
         self._known_start_stage: int | None = None
         self._battle_encounter_id: str | None = None
+        self._fallback_leaves: int = 0
 
     def _close_tracking(self) -> None:
         """整个小关结束或中断时结算一次；单场战斗不拥有会话。"""

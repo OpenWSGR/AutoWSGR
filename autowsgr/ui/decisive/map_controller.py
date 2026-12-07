@@ -522,25 +522,34 @@ class DecisiveMapController:
         time.sleep(1.5)
 
     def close_fleet_overlay(self) -> bool:
-        """关闭战备舰队获取 overlay，并确认已离开该弹窗。"""
-        try:
-            self.wait_for_overlay(DecisiveOverlay.FLEET_ACQUISITION, timeout=self._wait_timeout)
-            click_and_wait_for_page(
-                self._ctrl,
-                CLICK_FLEET_CLOSE,
-                lambda image: (
-                    self._phase_on_screen(image)
-                    in {DecisivePhase.PREPARE_COMBAT, DecisivePhase.ADVANCE_CHOICE}
-                ),
-                config=NavConfig(timeout=self._wait_timeout, interval=0.3),
-                target='决战地图或前进点',
-                stop_event=self._ctx.stop_event,
-                timeout_error=TimeoutError,
-            )
-        except TimeoutError:
-            _log.warning('[地图控制器] 关闭战备舰队弹窗后未确认返回地图或前进点')
-            return False
-        return True
+        """关闭战备舰队获取 overlay，并确认已离开该弹窗。
+
+        每轮点击一次关闭按钮后最多识别 3 次截图确认是否回到地图；
+        未确认则再点击重试，最多循环 3 轮，以规避网络波动导致
+        单次点击无效的情况。
+        """
+        target_phases = {DecisivePhase.PREPARE_COMBAT, DecisivePhase.ADVANCE_CHOICE}
+        for round_no in range(1, 4):
+            check_stop(self._ctx.stop_event)
+            self._ctrl.click(*CLICK_FLEET_CLOSE)
+            for attempt in range(1, 4):
+                check_stop(self._ctx.stop_event)
+                screen = self._ctrl.screenshot()
+                if self._phase_on_screen(screen) in target_phases:
+                    _log.debug(
+                        '[地图控制器] 关闭战备舰队弹窗: 第 {} 轮第 {} 次识别确认已返回地图',
+                        round_no,
+                        attempt,
+                    )
+                    return True
+                _log.debug(
+                    '[地图控制器] 关闭战备舰队弹窗: 第 {} 轮第 {} 次识别未确认返回地图',
+                    round_no,
+                    attempt,
+                )
+                time.sleep(0.3)
+        _log.warning('[地图控制器] 关闭战备舰队弹窗后未确认返回地图或前进点')
+        return False
 
     def is_fleet_overlay_open(self) -> bool:
         """当前是否仍停留在战备舰队获取界面。"""
