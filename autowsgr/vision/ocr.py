@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,6 +47,11 @@ _ship_name_match_confidence: float = 0.0
 _MIN_CUSTOM_NAME_BASE_LENGTH = 2
 _MIN_TRUNCATED_OCR_LENGTH = 4
 _MIN_FRAGMENT_OCR_LENGTH = 4
+# 去掉排版分隔符后至少保留此长度才允许二次比对；更短的文本信息量不足，
+# 容易在全池中撞上无关舰名。
+_MIN_COMPACT_MATCH_LENGTH = 3
+# OCR 常丢失的排版分隔符，比对时视为不存在。
+_SHIP_NAME_SEPARATOR_RE = re.compile(r'[\s\-.·]')
 
 
 def set_ship_name_match_confidence(threshold: float) -> None:
@@ -674,8 +680,53 @@ class FastOCREngine(OCREngine):
 # ── 辅助函数 ──
 
 
+def _strip_name_separators(text: str) -> str:
+    """去掉舰名中 OCR 常丢失的排版分隔符。"""
+    return _SHIP_NAME_SEPARATOR_RE.sub('', text)
+
+
+def _effective_threshold(text_length: int, threshold: int) -> int:
+    """单字只接受精确匹配，二至三字最多允许一个字符识别错误。"""
+    if text_length == 1:
+        return 0
+    return min(threshold, 1) if text_length <= 3 else threshold
+
+
+def _unique_distance_match(
+    text: str,
+    candidates: list[tuple[str, str]],
+    threshold: int,
+) -> tuple[str | None, int, list[str]]:
+    """按比对文本返回唯一最近舰名、最近距离和并列候选。
+
+    Parameters
+    ----------
+    text:
+        参与比对的文本，调用方决定是否已去掉分隔符。
+    candidates:
+        ``(原舰名, 比对文本)`` 序列，比对文本允许是去掉分隔符后的形式。
+    threshold:
+        允许的最大编辑距离，调用方按比对文本长度收紧后传入。
+    """
+    distances = [(name, _edit_distance(text, compared)) for name, compared in candidates]
+    best_dist = min(distance for _, distance in distances)
+    nearest = list(
+        dict.fromkeys(
+            normalize_ship_name(name) for name, distance in distances if distance == best_dist
+        ),
+    )
+    matched = nearest[0] if len(nearest) == 1 and best_dist <= threshold else None
+    return matched, best_dist, nearest
+
+
 def _fuzzy_match(text: str, candidates: list[str], threshold: int = 3) -> str | None:
-    """按明确关系和唯一编辑距离匹配舰名，不在歧义时猜测。"""
+    """按明确关系和唯一编辑距离匹配舰名，不在歧义时猜测。
+
+    原文比对失败后，会忽略 ``-``、``.``、空格和 ``·`` 再比对一次：OCR 常丢掉这些
+    排版符号，例如 ``'147'`` 与 ``'U-47'`` 的原文距离为 2 且与多个三字舰名并列，
+    去掉分隔符后距离为 1 且唯一。只有原文比对失败时才会走到这一步，
+    原本可匹配的结果不受影响。
+    """
     unique_candidates = list(dict.fromkeys(expand_ship_name_candidates(candidates)))
     if not text or not unique_candidates:
         return None
@@ -689,27 +740,42 @@ def _fuzzy_match(text: str, candidates: list[str], threshold: int = 3) -> str | 
         if handled:
             return normalize_ship_name(pool_name)
 
-    # 单字只接受精确匹配，二至三字最多允许一个字符识别错误。
-    effective_threshold = (
-        0 if len(text) == 1 else min(threshold, 1) if len(text) <= 3 else threshold
+    effective_threshold = _effective_threshold(len(text), threshold)
+    matched, best_dist, nearest = _unique_distance_match(
+        text,
+        [(name, name) for name in unique_candidates],
+        effective_threshold,
     )
-    distances = [(name, _edit_distance(text, name)) for name in unique_candidates]
-    best_dist = min(distance for _, distance in distances)
-    nearest = list(
-        dict.fromkeys(
-            normalize_ship_name(name) for name, distance in distances if distance == best_dist
-        ),
-    )
-    best_name = nearest[0] if len(nearest) == 1 and best_dist <= effective_threshold else None
-
-    if best_name is not None:
+    if matched is not None:
         _log.debug(
             "[OCR] fuzzy_match: '{}' -> '{}' (distance={})",
             text,
-            best_name,
+            matched,
             best_dist,
         )
-        return best_name
+        return matched
+
+    # 原文比对失败后忽略分隔符重试：OCR 丢分隔符会让短舰名与相近舰名拉不开距离。
+    compact_text = _strip_name_separators(text)
+    compact_needed = len(compact_text) >= _MIN_COMPACT_MATCH_LENGTH and (
+        compact_text != text
+        or any(_SHIP_NAME_SEPARATOR_RE.search(name) for name in unique_candidates)
+    )
+    if compact_needed:
+        compact_matched, compact_dist, _ = _unique_distance_match(
+            compact_text,
+            [(name, _strip_name_separators(name)) for name in unique_candidates],
+            _effective_threshold(len(compact_text), threshold),
+        )
+        if compact_matched is not None:
+            _log.debug(
+                "[OCR] fuzzy_match: '{}' -> '{}' (忽略分隔符 '{}', distance={})",
+                text,
+                compact_matched,
+                compact_text,
+                compact_dist,
+            )
+            return compact_matched
 
     if len(nearest) != 1:
         _log.debug("[OCR] fuzzy_match: '{}' -> 最近候选并列: {}", text, nearest)

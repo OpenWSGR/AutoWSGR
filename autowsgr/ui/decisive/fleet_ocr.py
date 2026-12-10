@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING
 
 import cv2
@@ -26,16 +25,41 @@ from autowsgr.ui.decisive.overlay import (
     SHIP_NAME_X_RANGES,
     SHIP_NAME_Y_RANGE,
 )
+from autowsgr.ui.utils.navigation import check_stop
 from autowsgr.vision import ROI, OCREngine
 
 
 if TYPE_CHECKING:
     import numpy as np
 
-    from autowsgr.emulator import AndroidController
+    from autowsgr.context import GameContext
 
 
 _log = get_logger('ui.decisive')
+
+_COST_OCR_SCALE = 3
+"""费用行 OCR 前的放大倍数。费用文字仅约 12px 高，原尺寸识别易把 x8 读成 3。"""
+
+
+def _scale_image(image: np.ndarray, scale: int) -> np.ndarray:
+    """按整数倍放大图像，保持通道顺序与色彩。"""
+    if image.size == 0 or scale <= 1:
+        return image
+    return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+
+def _prepare_cost_roi(image: np.ndarray, *, scale: int = _COST_OCR_SCALE) -> np.ndarray:
+    """费用行放大：先转灰度再放大，避免彩色插值污染小字笔画。
+
+    费用文字是彩色字，放大插值会把颜色扩散到笔画边缘；EasyOCR 又把输入按 BGR
+    解释（本项目传入 RGB），通道错位下彩色笔画更易被读错。转灰度后实测
+    放大 2 到 6 倍都能稳定读出 x6/x8/x12/x24，故这里不做二值化，避免整张卡被丢掉。
+    """
+    if image.size == 0:
+        return image
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    gray = _scale_image(gray, scale)
+    return cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
 
 
 def _parse_offer_cost_text(text: str) -> int | None:
@@ -56,7 +80,7 @@ def _prepare_text_roi(image: np.ndarray, *, scale: int = 4) -> np.ndarray:
         return image
 
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-    gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    gray = _scale_image(gray, scale)
     gray = cv2.GaussianBlur(gray, (3, 3), 0)
     norm = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
     binary = cv2.threshold(norm, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
@@ -74,6 +98,23 @@ def _prepare_name_roi(image: np.ndarray) -> np.ndarray:
     lightness_channel = cv2.equalizeHist(lightness_channel)
     enhanced = cv2.merge((lightness_channel, a, b))
     return cv2.cvtColor(enhanced, cv2.COLOR_LAB2RGB)
+
+
+def _ordered_slot_costs(costs: dict[int, list[int]]) -> list[int | str | None]:
+    """按卡位顺序整理识别到的费用。
+
+    ``None`` 表示该卡位没读到；``'6/8'`` 表示同一卡位读出多个互相矛盾的值。
+    """
+    ordered: list[int | str | None] = []
+    for slot in range(len(SHIP_NAME_X_RANGES)):
+        values = costs.get(slot, [])
+        if not values:
+            ordered.append(None)
+        elif len(values) == 1:
+            ordered.append(values[0])
+        else:
+            ordered.append('/'.join(str(value) for value in values))
+    return ordered
 
 
 def recognize_fleet_options(
@@ -115,37 +156,39 @@ def recognize_fleet_options(
         score = 0
         _log.warning('[舰队OCR] 分数 OCR 失败')
 
-    # 2. 恢复原版费用识别：整行 OCR + 本地解析 x4/x5
+    # 2. 费用识别：整行放大后再 OCR + 本地解析 x4/x5
     cost_roi = ROI(
         x1=COST_AREA[0][0],
         y1=COST_AREA[1][1],
         x2=COST_AREA[1][0],
         y2=COST_AREA[0][1],
     )
-    cost_img = cost_roi.crop(screen)
+    # 费用文字仅约 12px 高，原尺寸直接识别会把 x8 读成 3、x12 读成 32。
+    # 先裁剪再放大，bbox 需按 _COST_OCR_SCALE 换算回原始 ROI 坐标再归属卡位。
+    cost_img = _prepare_cost_roi(cost_roi.crop(screen))
     cost_results = ocr.recognize(cost_img, allowlist='0123456789xX')
-    # cost_results 按bbox[0]从小到大排序 保证顺序正确
-    cost_results.sort(key=lambda x: x.bbox[0])
-
-    costs: list[int] = []
-    for r in cost_results:
-        cost = _parse_offer_cost_text(r.text)
-        if cost is None:
-            _log.debug("[舰队OCR] 费用解析跳过: '{}'", r.text)
+    # OCR 漏掉一张卡的费用时，其余费用仍按画面位置归属。
+    costs: dict[int, list[int]] = {}
+    width = screen.shape[1]
+    for result in cost_results:
+        cost = _parse_offer_cost_text(result.text)
+        if result.bbox is None or cost is None or cost < 0:
             continue
-        costs.append(cost)
-    _log.debug('[舰队OCR] 识别到 {} 项费用: {}', len(costs), costs)
-    if any(c < 4 for c in costs[0:4]):
-        _log.warning('[舰队OCR] 识别到小于4的费用, 建议检查配队是否有误')
+        bbox_center = (result.bbox[0] + result.bbox[2]) / 2 / _COST_OCR_SCALE
+        center = (int(cost_roi.x1 * width) + bbox_center) / width
+        for slot, (left, right) in enumerate(SHIP_NAME_X_RANGES):
+            if left <= center <= right:
+                costs.setdefault(slot, []).append(cost)
+                break
 
-    # 3. 恢复原版行为：仅对可购买项识别舰名
+    # 按卡位顺序输出每个卡位识别到的费用，用于核对费用行识别质量。
+    _log.debug('[舰队OCR] 卡位费用: {}', _ordered_slot_costs(costs))
+
     selections: dict[str, FleetSelection] = {}
-    for i, cost in enumerate(costs):
-        if cost > score:
+    for i, values in sorted(costs.items()):
+        if len(values) != 1 or values[0] > score:
             continue
-        if i >= len(SHIP_NAME_X_RANGES):
-            break
-
+        cost = values[0]
         x_range = SHIP_NAME_X_RANGES[i]
         y_range = SHIP_NAME_Y_RANGE
         name_roi = ROI(x1=x_range[0], y1=y_range[0], x2=x_range[1], y2=y_range[1])
@@ -153,13 +196,14 @@ def recognize_fleet_options(
 
         name = ocr.recognize_ship_name(name_img)
         if name is None:
-            raw = ocr.recognize_single(name_img)
-            name = raw.text.strip() or f'未识别_{i}'
-            _log.debug("[舰队OCR] 舰船名模糊匹配失败, 原文: '{}'", name)
+            _log.debug('[舰队OCR] 卡位 {} 未识别，不作为可购买项', i)
+            continue
 
         click_x = FLEET_CARD_X_POSITIONS[i] if i < len(FLEET_CARD_X_POSITIONS) else 0.5
         click_y = FLEET_CARD_CLICK_Y
 
+        if name in selections and selections[name].cost <= cost:
+            continue
         selections[name] = FleetSelection(
             name=name,
             cost=cost,
@@ -183,24 +227,37 @@ def detect_last_offer_name(
 
 
 def use_skill(
-    ctrl: AndroidController,
+    ctx: GameContext,
     ocr: OCREngine,
 ) -> list[str]:
-    """在地图页使用一次副官技能并返回识别到的舰船。"""
+    """在地图页使用一次副官技能并返回识别到的舰船。
+
+    技能横幅可能延迟出现，扫描为空时等待 1s 重试，最多共扫描 3 次。
+    """
     skill_pos = (0.2143, 0.894)
     ship_area = ROI(x1=0.26, y1=0.685, x2=0.74, y2=0.715)
+    max_scans = 3
 
-    ctrl.click(*skill_pos)
-    time.sleep(1.0)
+    check_stop(ctx.stop_event)
+    ctx.ctrl.click(*skill_pos)
+    ctx.stop_event.wait(1.0)
 
-    screen = ctrl.screenshot()
-    crop = ship_area.crop(screen)
-    result = ocr.recognize_ship_names(crop)
     acquired: list[str] = []
-    if result is not None:
-        acquired.extend(result)
+    for attempt in range(max_scans):
+        check_stop(ctx.stop_event)
+        screen = ctx.ctrl.screenshot()
+        crop = ship_area.crop(screen)
+        result = ocr.recognize_ship_names(crop)
+        if result is not None:
+            acquired.extend(result)
+        if acquired:
+            break
+        if attempt < max_scans - 1:
+            _log.debug('[舰队OCR] 技能扫描第 {} 次为空, 等待 1s 后重试', attempt + 1)
+            ctx.stop_event.wait(1.0)
 
-    ctrl.click(*skill_pos)  # 快进一下
+    check_stop(ctx.stop_event)
+    ctx.ctrl.click(*skill_pos)  # 快进一下
     return acquired
 
 
