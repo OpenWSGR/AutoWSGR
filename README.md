@@ -54,3 +54,5 @@
 3. **开源传染性**：基于本项目进行的任何二次开发、修改或再发布的产物，必须**继承本协议**，且**同样禁止任何形式的收费或商业化**。
 
 对于任何违反协议的行为，项目组保留采取包括但不限于公开通报、技术封锁及法律追诉在内的一切权利。
+
+随包分发的第三方组件保留各自的许可证。PP-OCRv6-small 模型采用 [MIT 许可证](autowsgr/data/ocr/ppocr_v6_small/LICENSE)，[scrcpy-server 2.7](https://github.com/Genymobile/scrcpy/releases/tag/v2.7) 采用 [Apache License 2.0](licenses/scrcpy-server.LICENSE)。
