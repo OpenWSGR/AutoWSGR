@@ -27,8 +27,9 @@ account:
 # OCR 引擎
 # ═══════════════════════════════════════════
 ocr:
-  gpu: false                       # EasyOCR 是否使用 GPU 加速
-  enhanced_ship_ocr: true           # 默认启用 FastOCR 识别舰船，关闭或初始化失败时用 EasyOCR
+  engine: easyocr                   # 通用引擎，可选 fastocr（内置 PP-OCRv6-small，CPU）
+  gpu: false                        # EasyOCR 和 WSG-NCC 的 GPU 设置
+  enhanced_ship_ocr: true           # 舰船优先使用 FastOCR，关闭时沿用通用引擎
   mirror: modelscope               # Easyocr 模型镜像, 用于下载模型, 可选值如下
   # origin: 使用Easyocr原生下载
   # github: 使用Github地址下载, 由官方提供

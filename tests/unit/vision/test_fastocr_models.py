@@ -101,3 +101,15 @@ def test_probe_exercises_detection_and_line_recognition(tmp_path: Path) -> None:
     engine.assert_called_once_with(_probe_dir=tmp_path)
     engine.return_value.recognize.assert_called_once()
     engine.return_value.recognize_line.assert_called_once()
+
+
+def test_fastocr_shares_one_cpu_model_across_callers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(OCREngine, '_instances', {})
+    with patch('autowsgr.vision.ocr.FastOCREngine') as engine, ThreadPoolExecutor(4) as pool:
+        results = list(
+            pool.map(lambda gpu: OCREngine.create('fastocr', gpu=gpu), [True, False] * 4)
+        )
+    engine.assert_called_once_with()
+    assert all(item is results[0] for item in results)

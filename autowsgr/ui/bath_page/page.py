@@ -417,7 +417,7 @@ class BathPage:
         from autowsgr.vision import OCREngine
 
         screen = self._ctrl.screenshot()
-        ocr = OCREngine.create()
+        ocr = self._ctx.ocr or OCREngine.create(engine=self._ctx.config.ocr.engine)
         return recognize_repair_cards(screen, ocr)
 
     def _swipe_left(self) -> None:

@@ -11,7 +11,7 @@
 ```
 ┌─────────────────────────────────────────┐
 │  Layer 3: OCR                           │  文字识别 (舰船名/数字/阵型)
-│    OCREngine → EasyOCREngine            │
+│    OCREngine → EasyOCR / FastOCR        │
 ├─────────────────────────────────────────┤
 │  Layer 2: 模板匹配                       │  图片模板搜索 (按钮/图标)
 │    ImageChecker + ImageTemplate         │
@@ -177,14 +177,15 @@ class OCREngine(ABC):
     def recognize_ship_name(image, candidates) -> str | None
 ```
 
-### EasyOCREngine
+### 通用识别与舰船识别
 
-```python
-class EasyOCREngine(OCREngine):
-    @classmethod
-    def create(cls, gpu=False) -> EasyOCREngine
-    # 内部使用 easyocr 库
-```
+`Launcher.create_ocr()` 按 `ocr.engine` 构建 `ctx.ocr`，默认使用 EasyOCR。
+选择 `fastocr` 时全部使用内置 PP-OCRv6-small，增强舰船识别也复用这个 CPU 实例。
+只有创建 EasyOCR 时才导入该库。引擎选择和回退见[快速入门](../usage/usage_quickstart.md#通用-ocr)。
+
+FastOCR 将 RGB 输入转为 BGR 后提交给 MaaFramework。`recognize` 执行检测与识别，
+`recognize_line` 用于已裁好的单行文字，`recognize_batch` 按输入顺序逐个识别单行槽位并保留空结果。
+字符白名单在识别后过滤。共享 Tasker 串行读取每次任务的节点，再清理缓存，避免并发读取时丢失结果。
 
 ### OCRResult
 

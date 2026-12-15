@@ -17,11 +17,10 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, ClassVar
 
 import cv2
-import easyocr
-from easyocr.recognition import get_text as easyocr_get_text
 
 from autowsgr.constants import SHIPNAMES, normalize_ship_name
 from autowsgr.infra.logger import get_logger
@@ -386,6 +385,7 @@ class OCREngine(ABC):
 
     # ── 工厂方法 ──
 
+    _init_lock: ClassVar = Lock()
     _instances: ClassVar[dict[str, OCREngine]] = {}
     """已创建的引擎单例缓存，key 为 ``"<engine>:<gpu>"``。"""
 
@@ -410,22 +410,22 @@ class OCREngine(ABC):
         -------
         OCREngine
         """
-        cache_key = f'{engine}:{gpu}'
-        if cache_key in cls._instances:
-            _log.debug('[OCR] 复用已有 {} 实例（gpu={}）', engine, gpu)
-            return cls._instances[cache_key]
-
-        if engine == 'easyocr':
-            _log.info('[OCR] 初始化 EasyOCR 引擎（gpu={}, mirror={}）', gpu, mirror)
-            instance = EasyOCREngine(gpu=gpu, mirror=mirror)
-            cls._instances[cache_key] = instance
-            return instance
         if engine == 'fastocr':
-            _log.info('[OCR] 初始化 FastOCR 引擎 (PP-OCRv6-small, CPU)')
-            instance = FastOCREngine()
+            gpu = False
+        cache_key = f'{engine}:{gpu}'
+        with cls._init_lock:
+            if cache_key in cls._instances:
+                return cls._instances[cache_key]
+            if engine == 'easyocr':
+                _log.info('[OCR] 初始化 EasyOCR 引擎（gpu={}, mirror={}）', gpu, mirror)
+                instance = EasyOCREngine(gpu=gpu, mirror=mirror)
+            elif engine == 'fastocr':
+                _log.info('[OCR] 初始化 FastOCR 引擎 (PP-OCRv6-small, CPU)')
+                instance = FastOCREngine()
+            else:
+                raise ValueError(f'不支持的 OCR 引擎: {engine}，可选: easyocr, fastocr')
             cls._instances[cache_key] = instance
             return instance
-        raise ValueError(f'不支持的 OCR 引擎: {engine}，可选: easyocr, fastocr')
 
 
 # ── 具体实现 ──
@@ -435,6 +435,8 @@ class EasyOCREngine(OCREngine):
     """基于 EasyOCR 的识别引擎。"""
 
     def __init__(self, gpu: bool = False, mirror: str = 'tencent') -> None:
+        import easyocr
+
         from autowsgr.vision.easyocr_models_checker import ensure_models
 
         ensure_models(mirror)
@@ -511,6 +513,8 @@ class EasyOCREngine(OCREngine):
             box = ((0, 0), (image_width, 0), (image_width, height), (0, height))
             grey = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
             image_list.append((box, grey))
+        from easyocr.recognition import get_text as easyocr_get_text
+
         raw = easyocr_get_text(
             self._reader.character,
             64,
@@ -534,6 +538,7 @@ class EasyOCREngine(OCREngine):
 class FastOCREngine(OCREngine):
     """基于 MaaFramework FastOCR 和 PP-OCRv6-small 的 CPU 引擎。"""
 
+    _lock: ClassVar = Lock()
     _MODEL_DIR_ENV = 'AUTOWSGR_FASTOCR_MODEL_DIR'
     _USER_DIR_ENV = 'AUTOWSGR_FASTOCR_USER_DIR'
     _THRESHOLD_ENV = 'AUTOWSGR_FASTOCR_THRESHOLD'
@@ -618,6 +623,14 @@ class FastOCREngine(OCREngine):
             FastOCRProfile.SINGLE_LINE,
         )
 
+    def recognize_batch(
+        self,
+        images: list[np.ndarray],
+        allowlist: str = '',
+    ) -> list[list[OCRResult]]:
+        """强化面板与舰船属性传入的是已裁剪的单行数字，保留每个槽位和空结果。"""
+        return [self.recognize_line(image, allowlist) for image in images]
+
     def _recognize(
         self,
         image: np.ndarray,
@@ -627,22 +640,26 @@ class FastOCREngine(OCREngine):
         """根据集中维护的 FastOCR 参数执行识别。"""
         params = get_fastocr_params(profile)
         bgr = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
-        job = self._tasker.post_recognition(
-            self._recognition_type,
-            self._ocr_options_type(
-                only_rec=params.only_rec,
-                threshold=self._threshold,
-            ),
-            bgr,
-        ).wait()
-        if not job.succeeded:
-            raise RuntimeError('FastOCR 识别任务失败')
-        detail = job.get()
-        if detail is None:
-            raise RuntimeError('FastOCR 未返回识别详情')
+        # Tasker 的历史缓存由所有调用共享。取出延迟加载的节点后再清理，
+        # 避免 HTTP 与调度线程互相清除对方的结果。
+        with self._lock:
+            try:
+                job = self._tasker.post_recognition(
+                    self._recognition_type,
+                    self._ocr_options_type(only_rec=params.only_rec, threshold=self._threshold),
+                    bgr,
+                ).wait()
+                if not job.succeeded:
+                    raise RuntimeError('FastOCR 识别任务失败')
+                detail = job.get()
+                if detail is None:
+                    raise RuntimeError('FastOCR 未返回识别详情')
+                nodes = detail.nodes
+            finally:
+                self._tasker.clear_cache()
 
         results: list[OCRResult] = []
-        for node in detail.nodes:
+        for node in nodes:
             recognition = node.recognition
             if recognition is None:
                 continue

@@ -104,13 +104,15 @@ class OCRConfig(BaseModel):
 
     model_config = {'frozen': True}
 
+    engine: Literal['easyocr', 'fastocr'] = 'easyocr'
+    """通用 OCR 引擎。FastOCR 使用内置 PP-OCRv6-small 和 CPU。"""
     gpu: bool = False
-    """是否使用 GPU 加速"""
+    """EasyOCR 和独立的 WSG-NCC 舰卡识别是否使用 GPU。FastOCR 始终使用 CPU。"""
     mirror: OcrMirror = OcrMirror.modelscope
     """EasyOCR 模型下载镜像源"""
     enhanced_ship_ocr: bool = True
     """默认使用 FastOCR (PP-OCRv6-small) 识别舰名、等级和舰种。
-    显式关闭或 FastOCR 初始化失败时使用 EasyOCR。"""
+    显式关闭或增强引擎初始化失败时沿用通用 OCR。"""
 
     # 舰名匹配
     ship_name_match_confidence: float = Field(

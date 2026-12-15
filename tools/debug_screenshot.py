@@ -40,6 +40,9 @@ import cv2
 if TYPE_CHECKING:
     import numpy as np
 
+    from autowsgr.scheduler import Launcher
+    from autowsgr.vision import OCREngine
+
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
@@ -88,17 +91,14 @@ def _print_pixel_info(screen: np.ndarray, rx: float, ry: float) -> None:
         print(f'  像素 ({rx:.4f}, {ry:.4f}) → ({px}, {py}) → RGB({r}, {g}, {b})')
 
 
-def capture_screenshot(config_path: str = 'usersettings.yaml') -> np.ndarray:
-    """连接模拟器并截图。"""
-    from autowsgr.scheduler import Launcher
-
+def capture_screenshot(launcher: Launcher) -> np.ndarray:
+    """只连接和截图，不启动游戏或 OCR。"""
     print('连接模拟器...')
-    launcher = Launcher(config_path)
-    launcher.load_config()
-    launcher.connect()
-    ctx = launcher.build_context()
-    print('截图...')
-    return ctx.ctrl.screenshot()
+    ctrl = launcher.connect()
+    try:
+        return ctrl.screenshot()
+    finally:
+        ctrl.disconnect()
 
 
 def check_page_signatures(screen: np.ndarray, page_name: str | None = None) -> None:
@@ -133,12 +133,11 @@ def check_page_signatures(screen: np.ndarray, page_name: str | None = None) -> N
 def run_ocr_on_roi(
     screen: np.ndarray,
     roi: tuple[float, float, float, float],
+    ocr: OCREngine,
     allowlist: str = '',
     out_dir: Path = DEFAULT_OUTPUT_DIR,
 ) -> None:
     """对指定 ROI 区域执行 OCR 测试。"""
-    from autowsgr.vision import EasyOCREngine
-
     x1, y1, x2, y2 = roi
     cropped = _crop(screen, x1, y1, x2, y2)
     print(f'\nROI: ({x1:.3f}, {y1:.3f}, {x2:.3f}, {y2:.3f})')
@@ -149,9 +148,6 @@ def run_ocr_on_roi(
     _save(enlarged, 'roi_crop_4x.png', out_dir)
     vis = _draw_roi(screen, x1, y1, x2, y2, label='ROI')
     _save(vis, 'annotated.png', out_dir)
-
-    print('\n初始化 OCR...')
-    ocr = EasyOCREngine.create(gpu=False)
 
     print('\n=== OCR: 无白名单 ===')
     results = ocr.recognize(cropped)
@@ -181,7 +177,7 @@ def main() -> None:
         description='通用游戏截图 + OCR 调试工具',
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument('-c', '--config', default='usersettings.yaml', help='配置文件路径')
+    parser.add_argument('-c', '--config', help='配置文件路径（连接设备时默认 usersettings.yaml）')
     parser.add_argument('-i', '--image', help='从本地图片加载 (跳过连接)')
     parser.add_argument('-o', '--output', default=str(DEFAULT_OUTPUT_DIR), help='输出目录')
     parser.add_argument('--roi', help='OCR 区域 (x1,y1,x2,y2 相对坐标)')
@@ -190,6 +186,16 @@ def main() -> None:
     parser.add_argument('--pixel', action='append', help='查询像素点 (rx,ry)')
     args = parser.parse_args()
 
+    from autowsgr.scheduler import Launcher
+
+    launcher = Launcher(args.config or 'usersettings.yaml')
+    if args.image and not args.config:
+        # 无配置也能离线读图，避免在 Linux 上要求实际的模拟器路径。
+        from autowsgr.infra import EmulatorConfig, UserConfig
+
+        launcher.set_config(UserConfig(emulator=EmulatorConfig(serial='', path='')))
+    else:
+        launcher.load_config()
     out_dir = Path(args.output)
 
     if args.image:
@@ -200,7 +206,7 @@ def main() -> None:
         screen = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         print(f'从图片加载: {args.image}')
     else:
-        screen = capture_screenshot(args.config)
+        screen = capture_screenshot(launcher)
 
     print(f'截图尺寸: {screen.shape[1]}x{screen.shape[0]}')
     _save(screen, 'screenshot.png', out_dir)
@@ -225,6 +231,7 @@ def main() -> None:
         run_ocr_on_roi(
             screen,
             (parts[0], parts[1], parts[2], parts[3]),
+            ocr=launcher.create_ocr(),
             allowlist=args.allowlist,
             out_dir=out_dir,
         )

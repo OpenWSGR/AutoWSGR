@@ -8,6 +8,23 @@ from autowsgr.ui.bath_page.page import BathPage, RepairShipInfo
 from autowsgr.ui.utils import NavigationError
 
 
+def test_repair_cards_use_the_configured_general_ocr():
+    ctx = MagicMock()
+    ctx.config.ocr.engine = 'fastocr'
+    page = BathPage(ctx)
+    with (
+        patch('autowsgr.vision.OCREngine.create') as create,
+        patch('autowsgr.ui.bath_page.recognition.recognize_repair_cards') as recognize,
+    ):
+        page.recognize_repair_ships()
+        create.assert_not_called()
+        recognize.assert_called_once_with(ctx.ctrl.screenshot.return_value, ctx.ocr)
+        ctx.ocr = None
+        page.recognize_repair_ships()
+        create.assert_called_once_with(engine='fastocr')
+        recognize.assert_called_with(ctx.ctrl.screenshot.return_value, create.return_value)
+
+
 @pytest.mark.parametrize(('closed', 'expected'), [(True, 3600), (False, -2)])
 def test_repair_longest_skips_blocked_and_unnamed_cards(closed: bool, expected: int) -> None:
     ctx = MagicMock()

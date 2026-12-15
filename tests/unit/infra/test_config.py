@@ -50,6 +50,10 @@ class TestEmulatorConfig:
 
 
 class TestOCRConfig:
+    def test_unknown_engine_is_rejected(self):
+        with pytest.raises(ValueError, match='engine'):
+            OCRConfig.model_validate({'engine': 'typo'})
+
     def test_unused_backend_field_is_removed(self):
         assert not hasattr(OCRConfig(), 'backend')
 
@@ -155,6 +159,7 @@ class TestUserConfig:
         content = 'emulator: {serial: emulator-5554, path: /tmp/emulator}\n' + ocr_yaml
         config = UserConfig.from_yaml(tmp_yaml('settings.yaml', content))
 
+        assert config.ocr.engine == 'easyocr'
         assert config.ocr.enhanced_ship_ocr is expected
 
     def test_unused_bathroom_feature_count_is_removed(self):

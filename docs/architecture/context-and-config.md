@@ -57,7 +57,7 @@ class GameContext:
 ```
 Launcher.load_config() → UserConfig
 Launcher.connect()     → ScrcpyController
-Launcher.create_ocr()  → EasyOCREngine
+Launcher.create_ocr()  → EasyOCREngine / FastOCREngine
 Launcher.build_context() → GameContext(ctrl, config, ocr)
 ```
 
@@ -80,7 +80,7 @@ UserConfig (顶层)
 ├── account: AccountConfig
 │     game_app, account, password  (+property: package_name)
 ├── ocr: OCRConfig
-│     gpu, mirror, ship_name_match_confidence, ship_name_corrections, ship_name_aliases
+│     engine, gpu, mirror, enhanced_ship_ocr, ship_name_match_confidence, ship_name_corrections, ship_name_aliases
 ├── log: LogConfig
 │     level, root, dir, show_*_debug 开关, channels
 │     (+property: effective_channels)

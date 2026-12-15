@@ -80,8 +80,9 @@ class Launcher:
             _log.info('[Launcher] 加载配置: {}', self._config_path)
         else:
             _log.info('[Launcher] 未指定配置文件，尝试自动检测')
-        self._config = ConfigManager.load(self._config_path)
-        log_cfg = self._config.log
+        config = ConfigManager.load(self._config_path)
+        self.set_config(config)
+        log_cfg = config.log
         setup_logger(
             log_cfg.dir,
             log_cfg.level,
@@ -94,11 +95,12 @@ class Launcher:
             log_cfg.level,
             ch_summary or '无',
         )
-        return self._config
+        return config
 
     def set_config(self, config: UserConfig) -> None:
         """手动设置配置（替代 :meth:`load_config`）。"""
         self._config = config
+        self._ocr = None
 
     @property
     def config(self) -> UserConfig:
@@ -136,11 +138,16 @@ class Launcher:
     # ── OCR ──
 
     def create_ocr(self) -> OCREngine:
-        """根据配置创建通用 OCR 引擎 (EasyOCR)。"""
+        """根据配置创建通用 OCR 引擎。"""
         cfg = self.config
-        _log.info('[Launcher] 创建通用 OCR 引擎: EasyOCR')
-        gpu = resolve_ocr_gpu_enabled(cfg.ocr.gpu)
-        self._ocr = EasyOCREngine.create(gpu=gpu, mirror=cfg.ocr.mirror)
+        _log.info('[Launcher] 创建通用 OCR 引擎: {}', cfg.ocr.engine)
+        self._ocr = (
+            OCREngine.create(engine='fastocr', gpu=False)
+            if cfg.ocr.engine == 'fastocr'
+            else EasyOCREngine.create(
+                gpu=resolve_ocr_gpu_enabled(cfg.ocr.gpu), mirror=cfg.ocr.mirror
+            )
+        )
         # 同步船池感知匹配置信度到 ocr 模块
         from autowsgr.vision.ocr import set_ship_name_match_confidence
         from autowsgr.vision.ocr_rules import (
@@ -163,11 +170,13 @@ class Launcher:
         return self._ocr
 
     def create_ship_ocr(self) -> OCREngine | None:
-        """默认创建 FastOCR。关闭或初始化失败时返回 None，沿用 EasyOCR 的预处理和识别。"""
+        """默认启用增强识别。关闭或初始化失败时沿用通用 OCR。"""
         cfg = self.config
         if not cfg.ocr.enhanced_ship_ocr:
-            _log.info('[Launcher] 增强船只识别 OCR 未开启，船只识别节点继续使用 EasyOCR')
+            _log.info('[Launcher] 增强船只识别 OCR 未开启，船只识别节点沿用通用引擎')
             return None
+        if cfg.ocr.engine == 'fastocr':
+            return self._ocr or self.create_ocr()
         _log.info('[Launcher] 创建增强船只识别 OCR 引擎: FastOCR (PP-OCRv6-small)')
         try:
             return OCREngine.create(engine='fastocr', gpu=False)
@@ -198,8 +207,12 @@ class Launcher:
             ocr=self._ocr,
             ship_ocr=self.create_ship_ocr(),
         )
-        ship_engine = 'FastOCR (PP-OCRv6-small)' if ctx.ship_ocr is not None else 'EasyOCR'
-        _log.info('[Launcher] OCR 加载完成: 通用引擎=EasyOCR, 船只识别引擎={}', ship_engine)
+        ship_engine = 'fastocr' if ctx.ship_ocr is not None else self.config.ocr.engine
+        _log.info(
+            '[Launcher] OCR 加载完成: 通用引擎={}, 船只识别引擎={}',
+            self.config.ocr.engine,
+            ship_engine,
+        )
         _log.info('[Launcher] GameContext 已构建')
         return ctx
 
@@ -230,8 +243,14 @@ class Launcher:
             完全就绪的游戏上下文。
         """
         self.load_config()
-        self.connect()
-        ctx = self.build_context()
+        ctrl = self.connect()
+        try:
+            ctx = self.build_context()
+        except Exception:
+            # 显式选择的通用引擎不可用时终止启动，释放已建立的视频流。
+            ctrl.disconnect()
+            self._ctrl = None
+            raise
         if ensure_game:
             self.ensure_ready(ctx)
         _log.info('[Launcher] 启动完成，游戏已就绪')
