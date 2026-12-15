@@ -36,8 +36,9 @@ uv run --extra dev --frozen pre-commit run --all-files
 
 ## 测试
 
-- 单元测试：`pytest`（测试目录 `testing/`）
-- 功能测试：运行 `examples/` 目录中的脚本进行端到端验证
+- pytest 默认运行 `tests/unit/`，按被测模块组织，不连接设备。
+- 手动验证使用 `tests/manual/ops/`、`tests/manual/ui/` 和 `examples/` 下的脚本。
+  运行前确认设备和账号，详见[测试指南](tests/README.md)。
 
 ```bash
 uv run --extra dev --frozen pytest

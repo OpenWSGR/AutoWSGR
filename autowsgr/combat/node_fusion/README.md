@@ -185,5 +185,5 @@ gzip 按 member 校验，末个 member 短写时恢复已解出的完整 JSON �
 人工核实的实际节点。没有标签时不报告准确率；有标签时报告正确率、歧义、纠偏延迟。
 不能把脚本自身节点输出当真值。
 
-自动测试集中在 [`testing/combat/node_fusion/`](../../../testing/combat/node_fusion/)，
-可运行 `pytest testing/combat/node_fusion/`。个人实测计划和本机日志不随包发布。
+自动测试集中在 [`tests/unit/combat/node_fusion/`](../../../tests/unit/combat/node_fusion/)，
+可运行 `uv run --extra dev --frozen pytest tests/unit/combat/node_fusion/`。个人实测计划和本机日志不随包发布。

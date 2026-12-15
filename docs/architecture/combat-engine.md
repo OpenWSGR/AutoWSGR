@@ -410,7 +410,7 @@ MAP 模式由 `TrackingSession` 采集带解码帧号和单调时间的船位、
 快照、参数、场景、初始条件、采样策略及能力声明，v4 离线回放直接读取 `.jsonl.gz`，
 核对指纹和模型版本；旧日志提示使用对应旧提交回放。实现和回放说明见
 [融合模块文档](../../autowsgr/combat/node_fusion/README.md)，测试集中在
-[`testing/combat/node_fusion/`](../../testing/combat/node_fusion/)。
+[`tests/unit/combat/node_fusion/`](../../tests/unit/combat/node_fusion/)。
 会话结束后，把全部敌情证据剔除、仅用其余证据（几何、路由、战斗计数等）重新融合
 定位，再以原始识别码核对固定槽位，用于用户反馈 native 异常；不影响战斗控制，也不依赖
 回放开关。校验保留场景和初始条件，无法独立定位时

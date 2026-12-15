@@ -83,7 +83,7 @@ B8 API/GUI 接线与实机验收
 ### 主要实现
 
 - `autowsgr/ui/material_first_intensify.py`
-- `testing/ui/test_material_first_intensify.py`
+- `tests/unit/ui/test_material_first_intensify.py`
 
 ### 验收
 
@@ -409,22 +409,22 @@ column = index % column_count
 本轮集成验证：
 
 ```text
-uv run pytest -q testing/ui/test_intensify_planner.py \
-  testing/ui/test_intensify_snapshot_scan.py \
-  testing/ui/test_material_first_intensify.py
+uv run --extra dev --frozen pytest -q tests/unit/ui/test_intensify_planner.py \
+  tests/unit/ui/test_intensify_snapshot_scan.py \
+  tests/unit/ui/test_material_first_intensify.py
 24 passed
 
-uv run ruff check autowsgr/ui/intensify_planner.py \
+uv run --extra dev --frozen pre-commit run ruff-check --files autowsgr/ui/intensify_planner.py \
   autowsgr/ui/intensify_snapshot_scan.py \
-  testing/ui/test_intensify_planner.py \
-  testing/ui/test_intensify_snapshot_scan.py
+  tests/unit/ui/test_intensify_planner.py \
+  tests/unit/ui/test_intensify_snapshot_scan.py
 All checks passed
 
-uv run pytest -q testing/ui/test_intensify_inventory_semantics.py \
-  testing/ui/test_intensify_workflow.py \
-  testing/ui/test_intensify_planner.py \
-  testing/ui/test_intensify_snapshot_scan.py \
-  testing/ui/test_material_first_intensify.py
+uv run --extra dev --frozen pytest -q tests/unit/ui/test_intensify_inventory_semantics.py \
+  tests/unit/ui/test_intensify_workflow.py \
+  tests/unit/ui/test_intensify_planner.py \
+  tests/unit/ui/test_intensify_snapshot_scan.py \
+  tests/unit/ui/test_material_first_intensify.py
 69 passed
 ```
 

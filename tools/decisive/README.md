@@ -3,7 +3,7 @@
 采集截图、原始观察和本机验收报告仅保存在仓库外的本地输出目录，不提交到 Git。
 随机掉落的舰名和画面不作为通用测试的依赖；结算测试使用可控的页面状态和控件结果，
 节点恢复测试使用精简的合成地图与观测。历史本地样本目录
-`testing/fixtures/decisive-clear/` 和 `testing/fixtures/decisive-observations/` 已忽略。
+`tests/fixtures/decisive-clear/` 和 `tests/fixtures/decisive-observations/` 已忽略。
 生产识别需要的通用控件模板仍位于 `autowsgr/data/images/decisive/`。
 
 在固定提交的独立 worktree 运行，使用现有虚拟环境。首次启动保留当前地图；

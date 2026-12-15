@@ -4,7 +4,7 @@
 
 - 分支：`refactor/fleet-change-modules`
 - 依赖基线：PR #537（`fix/smart-fleet-change-phase-1`，提交 `f4d584b`）
-- 扫描范围：`autowsgr/`、`testing/`、`examples/`、`tools/` 和 `docs/`
+- 扫描范围：`autowsgr/`、`tests/`、`examples/`、`tools/` 和 `docs/`
 - 目标：区分可安全删除的内部残留、必须保留的兼容接口，以及不能仅凭静态引用判断的公开 API
 
 ## 2. 分析方法
