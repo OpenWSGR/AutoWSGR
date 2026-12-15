@@ -1,12 +1,12 @@
 """OCR 引擎抽象层。
 
-提供统一的文字识别接口，支持 EasyOCR 和 MaaFramework FastOCR 后端。
+使用 MaaFramework FastOCR 和内置 PP-OCRv6-small。
 
 使用方式::
 
     from autowsgr.vision import OCREngine
 
-    engine = OCREngine.create("easyocr", gpu=False, mirror="tencent")
+    engine = OCREngine.create()
     results = engine.recognize(cropped_image)
     number = engine.recognize_number(resource_area)
 """
@@ -25,12 +25,8 @@ import cv2
 from autowsgr.constants import SHIPNAMES, normalize_ship_name
 from autowsgr.infra.logger import get_logger
 from autowsgr.vision.ocr_rules import (
-    EasyOCRProfile,
-    FastOCRProfile,
     apply_ship_name_rules,
     expand_ship_name_candidates,
-    get_easyocr_params,
-    get_fastocr_params,
 )
 
 
@@ -163,15 +159,9 @@ class OCREngine(ABC):
         self,
         image: np.ndarray,
         allowlist: str = '',
-        *,
-        easyocr_profile: EasyOCRProfile | str = EasyOCRProfile.DEFAULT,
     ) -> list[OCRResult]:
-        """识别已裁好的单行文字。
-
-        EasyOCR 使用配置档案中的完整参数，其他引擎使用其中的字符白名单。
-        """
-        params = get_easyocr_params(easyocr_profile)
-        return self.recognize(image, allowlist or params.allowlist)
+        """识别已裁好的单行文字。"""
+        return self.recognize(image, allowlist)
 
     def recognize_batch(
         self,
@@ -383,156 +373,16 @@ class OCREngine(ABC):
         _log_fn('[OCR] recognize_ship_names: 共识别 {} 艘: {}', len(matched), matched)
         return matched
 
-    # ── 工厂方法 ──
-
+    _instance: ClassVar[FastOCREngine | None] = None
     _init_lock: ClassVar = Lock()
-    _instances: ClassVar[dict[str, OCREngine]] = {}
-    """已创建的引擎单例缓存，key 为 ``"<engine>:<gpu>"``。"""
-
-    @classmethod
-    def create(
-        cls, engine: str = 'easyocr', gpu: bool = False, mirror: str = 'tencent'
-    ) -> OCREngine:
-        """创建或获取 OCR 引擎实例（单例）。
-
-        首次调用时创建引擎实例并缓存，后续相同参数的调用直接返回缓存实例。
-
-        Parameters
-        ----------
-        engine:
-            引擎名称: ``"easyocr"`` 或 ``"fastocr"``。
-        gpu:
-            是否使用 GPU 加速。
-        mirror:
-            EasyOCR 模型下载镜像源: ``"origin"`` / ``"github"`` / ``"tencent"`` / ``"modelscope"``。
-
-        Returns
-        -------
-        OCREngine
-        """
-        if engine == 'fastocr':
-            gpu = False
-        cache_key = f'{engine}:{gpu}'
-        with cls._init_lock:
-            if cache_key in cls._instances:
-                return cls._instances[cache_key]
-            if engine == 'easyocr':
-                _log.info('[OCR] 初始化 EasyOCR 引擎（gpu={}, mirror={}）', gpu, mirror)
-                instance = EasyOCREngine(gpu=gpu, mirror=mirror)
-            elif engine == 'fastocr':
-                _log.info('[OCR] 初始化 FastOCR 引擎 (PP-OCRv6-small, CPU)')
-                instance = FastOCREngine()
-            else:
-                raise ValueError(f'不支持的 OCR 引擎: {engine}，可选: easyocr, fastocr')
-            cls._instances[cache_key] = instance
-            return instance
-
-
-# ── 具体实现 ──
-
-
-class EasyOCREngine(OCREngine):
-    """基于 EasyOCR 的识别引擎。"""
-
-    def __init__(self, gpu: bool = False, mirror: str = 'tencent') -> None:
-        import easyocr
-
-        from autowsgr.vision.easyocr_models_checker import ensure_models
-
-        ensure_models(mirror)
-        self._reader = easyocr.Reader(
-            ['ch_sim', 'en'],
-            gpu=gpu,
-            quantize=False,
-        )
 
     @staticmethod
-    def _convert_results(raw_results: list) -> list[OCRResult]:
-        return [
-            OCRResult(
-                text=str(text),
-                confidence=float(confidence),
-                bbox=(
-                    int(box[0][0]),
-                    int(box[0][1]),
-                    int(box[2][0]),
-                    int(box[2][1]),
-                ),
-            )
-            for box, text, confidence in raw_results
-        ]
-
-    def recognize(
-        self,
-        image: np.ndarray,
-        allowlist: str = '',
-    ) -> list[OCRResult]:
-        kwargs: dict = {}
-        if allowlist:
-            kwargs['allowlist'] = allowlist
-        raw = self._reader.readtext(image, **kwargs)
-        return self._convert_results(raw)
-
-    def recognize_line(
-        self,
-        image: np.ndarray,
-        allowlist: str = '',
-        *,
-        easyocr_profile: EasyOCRProfile | str = EasyOCRProfile.DEFAULT,
-    ) -> list[OCRResult]:
-        """根据调用场景配置档案识别已裁剪单行文字。"""
-        params = get_easyocr_params(easyocr_profile)
-        effective_allowlist = allowlist or params.allowlist
-        kwargs: dict = {
-            'decoder': params.decoder,
-            'detail': 1,
-            'contrast_ths': params.contrast_ths,
-            'adjust_contrast': params.adjust_contrast,
-        }
-        if effective_allowlist:
-            kwargs['allowlist'] = effective_allowlist
-        raw = self._reader.recognize(image, **kwargs)
-        return self._convert_results(raw)
-
-    def recognize_batch(
-        self,
-        images: list[np.ndarray],
-        allowlist: str = '',
-    ) -> list[list[OCRResult]]:
-        if not images:
-            return []
-        ignore_char = (
-            ''.join(set(self._reader.character) - set(allowlist))
-            if allowlist
-            else ''.join(set(self._reader.character) - set(self._reader.lang_char))
-        )
-        width = max(image.shape[1] for image in images)
-        image_list = []
-        for image in images:
-            height, image_width = image.shape[:2]
-            box = ((0, 0), (image_width, 0), (image_width, height), (0, height))
-            grey = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-            image_list.append((box, grey))
-        from easyocr.recognition import get_text as easyocr_get_text
-
-        raw = easyocr_get_text(
-            self._reader.character,
-            64,
-            width,
-            self._reader.recognizer,
-            self._reader.converter,
-            image_list,
-            ignore_char,
-            batch_size=1,
-            contrast_ths=0,
-            workers=0,
-            device=self._reader.device,
-        )
-        if len(raw) != len(images):
-            raise RuntimeError('EasyOCR recognizer batch result count mismatch')
-        return [
-            [OCRResult(text=text, confidence=float(conf), bbox=None)] for _box, text, conf in raw
-        ]
+    def create() -> FastOCREngine:
+        """进程内共用一个模型实例，初始化失败时不缓存。"""
+        with OCREngine._init_lock:
+            if OCREngine._instance is None:
+                OCREngine._instance = FastOCREngine()
+            return OCREngine._instance
 
 
 class FastOCREngine(OCREngine):
@@ -606,22 +456,15 @@ class FastOCREngine(OCREngine):
         allowlist: str = '',
     ) -> list[OCRResult]:
         """执行完整文字检测，之后按调用方提供的字符集过滤文本。"""
-        return self._recognize(image, allowlist, FastOCRProfile.DEFAULT)
+        return self._recognize(image, allowlist, only_rec=False)
 
     def recognize_line(
         self,
         image: np.ndarray,
         allowlist: str = '',
-        *,
-        easyocr_profile: EasyOCRProfile | str = EasyOCRProfile.DEFAULT,
     ) -> list[OCRResult]:
         """跳过文字检测，识别已裁剪的单行文字。"""
-        easyocr_params = get_easyocr_params(easyocr_profile)
-        return self._recognize(
-            image,
-            allowlist or easyocr_params.allowlist,
-            FastOCRProfile.SINGLE_LINE,
-        )
+        return self._recognize(image, allowlist, only_rec=True)
 
     def recognize_batch(
         self,
@@ -635,10 +478,9 @@ class FastOCREngine(OCREngine):
         self,
         image: np.ndarray,
         allowlist: str,
-        profile: FastOCRProfile,
+        *,
+        only_rec: bool,
     ) -> list[OCRResult]:
-        """根据集中维护的 FastOCR 参数执行识别。"""
-        params = get_fastocr_params(profile)
         bgr = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
         # Tasker 的历史缓存由所有调用共享。取出延迟加载的节点后再清理，
         # 避免 HTTP 与调度线程互相清除对方的结果。
@@ -646,7 +488,7 @@ class FastOCREngine(OCREngine):
             try:
                 job = self._tasker.post_recognition(
                     self._recognition_type,
-                    self._ocr_options_type(only_rec=params.only_rec, threshold=self._threshold),
+                    self._ocr_options_type(only_rec=only_rec, threshold=self._threshold),
                     bgr,
                 ).wait()
                 if not job.succeeded:

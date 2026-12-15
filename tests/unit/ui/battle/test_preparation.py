@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import cv2
 import numpy as np
 import pytest
 
@@ -21,8 +20,8 @@ from autowsgr.ui.battle.constants import (
     SHIP_LEVEL_CROP,
 )
 from autowsgr.ui.battle.preparation import CLICK_PANEL, PANEL_PROBE, BattlePreparationPage, Panel
-from autowsgr.vision import FastOCREngine, OCRResult
-from autowsgr.vision.ocr_rules import EasyOCRProfile
+from autowsgr.vision import OCRResult
+from autowsgr.vision.ocr_rules import LEVEL_OCR_ALLOWLIST
 
 from tests.unit.ui.battle._helpers import _make_ctx
 
@@ -110,50 +109,13 @@ class TestLevelOCRRouting:
             **dict.fromkeys(range(1, 6), ShipDamageState.NO_SHIP),
         }
 
-    def test_easyocr_path_applies_otsu_and_shared_rules(self):
-        ctrl = MagicMock(spec=AndroidController)
-        ocr = MagicMock()
-        ocr.recognize_line.return_value = [
-            OCRResult(text='LV.1D3', confidence=0.99),
-        ]
-        page = BattlePreparationPage(_make_ctx(ctrl, ocr))
-        screen = np.zeros((720, 1280, 3), dtype=np.uint8)
-
-        with (
-            patch.object(
-                page,
-                'detect_ship_damage',
-                return_value=self._single_ship_damage(),
-            ),
-            patch(
-                'autowsgr.ui.battle.detection.cv2.threshold',
-                wraps=cv2.threshold,
-            ) as threshold,
-        ):
-            levels = page._recognize_fleet_levels(screen)
-
-        assert levels[0] == 103
-        threshold.assert_called_once()
-        assert threshold.call_args.args[3] == cv2.THRESH_BINARY + cv2.THRESH_OTSU
-        assert ocr.recognize_line.call_args.kwargs == {
-            'easyocr_profile': EasyOCRProfile.FLEET_SHIP_LEVEL,
-        }
-        assert ocr.recognize_line.call_args.args[0].shape == (30, 112, 3)
-
     def test_fastocr_path_keeps_original_roi_and_shared_rules(self):
         ctrl = MagicMock(spec=AndroidController)
-        easyocr = MagicMock()
         fastocr = MagicMock()
         fastocr.recognize_line.return_value = [
             OCRResult(text='LV.S', confidence=0.99),
         ]
-        page = BattlePreparationPage(
-            _make_ctx(
-                ctrl,
-                easyocr,
-                ship_ocr=fastocr,
-            ),
-        )
+        page = BattlePreparationPage(_make_ctx(ctrl, fastocr))
         screen = np.zeros((720, 1280, 3), dtype=np.uint8)
 
         with (
@@ -170,18 +132,9 @@ class TestLevelOCRRouting:
         threshold.assert_not_called()
         fastocr.recognize_line.assert_called_once()
         assert fastocr.recognize_line.call_args.kwargs == {
-            'easyocr_profile': EasyOCRProfile.FLEET_SHIP_LEVEL,
+            'allowlist': LEVEL_OCR_ALLOWLIST,
         }
         assert fastocr.recognize_line.call_args.args[0].shape == (15, 56, 3)
-        easyocr.recognize_line.assert_not_called()
-
-    def test_general_fastocr_without_enhancement_keeps_the_original_roi(self):
-        ocr = MagicMock(spec=FastOCREngine)
-        ocr.recognize_line.return_value = [OCRResult(text='LV.103', confidence=0.99)]
-        page = BattlePreparationPage(_make_ctx(MagicMock(spec=AndroidController), ocr))
-        screen = np.zeros((720, 1280, 3), dtype=np.uint8)
-        assert page._recognize_fleet_levels(screen, [0]) == {0: 103}
-        assert ocr.recognize_line.call_args.args[0].shape == (15, 56, 3)
 
     def test_requested_level_slots_skip_damage_detection(self):
         ctrl = MagicMock(spec=AndroidController)

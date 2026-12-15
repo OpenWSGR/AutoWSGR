@@ -18,7 +18,6 @@ from autowsgr.constants import (
 )
 from autowsgr.vision import OCREngine, OCRResult, ShipNameMismatchError
 from autowsgr.vision.ocr import (
-    EasyOCREngine,
     FastOCREngine,
     _fuzzy_match,
     apply_ship_patches,
@@ -26,10 +25,6 @@ from autowsgr.vision.ocr import (
 )
 from autowsgr.vision.ocr_rules import (
     LEVEL_OCR_ALLOWLIST,
-    EasyOCRProfile,
-    FastOCRProfile,
-    get_easyocr_params,
-    get_fastocr_params,
     get_user_ship_name_aliases,
     normalize_level_digits,
     set_user_ship_name_aliases,
@@ -43,7 +38,7 @@ from autowsgr.vision.ocr_rules import (
 
 
 class MockOCREngine(OCREngine):
-    """Minimal OCR engine for unit testing without EasyOCR / PaddleOCR."""
+    """Minimal OCR engine for unit testing without loading models."""
 
     def __init__(self, results: list[OCRResult]) -> None:
         self._results = results
@@ -61,101 +56,7 @@ def _dummy_image() -> np.ndarray:
     return np.zeros((10, 10, 3), dtype=np.uint8)
 
 
-def test_easyocr_batch_uses_one_api_call_with_bounded_internal_batch() -> None:
-    engine = EasyOCREngine.__new__(EasyOCREngine)
-    engine._reader = MagicMock()
-    engine._reader.character = ['A', 'B']
-    engine._reader.lang_char = ['A', 'B']
-    engine._reader.device = 'cpu'
-    images = [np.zeros((63, 352, 3), dtype=np.uint8) for _ in range(20)]
-
-    raw = [(((0, 0),), f'name-{index}', 0.9) for index in range(20)]
-    with patch('easyocr.recognition.get_text', return_value=raw) as get_text:
-        results = engine.recognize_batch(images)
-
-    assert [result[0].text for result in results] == [f'name-{index}' for index in range(20)]
-    get_text.assert_called_once()
-    assert get_text.call_args.kwargs['batch_size'] == 1
-    assert get_text.call_args.kwargs['contrast_ths'] == 0
-    assert len(get_text.call_args.args[5]) == 20
-    engine._reader.readtext_batched.assert_not_called()
-
-
-# ─────────────────────────────────────────────
-# 等级 OCR 引擎
-# ─────────────────────────────────────────────
-
-
-class TestLevelOCREngines:
-    def test_easyocr_disables_cpu_quantization(self):
-        with (
-            patch('autowsgr.vision.easyocr_models_checker.ensure_models'),
-            patch('easyocr.Reader') as reader,
-        ):
-            EasyOCREngine(gpu=False)
-
-        reader.assert_called_once_with(
-            ['ch_sim', 'en'],
-            gpu=False,
-            quantize=False,
-        )
-
-    def test_easyocr_line_uses_calibrated_parameters(self):
-        reader = MagicMock()
-        reader.recognize.return_value = [
-            (
-                [[0, 0], [9, 0], [9, 9], [0, 9]],
-                'LV.110',
-                0.99,
-            ),
-        ]
-        engine = EasyOCREngine.__new__(EasyOCREngine)
-        engine._reader = reader
-
-        results = engine.recognize_line(
-            _dummy_image(),
-            easyocr_profile=EasyOCRProfile.FLEET_SHIP_LEVEL,
-        )
-
-        assert len(results) == 1
-        assert results[0].text == 'LV.110'
-        assert results[0].confidence == pytest.approx(0.99)
-        assert results[0].bbox == (0, 0, 9, 9)
-        assert reader.recognize.call_args.kwargs == {
-            'decoder': 'greedy',
-            'allowlist': LEVEL_OCR_ALLOWLIST,
-            'detail': 1,
-            'contrast_ths': 1.0,
-            'adjust_contrast': 1.0,
-        }
-
-    @pytest.mark.parametrize('profile', list(EasyOCRProfile))
-    def test_easyocr_parameter_profiles_are_registered(self, profile: EasyOCRProfile):
-        params = get_easyocr_params(profile)
-
-        if profile in {
-            EasyOCRProfile.FLEET_SHIP_LEVEL,
-            EasyOCRProfile.SHIP_POOL_LEVEL,
-        }:
-            assert params.allowlist == LEVEL_OCR_ALLOWLIST
-        assert params.decoder == 'greedy'
-        assert params.contrast_ths == 1.0
-        assert params.adjust_contrast == 1.0
-
-    def test_easyocr_unknown_parameter_profile_is_rejected(self):
-        with pytest.raises(ValueError, match='未知的 EasyOCR 参数配置档案'):
-            get_easyocr_params('unknown')
-
-    @pytest.mark.parametrize('profile', list(FastOCRProfile))
-    def test_fastocr_parameter_profiles_are_registered(self, profile: FastOCRProfile):
-        params = get_fastocr_params(profile)
-
-        assert params.only_rec is (profile is FastOCRProfile.SINGLE_LINE)
-
-    def test_fastocr_unknown_parameter_profile_is_rejected(self):
-        with pytest.raises(ValueError, match='未知的 FastOCR 参数配置档案'):
-            get_fastocr_params('unknown')
-
+class TestFastOCR:
     def test_fastocr_full_recognition_uses_detection(self):
         detail = SimpleNamespace(nodes=[])
         job = MagicMock(succeeded=True)
@@ -191,7 +92,7 @@ class TestLevelOCREngines:
             engine.recognize(_dummy_image())
         engine._tasker.clear_cache.assert_called_once_with()
 
-    def test_fastocr_line_uses_profile_allowlist(self):
+    def test_fastocr_line_uses_allowlist(self):
         raw_result = SimpleNamespace(
             text='LV.1D3@',
             score=0.98,
@@ -215,7 +116,7 @@ class TestLevelOCREngines:
 
         results = engine.recognize_line(
             _dummy_image(),
-            easyocr_profile=EasyOCRProfile.FLEET_SHIP_LEVEL,
+            allowlist=LEVEL_OCR_ALLOWLIST,
         )
 
         assert len(results) == 1
@@ -493,26 +394,17 @@ class TestRecognizeShipNames:
 # ─────────────────────────────────────────────
 
 
-class TestOCREngineCreate:
-    def test_invalid_engine_raises(self):
-        with pytest.raises(ValueError, match='不支持的 OCR 引擎'):
-            OCREngine.create('not_a_real_engine')
-
-    def test_easyocr_import_error_propagates(self):
-        """EasyOCR/PaddleOCR 未安装时抛出 ImportError（由真实引擎初始化触发）。"""
-        import importlib.util
-
-        if importlib.util.find_spec('easyocr') is None:
-            with pytest.raises(ImportError):
-                OCREngine.create('easyocr')
-
-    def test_paddleocr_not_supported(self):
-        with pytest.raises(ValueError, match='不支持的 OCR 引擎'):
-            OCREngine.create('paddleocr')
-
-    def test_rapidocr_not_supported(self):
-        with pytest.raises(ValueError, match='不支持的 OCR 引擎'):
-            OCREngine.create('rapidocr')
+def test_failed_model_creation_does_not_poison_cache() -> None:
+    with (
+        patch.object(OCREngine, '_instance', None),
+        patch('autowsgr.vision.ocr.FastOCREngine') as fast,
+    ):
+        fast.side_effect = [RuntimeError('bad model'), fast.return_value]
+        with pytest.raises(RuntimeError, match='bad model'):
+            OCREngine.create()
+        assert OCREngine.create() is fast.return_value
+        assert OCREngine.create() is fast.return_value
+        assert fast.call_count == 2
 
 
 class TestPoolAwareMatch:

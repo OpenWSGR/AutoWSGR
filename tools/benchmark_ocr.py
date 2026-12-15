@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
-from pathlib import Path
 from time import perf_counter
 
 import numpy as np
@@ -76,20 +74,10 @@ def _benchmark(engine: OCREngine, rounds: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rounds', type=int, default=3, help='每种模式的重复轮数')
-    parser.add_argument('--compare', action='store_true', help='另测本机已安装模型的 EasyOCR')
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error('--rounds 须为正整数')
-    _benchmark(OCREngine.create(engine='fastocr'), args.rounds)
-    if args.compare:
-        from autowsgr.vision.easyocr_models_cli import MODEL_FILES, check_model_file
-
-        if os.getenv('EASYOCR_MODULE_PATH') or os.getenv('MODULE_PATH'):
-            parser.error('离线对照仅支持 EasyOCR 默认模型目录')
-        folder = Path.home() / '.EasyOCR' / 'model'
-        if not all(check_model_file(str(folder / f), f) for f in MODEL_FILES):
-            parser.error('EasyOCR 本地模型不完整，跳过对照')
-        _benchmark(OCREngine.create(engine='easyocr'), args.rounds)
+    _benchmark(OCREngine.create(), args.rounds)
 
 
 if __name__ == '__main__':

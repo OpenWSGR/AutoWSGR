@@ -1,7 +1,7 @@
 """舰船 OCR 特殊规则。
 
 本文件只保存能够明确解释、能够单独测试的 OCR 规则。
-不要在这里加入页面坐标、点击流程、舰队槽位或 EasyOCR 调用。
+不要在这里加入页面坐标、点击流程、舰队槽位或 OCR 调用。
 
 手动增加规则时按以下方式处理：
 
@@ -21,14 +21,11 @@
    ``'OCR 字符': '数字'``，并把该字符加入 ``LEVEL_OCR_ALLOWLIST``；
    右侧必须是单个十进制数字。
 7. 舰船等级范围固定为 1-110，不通过新增规则放宽上限。
-8. OCR 引擎参数统一登记到对应的 Profile 映射，调用方不直接传底层参数。
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from autowsgr.constants import (
@@ -48,39 +45,6 @@ if TYPE_CHECKING:
 
 
 _log = get_logger('vision.ocr')
-
-
-class EasyOCRProfile(StrEnum):
-    """EasyOCR 单行识别参数配置档案。"""
-
-    DEFAULT = 'default'
-    FLEET_SHIP_LEVEL = 'fleet_ship_level'
-    SHIP_POOL_LEVEL = 'ship_pool_level'
-    SHIP_POOL_TYPE = 'ship_pool_type'
-
-
-@dataclass(frozen=True, slots=True)
-class EasyOCRParams:
-    """一组集中维护的 EasyOCR 单行识别参数。"""
-
-    allowlist: str = ''
-    decoder: str = 'greedy'
-    contrast_ths: float = 1.0
-    adjust_contrast: float = 1.0
-
-
-class FastOCRProfile(StrEnum):
-    """FastOCR 识别模式配置档案。"""
-
-    DEFAULT = 'default'
-    SINGLE_LINE = 'single_line'
-
-
-@dataclass(frozen=True, slots=True)
-class FastOCRParams:
-    """一组集中维护的 FastOCR 识别参数。"""
-
-    only_rec: bool = False
 
 
 # 系统规则由项目维护，目标必须是 shipnames.yaml 中的标准舰名。
@@ -105,7 +69,7 @@ SHIP_NAME_CORRECTIONS: dict[str, str] = {
 _USER_SHIP_NAME_CORRECTIONS: dict[str, str] = {}
 _USER_SHIP_NAME_ALIASES: dict[str, str] = {}
 
-# EasyOCR 会把中文舰名中的间隔号识别成冒号，只修正两个汉字之间的冒号。
+# OCR 会把中文舰名中的间隔号识别成冒号，只修正两个汉字之间的冒号。
 _CJK_COLON_SEPARATOR_RE = re.compile(r'(?<=[\u3400-\u9fff]):(?=[\u3400-\u9fff])')
 _EDGE_ASCII_PUNCTUATION_RE = re.compile(
     r'^[!"#$%&\'()*+,./:;<=>?@[\\\]^_`{|}~\-。，、；：！？]+|'
@@ -115,43 +79,12 @@ _EDGE_ASCII_PUNCTUATION_RE = re.compile(
 SHIP_LEVEL_MIN = 1
 SHIP_LEVEL_MAX = 110
 
-# 两种等级 OCR 引擎共用该字符集，识别后再统一纠错。
+# 等级 OCR 统一使用该字符集，识别后再统一纠错。
 LEVEL_OCR_ALLOWLIST = '0123456789ILilOoDdSsBbVvYy.:'
 LEVEL_DIGIT_CONFUSABLES = 'ILilOoDdSsBb'
 SHIP_TYPE_OCR_ALLOWLIST = ''.join(
     dict.fromkeys(ship_type.value for ship_type in ShipType if ship_type is not ShipType.OTHER),
 )
-
-_EASY_OCR_PARAMS_BY_PROFILE: dict[EasyOCRProfile, EasyOCRParams] = {
-    EasyOCRProfile.DEFAULT: EasyOCRParams(),
-    EasyOCRProfile.FLEET_SHIP_LEVEL: EasyOCRParams(allowlist=LEVEL_OCR_ALLOWLIST),
-    EasyOCRProfile.SHIP_POOL_LEVEL: EasyOCRParams(allowlist=LEVEL_OCR_ALLOWLIST),
-    EasyOCRProfile.SHIP_POOL_TYPE: EasyOCRParams(allowlist=SHIP_TYPE_OCR_ALLOWLIST),
-}
-
-_FAST_OCR_PARAMS_BY_PROFILE: dict[FastOCRProfile, FastOCRParams] = {
-    FastOCRProfile.DEFAULT: FastOCRParams(),
-    FastOCRProfile.SINGLE_LINE: FastOCRParams(only_rec=True),
-}
-
-
-def get_easyocr_params(profile: EasyOCRProfile | str) -> EasyOCRParams:
-    """根据调用场景配置档案返回 EasyOCR 参数。"""
-    try:
-        normalized_profile = EasyOCRProfile(profile)
-    except ValueError as exc:
-        raise ValueError(f'未知的 EasyOCR 参数配置档案: {profile}') from exc
-    return _EASY_OCR_PARAMS_BY_PROFILE[normalized_profile]
-
-
-def get_fastocr_params(profile: FastOCRProfile | str) -> FastOCRParams:
-    """根据调用场景配置档案返回 FastOCR 参数。"""
-    try:
-        normalized_profile = FastOCRProfile(profile)
-    except ValueError as exc:
-        raise ValueError(f'未知的 FastOCR 参数配置档案: {profile}') from exc
-    return _FAST_OCR_PARAMS_BY_PROFILE[normalized_profile]
-
 
 # 等级数字的易混淆字符；新增项时右侧只能是一个数字。
 LEVEL_DIGIT_TRANSLATION = str.maketrans(
@@ -171,12 +104,12 @@ LEVEL_DIGIT_TRANSLATION = str.maketrans(
     },
 )
 
-# ``Lv.`` 标签和等级数字可能在紧凑区域中被 EasyOCR 拆成两个文本框。
+# ``Lv.`` 标签和等级数字可能在紧凑区域中被 OCR 拆成两个文本框。
 LEVEL_PATTERN = re.compile(r'[Ll][Vv]\.?\s*([0-9ILilOoDdSsBb]{1,6})')
 LEVEL_NOISY_PATTERN = re.compile(
     r'(?:[LlIi1O0][VvYy1Ii])[\.:]?\s*([0-9ILilOoDdSsBb]{1,6})',
 )
-# EasyOCR 在极窄等级区域中偶尔只保留 ``L.``，丢失中间的 ``V``。
+# OCR 在极窄等级区域中偶尔只保留 ``L.``，丢失中间的 ``V``。
 LEVEL_SHORT_PATTERN = re.compile(r'[Ll][\.:]?\s*([0-9ILilOoDdSsBb]{1,6})')
 LEVEL_LABEL_PATTERN = re.compile(r'[LlIi1O0][VvYy1Ii]')
 

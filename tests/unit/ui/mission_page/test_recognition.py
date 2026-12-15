@@ -122,7 +122,6 @@ def test_visible_panel_limits_corrections(tab_x: int | None, expected: str) -> N
     (mission,) = MissionPage(ctx).recognize_missions(screen)
     assert mission.raw_text == '大获全牲'
     assert mission.name == expected
-    assert not ctx.ship_ocr.mock_calls
 
 
 @pytest.mark.parametrize('height', [540, 720, 1080])

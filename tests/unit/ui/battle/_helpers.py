@@ -21,14 +21,12 @@ if TYPE_CHECKING:
 def _make_ctx(
     ctrl: AndroidController,
     ocr: OCREngine | None = None,
-    ship_ocr: OCREngine | None = None,
 ) -> GameContext:
     """构造 GameContext，用于 BattlePreparationPage 初始化。"""
     return GameContext(
         ctrl=ctrl,
         config=MagicMock(),
         ocr=ocr,
-        ship_ocr=ship_ocr,
     )
 
 

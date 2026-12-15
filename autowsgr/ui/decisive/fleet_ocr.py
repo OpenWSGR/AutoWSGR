@@ -51,7 +51,7 @@ def _parse_offer_cost_text(text: str) -> int | None:
 
 
 def _prepare_text_roi(image: np.ndarray, *, scale: int = 4) -> np.ndarray:
-    """对小块文字区域做放大 + 提升对比度，改善 EasyOCR 无结果问题。"""
+    """对小块文字区域做放大 + 提升对比度，改善 OCR 无结果问题。"""
     if image.size == 0:
         return image
 

@@ -11,7 +11,7 @@
 ```
 ┌─────────────────────────────────────────┐
 │  Layer 3: OCR                           │  文字识别 (舰船名/数字/阵型)
-│    OCREngine → EasyOCR / FastOCR        │
+│    OCREngine → FastOCREngine            │
 ├─────────────────────────────────────────┤
 │  Layer 2: 模板匹配                       │  图片模板搜索 (按钮/图标)
 │    ImageChecker + ImageTemplate         │
@@ -179,9 +179,10 @@ class OCREngine(ABC):
 
 ### 通用识别与舰船识别
 
-`Launcher.create_ocr()` 按 `ocr.engine` 构建 `ctx.ocr`，默认使用 EasyOCR。
-选择 `fastocr` 时全部使用内置 PP-OCRv6-small，增强舰船识别也复用这个 CPU 实例。
-只有创建 EasyOCR 时才导入该库。引擎选择和回退见[快速入门](../usage/usage_quickstart.md#通用-ocr)。
+`Launcher.create_ocr()` 调用无参数的 `OCREngine.create()` 获取进程内共享的 FastOCR 实例。
+各页面统一使用 `ctx.ocr`。内置 PP-OCRv6-small 在 CPU 上运行，初始化失败会停止启动。
+旧版调用需移除引擎名、GPU 和镜像参数，将舰船识别改用 `ctx.ocr`。
+配置迁移见[快速入门](../usage/usage_quickstart.md#通用-ocr)。
 
 FastOCR 将 RGB 输入转为 BGR 后提交给 MaaFramework。`recognize` 执行检测与识别，
 `recognize_line` 用于已裁好的单行文字，`recognize_batch` 按输入顺序逐个识别单行槽位并保留空结果。

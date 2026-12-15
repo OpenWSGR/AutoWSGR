@@ -28,7 +28,6 @@ dependencies = [
     "pillow",
     "pyyaml",
     "loguru",
-    "easyocr>=1.7.1",
     "maafw>=6,<6.1",
     "adbutils>=2.0,<3.0",
     "autowsgr_native==0.4.0",

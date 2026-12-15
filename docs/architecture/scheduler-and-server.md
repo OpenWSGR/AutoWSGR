@@ -19,7 +19,7 @@ load_config()       → UserConfig (YAML → Pydantic)
     ↓
 connect()           → ScrcpyController (ADB + scrcpy 连接)
     ↓
-create_ocr()        → EasyOCREngine / FastOCREngine (模型加载)
+create_ocr()        → FastOCREngine (模型加载)
     ↓
 build_context()     → GameContext(ctrl, config, ocr)
     ↓

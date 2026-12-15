@@ -39,7 +39,6 @@ from .image_template import (
 )
 from .matcher import PixelChecker
 from .ocr import (
-    EasyOCREngine,
     FastOCREngine,
     OCREngine,
     OCRResult,
@@ -68,7 +67,6 @@ __all__ = [
     # matcher (pixel)
     'Color',
     'CompositePixelSignature',
-    'EasyOCREngine',
     'FastOCREngine',
     'ImageChecker',
     'ImageMatchDetail',

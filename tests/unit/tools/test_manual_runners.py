@@ -143,7 +143,6 @@ def test_ops_disconnects_even_if_game_startup_fails(
         ctx = session.ensure_ready.call_args.args[0]
         assert ctx.ctrl is controller.return_value
         assert ctx.ocr is (session.create_ocr.return_value if with_ocr else None)
-        assert ctx.ship_ocr is (session.create_ship_ocr.return_value if with_ocr else None)
         controller.return_value.disconnect.assert_called_once_with()
 
 

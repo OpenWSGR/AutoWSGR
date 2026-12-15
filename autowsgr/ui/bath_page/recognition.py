@@ -145,7 +145,7 @@ def _detect_card_rects(image: np.ndarray) -> list[tuple[int, int, int, int]]:
 def _normalize_time(raw: str) -> str:
     """将 OCR 原始时间文本标准化为 HH:MM:SS 格式。
 
-    EasyOCR 常将 ``:`` 识别为 ``;`` 、 ``,`` 或 ``.``，需统一替换。
+    OCR 常将 ``:`` 识别为 ``;`` 、 ``,`` 或 ``.``，需统一替换。
     """
     t = raw.replace('耗时', '').replace(' ', '')
     t = t.replace(';', ':').replace(',', ':').replace('.', ':')
