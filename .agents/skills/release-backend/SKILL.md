@@ -77,9 +77,22 @@ uv build
 `main` 上的 `autowsgr/__init__.py` 变更会触发 `release.yml`。
 发布工作流独立于 Lint 和 Pytest，合并前应确认两项检查均已通过。
 
-1. 从 `__init__.py` 提取版本号，检查远程是否已有对应标签。
-2. 标签不存在时，创建 `vX.Y.Z` 和 GitHub Release 并自动生成发布说明。
-3. 使用 `uv build` 构建 sdist 和 wheel。仅在新建标签时通过 `uv publish` 上传到 PyPI。
+1. 只读的 `build` 任务从目标提交构建 sdist 和 wheel，检查元数据，在隔离环境安装并导入
+   wheel。核对远程标签后，保存这两个文件及各自的 SHA-256。
+2. 同一版本的 `release` 任务串行执行。它校验下载的产物和远程标签，逐个比对 PyPI
+   文件名和 SHA-256，使用仓库 Secret `PYPI_API_TOKEN` 只补传缺失文件。
+3. 确认 PyPI 上的两个文件都匹配后，补建缺失的 `vX.Y.Z` 标签和 GitHub Release，
+   自动生成发布说明。已有标签或 Release 不会阻止 PyPI 补传。
+
+#### 失败后重试
+
+- 构建成功、发布中断时，优先在原 Actions 运行中选择 **Re-run failed jobs**，
+  复用已验证的产物。即使上传成功后响应丢失，也会重新核对远端状态。
+- 构建失败或产物已过期时，可重跑全部任务。旧工作流留下的半成品应从
+  **Release & Publish → Run workflow** 选择 `main`，在 `commit` 填入原发布提交的
+  40 位 SHA。留空会构建本次运行的 `main` 提交。重新构建的文件仍须匹配已上传文件的哈希。
+- 查询失败时先排查网络和权限。标签指向其他提交、同名文件哈希不同、已撤回的文件、
+  草稿或预发布冲突均须人工核对。不要移动或删除标签来绕过检查。
 
 ### 5. 验证发布
 
@@ -93,13 +106,12 @@ uv build
 |------|------|
 | `autowsgr/__init__.py` | 版本号定义（唯一版本源） |
 | `pyproject.toml` | 包配置、依赖声明 |
-| `.github/workflows/release.yml` | GitHub Release 和 PyPI 发布 |
+| `.github/workflows/release.yml` | 发布入口、权限、构建产物和并发控制 |
+| `tools/release_backend.py` | 构建验证、远程状态校验和补发 |
 | `.github/workflows/lint.yml` 和 `pytest.yml` | 代码检查和单元测试 |
 | `.pre-commit-config.yaml` | 本地 + CI lint 规则 |
 
 ## 回滚
 
-如果发布了有问题的版本：
-1. PyPI: 在 pypi.org 项目管理页面 yank 该版本（无法删除，只能 yank）
-2. GitHub Release: 删除对应 Release 和 tag
-3. 修复后发一个新的 patch 版本
+如果已发布的包有问题，在 PyPI 撤回（yank）该版本，在 GitHub Release 说明问题，
+修复后发布新的 patch 版本。保留原标签，避免同一版本对应不同代码。
