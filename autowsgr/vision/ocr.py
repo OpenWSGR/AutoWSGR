@@ -539,23 +539,26 @@ class FastOCREngine(OCREngine):
     _THRESHOLD_ENV = 'AUTOWSGR_FASTOCR_THRESHOLD'
     _BUNDLED_MODEL_DIR = Path(__file__).resolve().parents[1] / 'data' / 'ocr' / 'ppocr_v6_small'
 
-    def __init__(self) -> None:
+    @classmethod
+    def _checked_model_dir(cls) -> Path:
+        from autowsgr.vision.fastocr_models import validate_models
+
+        configured = os.getenv(cls._MODEL_DIR_ENV, '').strip()
+        model_dir = (
+            Path(configured).expanduser().resolve() if configured else cls._BUNDLED_MODEL_DIR
+        )
+        validate_models(model_dir, bundled=model_dir == cls._BUNDLED_MODEL_DIR)
+        return model_dir
+
+    def __init__(self, *, _probe_dir: Path | None = None) -> None:
+        # 子进程只试跑父进程指定的目录，避免递归启动检查。
+        model_dir = _probe_dir if _probe_dir is not None else self._checked_model_dir()
+
         from maa.library import Library
         from maa.pipeline import JOCR, JRecognitionType
         from maa.resource import Resource
         from maa.tasker import Tasker
         from maa.toolkit import Toolkit
-
-        configured_model_dir = os.getenv(self._MODEL_DIR_ENV, '').strip()
-        model_dir = (
-            Path(configured_model_dir).expanduser().resolve()
-            if configured_model_dir
-            else self._BUNDLED_MODEL_DIR
-        )
-        required_files = ('det.onnx', 'rec.onnx', 'keys.txt')
-        missing = [name for name in required_files if not (model_dir / name).is_file()]
-        if missing:
-            raise RuntimeError(f'FastOCR 模型目录缺少文件: {", ".join(missing)}')
 
         configured_user_dir = os.getenv(self._USER_DIR_ENV, '').strip()
         user_dir = (

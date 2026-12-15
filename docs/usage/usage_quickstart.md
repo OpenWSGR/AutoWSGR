@@ -51,10 +51,18 @@ uv run --locked python examples/auto_daily.py --help
 
 ### 可选的 OCR 加速
 
-默认使用 CPU。使用 NVIDIA 显卡时，先运行 `uv run python -c "import torch; print(torch.cuda.is_available())"`。
+通用文字识别使用 EasyOCR，默认在 CPU 上运行。使用 NVIDIA 显卡时，先运行 `uv run python -c "import torch; print(torch.cuda.is_available())"`。
 输出 `True` 后，在下面的 `local.yaml` 顶层加上 `ocr: {gpu: true}`。若输出 `False`，可继续使用 CPU，
 或参考 [PyTorch 安装指南](https://pytorch.org/get-started/locally/) 核对驱动、当前虚拟环境和 PyTorch 版本。
 已设置的环境变量 `AUTOWSGR_OCR_GPU_MODE`（`cpu` 或 `cuda`）优先于配置文件。
+
+### 舰船识别
+
+准备页和选船页默认优先用内置的 FastOCR（CPU）识别舰名、等级和舰种。旧配置未指定
+`ocr.enhanced_ship_ocr` 时也会启用。任务页等通用识别仍使用 EasyOCR。
+
+内置模型校验或 FastOCR 初始化失败时，启动日志会记录原因，本次运行自动改用 EasyOCR，配置保持不变。
+如果希望一直使用 EasyOCR，在 `local.yaml` 的 `ocr` 段中加入 `enhanced_ship_ocr: false`。
 
 ## 第一次运行
 

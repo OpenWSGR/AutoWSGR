@@ -76,8 +76,8 @@ class GameContext:
     ship_ocr: OCREngine | None = None
     """增强船只识别 OCR 引擎 (FastOCR + PP-OCRv6-small, 可选)。
 
-    仅在 ``config.ocr.enhanced_ship_ocr`` 开启时由启动器注入；
-    船只名称 / 等级 / 舰种识别节点优先使用它，其余节点仍走 ``ocr``。
+    默认由启动器注入，显式关闭或初始化失败时为 ``None``。
+    舰名、等级和舰种优先使用它，不可用时与其他识别节点共用 ``ocr``。
     """
 
     # ── 游戏运行时状态 ──

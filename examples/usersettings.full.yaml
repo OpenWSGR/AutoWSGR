@@ -27,7 +27,8 @@ account:
 # OCR 引擎
 # ═══════════════════════════════════════════
 ocr:
-  gpu: false                       # 是否使用 GPU 加速
+  gpu: false                       # EasyOCR 是否使用 GPU 加速
+  enhanced_ship_ocr: true           # 默认启用 FastOCR 识别舰船，关闭或初始化失败时用 EasyOCR
   mirror: modelscope               # Easyocr 模型镜像, 用于下载模型, 可选值如下
   # origin: 使用Easyocr原生下载
   # github: 使用Github地址下载, 由官方提供
