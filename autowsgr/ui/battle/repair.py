@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
 
 from autowsgr.infra import ActionFailedError
 from autowsgr.infra.logger import get_logger
@@ -13,6 +14,9 @@ from autowsgr.types import ShipDamageState
 from autowsgr.ui.battle.base import BaseBattlePreparation, RepairStrategy
 from autowsgr.ui.battle.constants import BLOOD_BAR_PROBE
 
+
+if TYPE_CHECKING:
+    import numpy as np
 
 _log = get_logger('ui.preparation')
 
@@ -25,6 +29,11 @@ class RepairMixin(BaseBattlePreparation):
     :class:`~autowsgr.ui.battle.detection.DetectionMixin` 提供的
     ``detect_ship_damage``。
     """
+
+    if TYPE_CHECKING:
+
+        @staticmethod
+        def detect_ship_damage(screen: np.ndarray) -> dict[int, ShipDamageState]: ...
 
     def repair_slots(self, positions: list[int]) -> None:
         """切换到快速修理面板并修理指定位置的舰船。"""

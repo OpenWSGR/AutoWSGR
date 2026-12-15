@@ -34,6 +34,7 @@ from autowsgr.ui.material_inventory_scanner import (
 if TYPE_CHECKING:
     import numpy as np
 
+    from autowsgr.ui.live_target_inventory import TargetScrollInput
     from autowsgr.ui.target_inventory_scanner import TargetCardReader
     from autowsgr.vision.ocr import OCREngine
 
@@ -266,7 +267,7 @@ class FixedTargetOperator:
         self,
         device: AdbLosslessMaterialDevice,
         revision: str,
-        scroll_input: object,
+        scroll_input: TargetScrollInput,
         reader: TargetCardReader,
     ) -> None:
         self._device = device
@@ -330,7 +331,7 @@ def create_live_intensify_control(
     device: AdbLosslessMaterialDevice,
     recognition: LiveSemanticLedger,
     *,
-    scroll_input: object,
+    scroll_input: TargetScrollInput,
     target_reader: TargetCardReader,
     target_revision: str,
     material_revision: str,

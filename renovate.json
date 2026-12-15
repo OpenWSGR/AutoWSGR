@@ -1,46 +1,59 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
-  "rangeStrategy": "replace",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    ":semanticCommitTypeAll(chore)",
+    ":semanticCommitScope(deps)",
+    ":disableDependencyDashboard"
+  ],
+  "timezone": "Asia/Shanghai",
+  "schedule": ["* 0-5 * * 1"],
+  "rebaseWhen": "behind-base-branch",
+  "automerge": true,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "platformAutomerge": true,
+  "internalChecksFilter": "strict",
+  "pre-commit": {
+    "enabled": true
+  },
   "lockFileMaintenance": {
     "enabled": true,
+    "schedule": ["* 0-5 * * 1"],
     "automerge": true
-  },
-  "automerge": false,
-  "automergeType": "pr",
-  "platformAutomerge": true,
-  "rebaseWhen": "behind-base-branch",
-  "internalChecksFilter": "strict",
-  "git-submodules": {
-    "enabled": true
   },
   "packageRules": [
     {
-      "description": "Automerge dev dependency minor and patch updates",
-      "matchDepTypes": ["dev", "dependency-groups.dev"],
-      "matchUpdateTypes": ["minor", "patch"],
-      "automerge": true
-    },
-    {
-      "description": "Automerge lock file maintenance",
-      "matchUpdateTypes": ["lockFileMaintenance"],
-      "automerge": true
-    },
-    {
-      "description": "Group minor and patch production dependencies",
-      "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "dependencies (minor and patch)",
-      "groupSlug": "dependencies-minor-patch"
-    },
-    {
-      "description": "Do not automerge 0.x versions (can have breaking changes)",
-      "matchCurrentVersion": "/^0\\./",
-      "automerge": false
-    },
-    {
-      "description": "Disable Python runtime version updates",
-      "matchPackageNames": ["python", "python3", "cpython", "requires-python"],
+      "description": "Python runtime (.python-version via pyenv) follows version-selection.md and is adjusted by hand together with requires-python and tool target versions",
+      "matchManagers": ["pyenv"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["python"],
       "enabled": false
+    },
+    {
+      "description": "requires-python (pep621) follows version-selection.md and is adjusted by hand together with .python-version and tool target versions",
+      "matchManagers": ["pep621"],
+      "matchDepNames": ["python"],
+      "enabled": false
+    },
+    {
+      "description": "Group all non-major updates into a single PR each week and automerge it",
+      "matchPackageNames": ["*"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-non-major",
+      "schedule": ["* 0-5 * * 1"],
+      "automerge": true
+    },
+    {
+      "description": "Open a PR for major updates at any time; do not automerge, and squash after steward review",
+      "matchPackageNames": ["*"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "all major dependencies",
+      "groupSlug": "all-major",
+      "schedule": ["at any time"],
+      "automerge": false
     }
   ]
 }

@@ -30,6 +30,9 @@ class _UnresolvedPrimaryError(RuntimeError):
 class FleetAlignmentMixin(FleetSelectionMixin):
     """执行成员替换、清理和排序。"""
 
+    # 首次快照 (含舰种/等级)，供重规划备选后重新标记已验证槽位。
+    _initial_snapshot: FleetSnapshot | None = None
+
     @staticmethod
     def _deferred_primary_slots(
         snapshot: FleetSnapshot,
@@ -150,6 +153,7 @@ class FleetAlignmentMixin(FleetSelectionMixin):
         verified_slots: set[int],
         unavailable: set[tuple[int, ShipSelector]],
         locked: dict[int, ShipSelector],
+        *,
         deferred_primary_slots: set[int],
     ) -> None:
         """处理未知主选：有备选时释放回查，无备选时单次搜索。"""
@@ -250,6 +254,7 @@ class FleetAlignmentMixin(FleetSelectionMixin):
         verified_slots: set[int],
         unavailable: set[tuple[int, ShipSelector]],
         locked: dict[int, ShipSelector],
+        *,
         deferred_primary_slots: set[int] | None = None,
     ) -> None:
         """只处理成员集合；不拖拽最终顺序，也不删除多余舰船。"""
@@ -262,7 +267,7 @@ class FleetAlignmentMixin(FleetSelectionMixin):
                 verified_slots,
                 unavailable,
                 locked,
-                deferred_primary_slots,
+                deferred_primary_slots=deferred_primary_slots,
             )
 
         attempted: set[tuple[int, ShipSelector, int]] = set()
@@ -409,6 +414,7 @@ class FleetAlignmentMixin(FleetSelectionMixin):
         verified_slots: set[int],
         unavailable: set[tuple[int, ShipSelector]],
         locked: dict[int, ShipSelector],
+        *,
         deferred_primary_slots: set[int] | None = None,
     ) -> None:
         """首次将当前舰队调整为目标成员集合。"""
@@ -420,7 +426,7 @@ class FleetAlignmentMixin(FleetSelectionMixin):
             verified_slots,
             unavailable,
             locked,
-            deferred_primary_slots,
+            deferred_primary_slots=deferred_primary_slots,
         )
         self._remove_extra_members(current, occupied, assigned, verified_slots)
 

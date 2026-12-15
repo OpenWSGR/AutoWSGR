@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import cv2
 import numpy as np
 import pytest
 
@@ -22,6 +21,8 @@ from autowsgr.ui.material_inventory_scanner import (
 )
 from autowsgr.vision.ship_card_recognizer import ShipCardIdentity
 
+from testing.images import read_rgb
+
 
 _LIVE_FIXTURE_ROOT = Path(
     os.environ.get('AUTOWSGR_LIVE_FIXTURE_ROOT', 'testing/fixtures/live-intensify')
@@ -33,7 +34,7 @@ def _fixture(name: str) -> np.ndarray:
     path = _FIXTURE_ROOT / name
     if not path.exists():
         pytest.skip(f'local lossless material fixture not available: {path}')
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    return read_rgb(path)
 
 
 def _material_screen(*, row_columns: tuple[int, ...] = (7, 7)) -> np.ndarray:
@@ -126,8 +127,8 @@ def test_capture_excludes_row_without_complete_cyan_card_top() -> None:
     complete_path = _LIVE_FIXTURE_ROOT / 'material-selected.png'
     if not clipped_path.exists() or not complete_path.exists():
         pytest.skip('live clipped/complete material fixtures unavailable')
-    clipped = cv2.cvtColor(cv2.imread(str(clipped_path)), cv2.COLOR_BGR2RGB)
-    complete_screen = cv2.cvtColor(cv2.imread(str(complete_path)), cv2.COLOR_BGR2RGB)
+    clipped = read_rgb(clipped_path)
+    complete_screen = read_rgb(complete_path)
     complete = complete_screen[282:687, 86:278]
 
     assert not MaterialViewportReader._has_complete_card_top(clipped)
@@ -586,7 +587,7 @@ def test_live_unselected_material_card_decoration_is_not_a_sequence_badge() -> N
     path = _LIVE_FIXTURE_ROOT / 'material-unselected-after-toggle.png'
     if not path.exists():
         pytest.skip(f'live unselected material fixture not available: {path}')
-    screen = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    screen = read_rgb(path)
 
     assert not has_selected_material(screen)
 

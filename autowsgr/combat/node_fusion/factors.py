@@ -228,11 +228,13 @@ class GeometryFactor:
             if state.stage == _NAV and state.route
             else (state.node,)
         )
-        if any(self.map_data.nodes[name].position is None for name in names):
+        start = self.map_data.nodes[names[0]].position
+        end = self.map_data.nodes[names[-1]].position
+        if start is None or end is None:
             return {'available': False, 'reason': '地图没有提供本节点或航段的坐标'}
         position = _pixels(obs.position)
-        origin = _pixels(self.map_data.nodes[names[0]].position)
-        destination = _pixels(self.map_data.nodes[names[-1]].position)
+        origin = _pixels(start)
+        destination = _pixels(end)
         segment = destination - origin
         length_squared = float(segment @ segment)
         progress = (

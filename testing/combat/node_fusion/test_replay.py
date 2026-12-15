@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 @pytest.fixture
 def scalar_log(tmp_path: Path) -> Path:
     metadata = TrackingMap.load(2, 1)
+    assert metadata is not None
     profile = FusionProfile(ship_accuracy=0.83, min_travel_seconds=None)
     tracker = FusionTracker(metadata, profile)
     enemy = EnemyObservation(
@@ -141,6 +142,7 @@ def test_incompatible_snapshot_is_rejected(scalar_log: Path, field: str):
 
 def test_metadata_fingerprint_ignores_dict_order_but_detects_content():
     metadata = TrackingMap.load(2, 1)
+    assert metadata is not None
     reordered = TrackingMap(dict(reversed(list(metadata.nodes.items()))))
     assert reordered.fingerprint == metadata.fingerprint
     changed = dict(metadata.nodes)
@@ -153,6 +155,7 @@ def test_event_log_uses_matching_event_metadata(tmp_path: Path) -> None:
     assert metadata is not None
     profile = FusionProfile(min_travel_seconds=None)
     tracker = FusionTracker(metadata, profile)
+    assert metadata.nodes['A'].enemy_formations
     variant = metadata.nodes['A'].enemy_formations[0]
     enemy = EnemyObservation(
         raw_slots=(),
@@ -244,6 +247,7 @@ def test_frozen_snapshot_survives_map_replacement(
     scalar_log: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     metadata = TrackingMap.load(2, 1)
+    assert metadata is not None
     rows = [json.loads(line) for line in scalar_log.read_text(encoding='utf-8').splitlines()]
     rows[0].update(
         metadata_snapshot=metadata.to_dict(),
@@ -265,6 +269,7 @@ def test_frozen_snapshot_survives_map_replacement(
 @pytest.mark.parametrize('field', ['metadata_snapshot', 'capabilities'])
 def test_frozen_snapshot_rejects_changed_data_or_capabilities(scalar_log: Path, field: str) -> None:
     metadata = TrackingMap.load(2, 1)
+    assert metadata is not None
     rows = [json.loads(line) for line in scalar_log.read_text(encoding='utf-8').splitlines()]
     rows[0].update(metadata_snapshot=metadata.to_dict(), capabilities=metadata.capabilities)
     if field == 'metadata_snapshot':

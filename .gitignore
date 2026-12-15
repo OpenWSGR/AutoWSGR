@@ -86,8 +86,7 @@ target/
 # Jupyter Notebook
 .ipynb_checkpoints
 
-# pyenv
-.python-version
+.worktrees/
 
 # celery beat schedule file
 celerybeat-schedule

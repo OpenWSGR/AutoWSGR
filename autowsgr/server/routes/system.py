@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from autowsgr.infra.logger import get_logger
+from autowsgr.server import main as _main
 from autowsgr.server.device_lease import (
     DeviceOperationBusyError,
     device_operation_lease,
@@ -15,8 +16,6 @@ from autowsgr.server.device_lease import (
 )
 from autowsgr.server.schemas import ApiResponse
 from autowsgr.server.task_manager import task_manager
-
-from .. import main as _main
 
 
 _log = get_logger('server')

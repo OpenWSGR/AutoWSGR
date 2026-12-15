@@ -113,6 +113,7 @@ class MapDynamics:
             ):
                 return same
             source = state.leg_origin if state.leg_observed else state.node
+            assert source is not None
             paths = self._geometric_paths[source]
             return [
                 (
@@ -356,7 +357,9 @@ class DecisiveDynamics:
                 if current in seen:
                     raise ValueError('Decisive maps cannot contain cycles')
                 seen.add(current)
-                current = map_data.nodes[current].next_nodes[0]
+                successors = map_data.nodes[current].next_nodes
+                assert successors
+                current = successors[0]
 
     def _variants(self, node: str) -> tuple[int, ...]:
         variants = self.map_data.nodes[node].enemy_formations

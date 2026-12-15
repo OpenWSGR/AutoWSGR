@@ -50,9 +50,10 @@ class MockOCREngine(OCREngine):
 
     def recognize(
         self,
-        _image: np.ndarray,
-        _allowlist: str = '',
+        image: np.ndarray,
+        allowlist: str = '',
     ) -> list[OCRResult]:
+        _ = image, allowlist
         return self._results
 
 
@@ -116,13 +117,10 @@ class TestLevelOCREngines:
             easyocr_profile=EasyOCRProfile.FLEET_SHIP_LEVEL,
         )
 
-        assert results == [
-            OCRResult(
-                text='LV.110',
-                confidence=pytest.approx(0.99),
-                bbox=(0, 0, 9, 9),
-            ),
-        ]
+        assert len(results) == 1
+        assert results[0].text == 'LV.110'
+        assert results[0].confidence == pytest.approx(0.99)
+        assert results[0].bbox == (0, 0, 9, 9)
         assert reader.recognize.call_args.kwargs == {
             'decoder': 'greedy',
             'allowlist': LEVEL_OCR_ALLOWLIST,
@@ -168,7 +166,7 @@ class TestLevelOCREngines:
         options = MagicMock(return_value='options')
         engine = FastOCREngine.__new__(FastOCREngine)
         engine._tasker = tasker
-        engine._recognition_type = 'ocr'
+        engine._recognition_type = MagicMock()
         engine._ocr_options_type = options
         engine._threshold = 0.3
 
@@ -196,7 +194,7 @@ class TestLevelOCREngines:
         options = MagicMock(return_value='options')
         engine = FastOCREngine.__new__(FastOCREngine)
         engine._tasker = tasker
-        engine._recognition_type = 'ocr'
+        engine._recognition_type = MagicMock()
         engine._ocr_options_type = options
         engine._threshold = 0.3
 
@@ -205,13 +203,10 @@ class TestLevelOCREngines:
             easyocr_profile=EasyOCRProfile.FLEET_SHIP_LEVEL,
         )
 
-        assert results == [
-            OCRResult(
-                text='LV.1D3',
-                confidence=pytest.approx(0.98),
-                bbox=(1, 2, 11, 6),
-            ),
-        ]
+        assert len(results) == 1
+        assert results[0].text == 'LV.1D3'
+        assert results[0].confidence == pytest.approx(0.98)
+        assert results[0].bbox == (1, 2, 11, 6)
         options.assert_called_once_with(
             only_rec=True,
             threshold=0.3,
@@ -243,7 +238,7 @@ class TestOCRResult:
     def test_immutable(self):
         r = OCRResult(text='x', confidence=0.5)
         with pytest.raises((AttributeError, TypeError)):
-            r.text = 'y'  # type: ignore[misc]
+            r.text = 'y'  # ty: ignore[invalid-assignment]
 
 
 # ─────────────────────────────────────────────

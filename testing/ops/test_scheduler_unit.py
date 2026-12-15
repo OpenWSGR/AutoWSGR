@@ -64,7 +64,7 @@ def test_batch_adapter_preserves_empty_batch():
 # ── _run_task 端到端 (list runner 不再崩溃) ──
 
 
-class _FakeCtx:
+class _FakeCtx(GameContext):
     """最小 ctx 替身: 仅暴露 _run_task 访问的成员。"""
 
     def __init__(self) -> None:
@@ -84,7 +84,7 @@ def test_ensure_main_page_clean_calls_daily_overlay_handler(
     handler = MagicMock()
     monkeypatch.setattr(startup, 'handle_daily_overlays', handler)
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
 
     sched._ensure_main_page_clean()
 
@@ -102,7 +102,7 @@ def test_ensure_main_page_clean_does_not_interrupt_scheduler(
     logger = MagicMock()
     monkeypatch.setattr(startup, 'handle_daily_overlays', handler)
     monkeypatch.setattr(scheduler_module, '_log', logger)
-    sched = TaskScheduler(_FakeCtx(), expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(_FakeCtx(), expedition_interval=0)
 
     sched._ensure_main_page_clean()
 
@@ -116,7 +116,7 @@ def test_run_checks_daily_overlays_before_each_task(
     """顺序调度每项任务前都检查一次主页面浮层。"""
     result = CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
     task = FightTask(runner=_SingleRunner(result), times=1)
-    sched = TaskScheduler(_FakeCtx(), expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(_FakeCtx(), expedition_interval=0)
     sched.add(task)
     clean = MagicMock()
     run_task = MagicMock()
@@ -137,7 +137,7 @@ def test_run_daily_checks_overlays_while_queue_is_idle(
     import autowsgr.scheduler.scheduler as scheduler_module
 
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0, idle_sleep=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0, idle_sleep=0)
     clean = MagicMock(side_effect=ctx.stop_event.set)
     monkeypatch.setattr(sched, '_ensure_main_page_clean', clean)
     monkeypatch.setattr(sched, '_sync_initial_counts', MagicMock())
@@ -155,7 +155,7 @@ def test_run_daily_checks_overlays_while_queue_is_idle(
 def test_run_task_handles_list_runner(monkeypatch: pytest.MonkeyPatch):
     """返回 list 的 runner 经调度器后保留并通知每个结果。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     monkeypatch.setattr(sched, '_maybe_collect_expedition', lambda: None)
 
     received: list[CombatResult] = []
@@ -177,7 +177,7 @@ def test_run_task_handles_list_runner(monkeypatch: pytest.MonkeyPatch):
 def test_run_task_list_runner_exceed_flag(monkeypatch: pytest.MonkeyPatch):
     """list runner 的每场 flag 都按顺序传递给 on_done。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     monkeypatch.setattr(sched, '_maybe_collect_expedition', lambda: None)
 
     seen: list[ConditionFlag] = []
@@ -197,7 +197,7 @@ def test_run_task_list_runner_exceed_flag(monkeypatch: pytest.MonkeyPatch):
 def test_run_task_single_runner_still_works(monkeypatch: pytest.MonkeyPatch):
     """单个 CombatResult runner 经适配后仍正确 (passthrough 不破坏)。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     monkeypatch.setattr(sched, '_maybe_collect_expedition', lambda: None)
 
     received: list[CombatResult] = []
@@ -213,7 +213,7 @@ def test_run_task_single_runner_still_works(monkeypatch: pytest.MonkeyPatch):
 def test_run_task_empty_batch_is_explicit_failure(monkeypatch: pytest.MonkeyPatch):
     """未执行任何战斗不能伪造成成功。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     monkeypatch.setattr(sched, '_maybe_collect_expedition', lambda: None)
     received: list[CombatResult] = []
     task = FightTask(runner=_ListRunner([]), times=1, on_done=received.append)
@@ -229,7 +229,7 @@ def test_run_task_empty_batch_is_explicit_failure(monkeypatch: pytest.MonkeyPatc
 def test_run_task_dock_full_batch_stops_outer_repetition(monkeypatch: pytest.MonkeyPatch):
     """批次内船坞满保留已返回结果，并阻止下一次 runner 调用。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     monkeypatch.setattr(sched, '_maybe_collect_expedition', lambda: None)
     ok = CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
     full = CombatResult(flag=ConditionFlag.DOCK_FULL)
@@ -241,7 +241,7 @@ def test_run_task_dock_full_batch_stops_outer_repetition(monkeypatch: pytest.Mon
         calls += 1
         return [ok, full]
 
-    runner.run = run  # type: ignore[method-assign]
+    runner.run = run
     task = FightTask(runner=runner, times=3)
 
     sched._run_task(task)
@@ -256,14 +256,14 @@ def test_run_task_concatenates_results_from_repeated_batches(
 ) -> None:
     """多次 runner 调用的批量结果按实际执行顺序完整保留。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     monkeypatch.setattr(sched, '_maybe_collect_expedition', lambda: None)
     first = CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
     second = CombatResult(flag=ConditionFlag.ACTION_FAILED)
     third = CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
     batches = iter([[first, second], [third]])
     runner = _ListRunner([])
-    runner.run = lambda: next(batches)  # type: ignore[method-assign]
+    runner.run = lambda: next(batches)
     received: list[CombatResult] = []
     task = FightTask(runner=runner, times=2, on_done=received.append)
 
@@ -298,15 +298,15 @@ def test_bath_repair_priority_after_all_combat():
 def test_bath_repair_queues_behind_normal_fight():
     """同一队列里浴室修理 (prio 200) 永远排在常规战 (prio 100) 之后出队。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     bath = FightTask(runner=object(), priority=200, name='浴室修理')
     normal = FightTask(runner=object(), priority=100, name='常规战')
 
     # 无论入队顺序, 常规战 (100) 先出队 → 浴室修理等常规战打完才轮到
     sched._enqueue(bath)
     sched._enqueue(normal)
-    assert sched._dequeue().name == '常规战'
-    assert sched._dequeue().name == '浴室修理'
+    assert sched._dequeue() is normal
+    assert sched._dequeue() is bath
 
 
 # ── 无限常规战饿死浴室修理的启动告警 ──
@@ -378,7 +378,7 @@ class _FakeDA:
 
 def _ctx_with_da(da: _FakeDA | None) -> _FakeCtx:
     ctx = _FakeCtx()
-    ctx.config = types.SimpleNamespace(daily_automation=da)
+    ctx.config = MagicMock(daily_automation=da)
     return ctx
 
 
@@ -386,9 +386,9 @@ def test_sync_initial_counts_skipped_when_no_stop_limit():
     """未启用 stop_max_ship/loot → 不校准 (常规战无限打, 计数器无需校准)。"""
     ctx = _ctx_with_da(_FakeDA(stop_max_ship=False, stop_max_loot=False))
     called: list = []
-    ctx.sync_daily_drop_counts = lambda: called.append(1)  # type: ignore[method-assign]
+    ctx.sync_daily_drop_counts = lambda: called.append(1)
 
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     sched._sync_initial_counts()
     assert called == []
 
@@ -397,9 +397,9 @@ def test_sync_initial_counts_runs_when_stop_max_ship():
     """启用 stop_max_ship → 调 ctx.sync_daily_drop_counts 校准。"""
     ctx = _ctx_with_da(_FakeDA(stop_max_ship=True))
     called: list = []
-    ctx.sync_daily_drop_counts = lambda: called.append(1)  # type: ignore[method-assign]
+    ctx.sync_daily_drop_counts = lambda: called.append(1)
 
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     sched._sync_initial_counts()
     assert called == [1]
 
@@ -408,9 +408,9 @@ def test_sync_initial_counts_runs_when_stop_max_loot():
     """启用 stop_max_loot (未启用 ship) → 仍校准。"""
     ctx = _ctx_with_da(_FakeDA(stop_max_loot=True))
     called: list = []
-    ctx.sync_daily_drop_counts = lambda: called.append(1)  # type: ignore[method-assign]
+    ctx.sync_daily_drop_counts = lambda: called.append(1)
 
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     sched._sync_initial_counts()
     assert called == [1]
 
@@ -419,9 +419,9 @@ def test_sync_initial_counts_skipped_when_da_none():
     """未配置 daily_automation (None) → 不校准。"""
     ctx = _ctx_with_da(None)
     called: list = []
-    ctx.sync_daily_drop_counts = lambda: called.append(1)  # type: ignore[method-assign]
+    ctx.sync_daily_drop_counts = lambda: called.append(1)
 
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     sched._sync_initial_counts()
     assert called == []
 
@@ -434,12 +434,12 @@ def test_sync_initial_counts_disables_normal_fight_on_failure():
         raise RuntimeError('OCR 不可用')
 
     ctx = _ctx_with_da(_FakeDA(stop_max_ship=True))
-    ctx.sync_daily_drop_counts = boom  # type: ignore[method-assign]
+    ctx.sync_daily_drop_counts = boom
 
     plan = NormalFightPlan(factory=lambda _c: object(), name='x', fleet_id=1)
     trigger = NormalFightTrigger(priority=100, name='常规战', plans=[plan])
 
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     sched.register_trigger(trigger)
     sched._sync_initial_counts()  # 不抛
 
@@ -485,7 +485,7 @@ def _patch_ctx_sortie(monkeypatch: pytest.MonkeyPatch, page: _FakeSortiePage) ->
 
 
 def _make_ctx() -> GameContext:
-    return GameContext(ctrl=object(), config=types.SimpleNamespace(), ocr=object())  # type: ignore[arg-type]
+    return GameContext(ctrl=MagicMock(), config=MagicMock(), ocr=MagicMock())
 
 
 def test_ctx_sync_drop_counts_writes_both(monkeypatch: pytest.MonkeyPatch):
@@ -637,7 +637,7 @@ def test_run_task_dock_full_resolved_round_does_not_consume_times(
 ):
     """scheduler: 解装轮不占 times — 解装 1 次 + 真打 3 次, 共 4 次 run 打满 3 轮。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(ctx, expedition_interval=0)
     monkeypatch.setattr(sched, '_maybe_collect_expedition', lambda: None)
 
     resolved = CombatResult(flag=ConditionFlag.DOCK_FULL, dock_full_destroyed=True)
@@ -650,7 +650,7 @@ def test_run_task_dock_full_resolved_round_does_not_consume_times(
         calls.append(1)
         return seq[len(calls) - 1]
 
-    runner.run = run  # type: ignore[method-assign]
+    runner.run = run
     task = FightTask(runner=runner, times=3)
 
     sched._run_task(task)
@@ -670,7 +670,7 @@ def test_register_normal_fight_passes_condition(monkeypatch: pytest.MonkeyPatch)
     plan = CombatPlan.from_dict({'node_args': {'F': {'grade': 'S'}}})
     monkeypatch.setattr(nf_mod, 'get_normal_fight_plan', lambda *_a, **_k: plan)
 
-    sched = TaskScheduler(_FakeCtx(), expedition_interval=0)  # type: ignore[arg-type]
+    sched = TaskScheduler(_FakeCtx(), expedition_interval=0)
     cfg = DailyAutomationConfig(
         auto_normal_fight=True,
         normal_fight_tasks=[{'name': 'x', 'times': 3}],
@@ -678,4 +678,5 @@ def test_register_normal_fight_passes_condition(monkeypatch: pytest.MonkeyPatch)
     _register_normal_fight(sched, cfg)
 
     trigger = sched._triggers[-1]
+    assert isinstance(trigger, NormalFightTrigger)
     assert trigger._plans[0].conditions == (GradeCondition('F', 'S'),)

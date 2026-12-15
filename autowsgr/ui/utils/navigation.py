@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from autowsgr.emulator import AndroidController
+    from autowsgr.vision import PageMatch
 
 
 _log = get_logger('ui')
@@ -85,7 +86,7 @@ DEFAULT_NAV_CONFIG = NavConfig()
 
 def wait_for_page(
     ctrl: AndroidController,
-    checker: Callable[[np.ndarray], bool],
+    checker: Callable[[np.ndarray], bool | PageMatch],
     *,
     timeout: float = DEFAULT_NAV_CONFIG.timeout,
     interval: float = DEFAULT_NAV_CONFIG.interval,
@@ -147,7 +148,7 @@ def wait_for_page(
 
 def wait_leave_page(
     ctrl: AndroidController,
-    checker: Callable[[np.ndarray], bool],
+    checker: Callable[[np.ndarray], bool | PageMatch],
     *,
     timeout: float = DEFAULT_NAV_CONFIG.timeout,
     interval: float = DEFAULT_NAV_CONFIG.interval,
@@ -232,7 +233,7 @@ def wait_leave_page(
 def click_and_wait_for_page(
     ctrl: AndroidController,
     click_coord: tuple[float, float],
-    checker: Callable[[np.ndarray], bool],
+    checker: Callable[[np.ndarray], bool | PageMatch],
     *,
     source: str = '',
     target: str = '',
@@ -345,7 +346,7 @@ def confirm_operation(
 def click_and_wait_leave_page(
     ctrl: AndroidController,
     click_coord: tuple[float, float],
-    checker: Callable[[np.ndarray], bool],
+    checker: Callable[[np.ndarray], bool | PageMatch],
     *,
     source: str = '',
     target: str = '',
@@ -379,7 +380,7 @@ def click_and_wait_leave_page(
         ctrl.click(*click_coord)
 
         try:
-            return wait_leave_page(
+            screen = wait_leave_page(
                 ctrl,
                 checker,
                 timeout=config.timeout,
@@ -398,6 +399,10 @@ def click_and_wait_leave_page(
                 source or '?',
                 target or '?',
             )
+
+        else:
+            assert screen is not None  # probe=False 时超时会抛出 NavigationError
+            return screen
 
     raise NavigationError(
         f'离开失败 (已重试 {config.max_retries} 次): {source or "?"} -> {target or "?"}',

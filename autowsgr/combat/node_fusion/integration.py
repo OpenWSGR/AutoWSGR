@@ -323,7 +323,7 @@ class TrackingSession:
             self.fail(f'推断失败: {type(exc).__name__}: {exc}')
             return None
         if self.log_path is not None:
-            summary = self.estimate.as_dict()
+            summary = self._last_result.as_dict()
             # 关闭回放时不构造序列化副本；启用后只记录增量修订。
             summary.pop('history', None)
             if observation.kind != 'phase':

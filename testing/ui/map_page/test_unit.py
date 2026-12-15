@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from autowsgr.context import GameContext
@@ -14,6 +15,7 @@ from autowsgr.ui.map.data import (
     parse_map_title,
 )
 from autowsgr.ui.map.page import MapPage
+from autowsgr.ui.map.panels.sortie import recognize_loot_count
 
 
 # ─────────────────────────────────────────────
@@ -162,7 +164,22 @@ class TestMapDatabase:
 # ─────────────────────────────────────────────
 
 
+@pytest.mark.parametrize(('text', 'expected'), [('42', None), ('17/50', 17), ('17150', 17)])
+def test_loot_count_requires_a_recognizable_denominator(text: str, expected: int | None) -> None:
+    ocr = MagicMock()
+    ocr.recognize_single.return_value.text = text
+    screen = np.zeros((540, 960, 3), dtype=np.uint8)
+    assert recognize_loot_count(screen, ocr) == expected
+
+
 class TestNavigateToChapter:
+    def test_missing_selection_does_not_click(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        ctrl = MagicMock(spec=AndroidController)
+        page = MapPage(GameContext(ctrl=ctrl, config=MagicMock(), ocr=MagicMock()))
+        monkeypatch.setattr(page, 'find_selected_chapter_y', lambda: None)
+        page.click_chapter(1)
+        ctrl.click.assert_not_called()
+
     def test_invalid_chapter_raises(self):
         ctrl = MagicMock(spec=AndroidController)
         ocr = MagicMock()

@@ -74,7 +74,7 @@ def test_system_start_publishes_launched_context(
         launch_calls.append(config_path)
         return launched_context
 
-    scheduler_module.launch = launch  # type: ignore[attr-defined]
+    monkeypatch.setattr(scheduler_module, 'launch', launch, raising=False)
     monkeypatch.setitem(sys.modules, 'autowsgr.scheduler', scheduler_module)
     monkeypatch.setattr(server_main, '_ctx', None)
 
@@ -109,7 +109,7 @@ def test_system_start_reports_launch_failure(
         assert config_path == 'usersettings.yaml'
         raise RuntimeError('launch failed')
 
-    scheduler_module.launch = launch  # type: ignore[attr-defined]
+    monkeypatch.setattr(scheduler_module, 'launch', launch, raising=False)
     monkeypatch.setitem(sys.modules, 'autowsgr.scheduler', scheduler_module)
     monkeypatch.setattr(server_main, '_ctx', None)
 

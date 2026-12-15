@@ -1,6 +1,7 @@
 """测试选船页的舰名比较逻辑。"""
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -12,6 +13,10 @@ from autowsgr.ui.utils.ship_list import LevelOCRRetryNeededError
 from autowsgr.vision import OCRResult
 from autowsgr.vision.ocr import set_ship_name_match_confidence
 from autowsgr.vision.ocr_rules import EasyOCRProfile, set_user_ship_name_aliases
+
+
+if TYPE_CHECKING:
+    from autowsgr.context import GameContext
 
 
 class TestShipNameMatching:
@@ -52,7 +57,7 @@ class TestShipTypeProbeRoutes:
     @staticmethod
     def _build_page() -> tuple[ChooseShipPage, MagicMock]:
         ocr = MagicMock()
-        ctx = SimpleNamespace(ctrl=MagicMock(), ocr=ocr)
+        ctx = cast('GameContext', SimpleNamespace(ctrl=MagicMock(), ocr=ocr))
         return ChooseShipPage(ctx), ocr
 
     def test_default_entry_uses_single_card_roi(self):
@@ -190,7 +195,7 @@ class TestShipTypeProbeRoutes:
 class TestIndependentShipRules:
     def test_single_rule_uses_its_own_constraints(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
         selector = ShipSelector(
             name='U-47',
             search_name='U47',
@@ -229,7 +234,7 @@ class TestIndependentShipRules:
 
     def test_primary_rejects_failed_level_constraint(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch('autowsgr.ui.choose_ship_page._OCR_MAX_ATTEMPTS', 1),
@@ -252,7 +257,7 @@ class TestIndependentShipRules:
 
     def test_same_name_cards_read_levels_from_each_card_position(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch(
@@ -279,7 +284,7 @@ class TestIndependentShipRules:
 
     def test_ship_type_filters_same_name_cards_before_level_ocr(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch(
@@ -324,7 +329,7 @@ class TestIndependentShipRules:
 
     def test_relaxed_candidate_rejects_known_level_mismatch(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch('autowsgr.ui.choose_ship_page._OCR_MAX_ATTEMPTS', 1),
@@ -348,7 +353,7 @@ class TestIndependentShipRules:
 
     def test_relaxed_candidate_rejects_known_ship_type_mismatch(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch('autowsgr.ui.choose_ship_page._OCR_MAX_ATTEMPTS', 1),
@@ -374,7 +379,7 @@ class TestIndependentShipRules:
 
     def test_relaxed_candidate_accepts_unknown_ship_type(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch(
@@ -395,7 +400,7 @@ class TestIndependentShipRules:
 
     def test_relaxed_candidate_accepts_unknown_level(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch(
@@ -419,7 +424,7 @@ class TestIndependentShipRules:
 
     def test_relaxed_candidate_prefers_fully_verified_same_name_card(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch(
@@ -447,7 +452,7 @@ class TestIndependentShipRules:
 
     def test_relaxed_candidate_prefers_verified_type_when_unknown_counts_match(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch(
@@ -480,7 +485,7 @@ class TestIndependentShipRules:
 
     def test_relaxed_candidate_accepts_level_ocr_error(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch(
@@ -505,7 +510,7 @@ class TestIndependentShipRules:
 
     def test_relaxed_candidate_still_rejects_wrong_name(self):
         ctx = SimpleNamespace(ctrl=MagicMock(), ocr=object())
-        page = ChooseShipPage(ctx)
+        page = ChooseShipPage(cast('GameContext', ctx))
 
         with (
             patch('autowsgr.ui.choose_ship_page._OCR_MAX_ATTEMPTS', 1),

@@ -63,7 +63,7 @@ class CombatEngine(PhaseHandlersMixin):
 
         # 运行时状态 (由 fight() 重置)
         self._plan: CombatPlan = CombatPlan(name='', mode=CombatMode.BATTLE)
-        self._recognizer: CombatRecognizer = None  # type: ignore[assignment]  # 在 fight() 中初始化
+        self._recognizer: CombatRecognizer  # 在 fight() 中初始化
         self._phase = CombatPhase.PROCEED
         self._last_action = 'yes'
         self._node = '0'
@@ -82,7 +82,7 @@ class CombatEngine(PhaseHandlersMixin):
     def fight(
         self,
         plan: CombatPlan,
-        initial_ship_stats: list[ShipDamageState],
+        initial_ship_stats: list[ShipDamageState] | None,
         *,
         tracking_session: TrackingSession | None = None,
     ) -> CombatResult:

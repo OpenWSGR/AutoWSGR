@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -17,6 +17,8 @@ from autowsgr.server.intensify_preview_dependencies import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from autowsgr.context import GameContext
 
 
 def test_snapshot_store_is_process_shared() -> None:
@@ -97,7 +99,7 @@ def test_scan_service_requires_context_owned_explicit_serial(
     )
 
     with pytest.raises(IntensifyPreviewConfigurationError, match=r'emulator\.serial'):
-        get_intensify_snapshot_scan_service(context)
+        get_intensify_snapshot_scan_service(cast('GameContext', context))
 
 
 def test_scan_service_composes_only_trusted_context_and_environment_inputs(
@@ -138,7 +140,7 @@ def test_scan_service_composes_only_trusted_context_and_environment_inputs(
         'autowsgr.ui.intensify_snapshot_scan.scan_intensify_inventory_pair', scan_pair
     )
 
-    service = get_intensify_snapshot_scan_service(context)
+    service = get_intensify_snapshot_scan_service(cast('GameContext', context))
     assert scan_pair.call_count == 0
     service.scan_inventory_pair()
 

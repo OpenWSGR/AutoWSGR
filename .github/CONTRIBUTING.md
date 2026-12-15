@@ -14,11 +14,11 @@
     git clone git@github.com:OpenWSGR/AutoWSGR.git
     cd AutoWSGR
     ```
-2. 设置开发环境。
+2. 安装开发依赖和提交钩子。若要沿用已有的 Python 3.13 或 3.14 环境，先按[快速入门](../docs/usage/usage_quickstart.md#准备环境)设置 `UV_PYTHON`。
 
     ```bash
-    uv sync
-    pre-commit install
+    uv sync --extra dev
+    uv run --extra dev --frozen pre-commit install
     ```
 
 ------
@@ -77,7 +77,14 @@
 
 ## 测试 Testing
 
-在创建合并请求之前，请确保在本地测试你的变更。可以运行 [`examples`](../examples) 目录中的各种脚本进行测试。
+在仓库根目录运行与 CI 相同的代码检查和单元测试。
+
+```bash
+uv run --extra dev --frozen pre-commit run --all-files
+uv run --extra dev --frozen pytest
+```
+
+需要连接模拟器做端到端验证时，先核对个人配置和任务，再运行 [`examples`](../examples) 中对应的脚本。
 
 ------
 

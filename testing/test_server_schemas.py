@@ -326,6 +326,7 @@ def test_legacy_candidate_only_does_not_promote_first_candidate():
             ],
         },
     )
+    assert plan.fleet_presets
     slot = plan.fleet_presets[0].slots[0]
     assert slot.primary is None
     assert [candidate.name for candidate in slot.candidates] == ['A', 'B']
@@ -352,6 +353,7 @@ def test_yaml_relaxed_parsing_keeps_strict_default():
             ],
         },
     )
+    assert plan.fleet_presets
     slot = plan.fleet_presets[0].slots[0]
     assert slot.primary is not None
     assert slot.primary.relaxed_constraints is True

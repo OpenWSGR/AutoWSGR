@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -33,13 +34,8 @@ from autowsgr.types import ConditionFlag, ShipType
 
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-    from autowsgr.server.task_manager import TaskOutcome
-
-
-if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from autowsgr.server.task_manager import TaskOutcome
 
@@ -72,7 +68,7 @@ class _ExecutingTaskManager:
 
     def start_task(
         self,
-        *args: object,
+        *args: Any,
         task_type: str | None = None,
         total_rounds: int | None = None,
         executor: Callable[[object], TaskOutcome] | None = None,
@@ -83,6 +79,24 @@ class _ExecutingTaskManager:
         assert executor is not None
         self.outcome = executor(object())
         return 'task_test'
+
+
+def test_task_stop_preserves_id_if_task_finishes_during_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager = MagicMock(is_running=True, current_task=SimpleNamespace(task_id='task_1'))
+
+    def stop() -> bool:
+        manager.current_task = None
+        return True
+
+    manager.stop_task.side_effect = stop
+    monkeypatch.setattr(task, 'task_manager', manager)
+
+    result = asyncio.run(task.task_stop())
+
+    assert result.success
+    assert result.data == {'task_id': 'task_1', 'status': 'stopped'}
 
 
 def test_task_start_rejects_concurrent_task(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -136,7 +150,7 @@ def test_task_start_reports_device_conflict(monkeypatch: pytest.MonkeyPatch) -> 
 )
 def test_task_start_dispatches_request_with_shared_context(
     monkeypatch: pytest.MonkeyPatch,
-    task_request: object,
+    task_request: task.TaskRequestUnion,
     helper_name: str,
 ) -> None:
     """Each supported request is admitted with the current context and stop token."""
@@ -153,7 +167,7 @@ def test_task_start_dispatches_request_with_shared_context(
     monkeypatch.setattr(server_main, '_ctx', ctx)
     monkeypatch.setattr(task, helper_name, start_helper)
 
-    result = asyncio.run(task.task_start(task_request))  # type: ignore[arg-type]
+    result = asyncio.run(task.task_start(task_request))
 
     assert result is response
     assert calls == [(ctx, task_request)]

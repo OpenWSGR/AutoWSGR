@@ -66,7 +66,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import numpy as np
-    from loguru import Logger
+    from loguru import Logger, Record
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 # 全局图片存储目录（由 setup_logger 设置）
-_image_dir = 'logs/images'
+_image_dir: Path | None = None
 
 # 项目根目录，用于将绝对路径转换为相对路径（Ctrl+点击用）
 _PROJECT_ROOT = Path(__file__).parent.parent
@@ -103,7 +103,7 @@ _channel_levels: dict[str, int] = {}
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-def _src_patcher(record: dict) -> None:
+def _src_patcher(record: Record) -> None:
     """将 record["file"].path 转为以项目根目录为基准的相对路径，并存入 extra["src"]。
 
     格式示例：``emulator/controller.py:346``
@@ -346,13 +346,11 @@ def setup_logger(
                 format=_fmt,
             )
 
-        # 图片目录
-        if save_images:
-            _image_dir = log_dir / 'images'
-            _image_dir.mkdir(parents=True, exist_ok=True)
-            logger.debug('截图存储目录: {}', _image_dir)
-    else:
-        _image_dir = None
+    # 重新配置时清除上一次的截图目录，避免关闭截图后仍向旧目录写入。
+    _image_dir = log_dir / 'images' if log_dir is not None and save_images else None
+    if _image_dir is not None:
+        _image_dir.mkdir(parents=True, exist_ok=True)
+        logger.debug('截图存储目录: {}', _image_dir)
 
     # ── 静默第三方库的 Python logging 噪音 ──────────────────────────────
     for _noisy in ('adbutils',):
@@ -362,7 +360,7 @@ def setup_logger(
 def save_image(
     image: np.ndarray,
     tag: str = 'screenshot',
-    img_dir: Path | None = None,
+    img_dir: str | Path | None = None,
 ) -> Path | None:
     """将 RGB ndarray 截图保存到磁盘。
 
@@ -382,10 +380,9 @@ def save_image(
         保存的文件路径，未保存时返回 None。
     """
 
-    target_dir = str(img_dir or _image_dir)
-    target_dir = Path(target_dir)
+    target_dir = Path(img_dir) if img_dir else _image_dir
     if target_dir is None:
-        raise ValueError('未配置图片保存目录，请在 setup_logger 中设置 log_dir 并启用 save_images')
+        return None
 
     target_dir.mkdir(parents=True, exist_ok=True)
     ts = _time.strftime('%H%M%S') + f'_{int(_time.monotonic() * 1000) % 1000:03d}'

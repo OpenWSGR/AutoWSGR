@@ -3,12 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import cv2
-
 import autowsgr.ui  # noqa: F401
 from autowsgr.types import PageName
 from autowsgr.ui.intensify_page import IntensifyPage
 from autowsgr.ui.page import get_current_page, get_registered_pages
+
+from testing.images import read_rgb
 
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ _FIXTURE = (
 
 
 def _screen() -> np.ndarray:
-    return cv2.cvtColor(cv2.imread(str(_FIXTURE)), cv2.COLOR_BGR2RGB)
+    return read_rgb(_FIXTURE)
 
 
 def test_empty_intensify_home_is_registered_as_intensify_page() -> None:

@@ -179,7 +179,7 @@ class ScrcpyController(AndroidController):
 
         # ── 获取初始分辨率 ──
         wsize = self._device.window_size()
-        if wsize:
+        if wsize is not None:
             self._resolution = (wsize[0], wsize[1])
         else:
             self._resolution = (960, 540)  # 备用值

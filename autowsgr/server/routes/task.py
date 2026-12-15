@@ -9,6 +9,7 @@ from pydantic import Discriminator
 
 from autowsgr.infra.logger import get_logger
 from autowsgr.server.device_lease import DeviceOperationBusyError
+from autowsgr.server.main import get_context, lifecycle_lock
 from autowsgr.server.schemas import (
     ApiResponse,
     CampaignRequest,
@@ -25,8 +26,6 @@ from autowsgr.server.serializers import (
 )
 from autowsgr.server.task_manager import TaskOutcome, task_manager
 
-from ..main import get_context, lifecycle_lock
-
 
 _log = get_logger('server')
 
@@ -40,7 +39,7 @@ TaskRequestUnion = Annotated[
 
 
 @router.post('/start', response_model=ApiResponse)
-async def task_start(request: TaskRequestUnion) -> ApiResponse:  # type: ignore[arg-type]
+async def task_start(request: TaskRequestUnion) -> ApiResponse:
     """启动任务 (异步执行，立即返回)。"""
     async with lifecycle_lock:
         if task_manager.is_running:
@@ -73,7 +72,8 @@ async def task_start(request: TaskRequestUnion) -> ApiResponse:  # type: ignore[
 @router.post('/stop', response_model=ApiResponse)
 async def task_stop() -> ApiResponse:
     """停止当前任务。"""
-    if not task_manager.is_running:
+    task = task_manager.current_task
+    if not task_manager.is_running or task is None:
         return ApiResponse(success=True, message='没有正在运行的任务')
 
     success = task_manager.stop_task()
@@ -81,7 +81,7 @@ async def task_stop() -> ApiResponse:
         return ApiResponse(
             success=True,
             data={
-                'task_id': task_manager.current_task.task_id,
+                'task_id': task.task_id,
                 'status': 'stopped',
             },
             message='已请求停止任务',

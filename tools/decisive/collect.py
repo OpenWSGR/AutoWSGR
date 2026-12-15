@@ -9,7 +9,7 @@ import time
 import traceback
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from autowsgr.combat.engine import CombatEngine
 from autowsgr.combat.node_fusion.enemy import observe_enemy
@@ -55,7 +55,8 @@ class RecordingCombatEngine(CombatEngine):
             else None
         )
         started = time.perf_counter()
-        evidence = observe_enemy(frame.image, ocr, mode='fight', dll=dll)
+        # TimedProxy 透传原对象的接口，只记录耗时。
+        evidence = observe_enemy(frame.image, ocr, mode='fight', dll=dll)  # ty: ignore[invalid-argument-type]
         timings['enemy_total_seconds'] = time.perf_counter() - started
         # 复用刚取得的原始结果；会话及当前战术必须在索敌决策之前更新。
         self._tracking_phase(CombatPhase.SPOT_ENEMY_SUCCESS, frame=frame, enemies=evidence)
@@ -134,7 +135,7 @@ class CollectionController(DecisiveController):
             ),
         )
 
-    def _record(self, kind: str, *, snapshot: bool = True, **fields: object) -> None:
+    def _record(self, kind: str, *, snapshot: bool = True, **fields: Any) -> None:
         self._update_archive_context()
         frame = self._ctrl.capture_frame() if snapshot else None
         self.archive.record(kind, frame, **fields)
@@ -296,6 +297,8 @@ class CollectionController(DecisiveController):
         self._sync_completed_label()
         self._update_archive_context()
         used_for_tracking = session.sample_node_label
+        if session.encounter_id is None:
+            raise RuntimeError('缺少地图采样的遭遇标识')
         node = self._sample_map(frame, session.encounter_id, used_for_tracking=used_for_tracking)
         session.map_ready(frame, node if used_for_tracking else None)
         self._state.node = session.current_node if session.current_node != '0' else 'U'
@@ -477,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         # 当前已在地图；启动器仅连接设备/构建 OCR，不导航主页面。
         ctx = launch(args.config, ensure_game=False)
         ctx.stop_event = stop
-        ctx.ctrl = RecordingDevice(ctx.ctrl, archive, stop)
+        ctx.ctrl = RecordingDevice(ctx.ctrl, archive, stop)  # ty: ignore[invalid-assignment]  # 透明代理
         ctx.config = ctx.config.model_copy(
             update={
                 'log': ctx.config.log.model_copy(

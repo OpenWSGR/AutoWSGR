@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import cv2
@@ -26,7 +27,13 @@ from autowsgr.ui.target_inventory_scanner import (
     TargetInventoryScanError,
     TargetInventorySnapshot,
 )
-from autowsgr.vision.ship_card_recognizer import ShipCardIdentity
+from autowsgr.vision.ship_card_recognizer import ShipCardIdentity, ShipCardRecognizer
+
+from testing.images import read_rgb
+
+
+if TYPE_CHECKING:
+    from autowsgr.vision import OCREngine
 
 
 _ROOT = Path(os.environ.get('AUTOWSGR_LIVE_FIXTURE_ROOT', 'testing/fixtures/live-intensify'))
@@ -35,7 +42,7 @@ _ROOT = Path(os.environ.get('AUTOWSGR_LIVE_FIXTURE_ROOT', 'testing/fixtures/live
 def test_target_thumb_supports_short_live_thumb() -> None:
     path = _ROOT / 'live-target-selector-current.png'
     if path.exists():
-        screen = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+        screen = read_rgb(path)
     else:
         screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         screen[135:260, 1580] = (192, 193, 195)
@@ -46,7 +53,7 @@ def test_saved_chitose_stat_glyphs_distinguish_one_cross_zero_and_other() -> Non
     paths = [_ROOT / f'target-strength-tight-{index}.png' for index in range(4)]
     if not all(path.exists() for path in paths):
         pytest.skip(f'live Chitose stat fixtures unavailable under {_ROOT}')
-    crops = [cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB) for path in paths]
+    crops = [read_rgb(path) for path in paths]
     assert _topology_digit(crops[0]) == 1
     assert _is_cross(crops[1])
     assert _topology_digit(crops[2]) is None
@@ -61,7 +68,7 @@ def test_saved_oyodo_armor_cross_is_recognized() -> None:
     path = _ROOT / 'intensify-target-stat-failure' / 'stat-2.png'
     if not path.exists():
         pytest.skip(f'live Oyodo armor fixture unavailable: {path}')
-    crop = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    crop = read_rgb(path)
 
     assert _is_cross(crop)
 
@@ -70,7 +77,7 @@ def test_saved_multi_digit_and_eight_glyphs_do_not_collapse_to_zero() -> None:
     paths = [_ROOT / f'target-1509-stat-{index}.png' for index in range(4)]
     if not all(path.exists() for path in paths):
         pytest.skip(f'live multi-digit fixtures unavailable under {_ROOT}')
-    crops = [cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB) for path in paths]
+    crops = [read_rgb(path) for path in paths]
 
     assert _topology_digit(crops[0]) is None
     assert _topology_digit(crops[2]) is None
@@ -81,14 +88,15 @@ def test_stable_card_hash_excludes_scrolling_name_ticker() -> None:
     paths = [_ROOT / 'target-354-top.png', _ROOT / 'target-354-bottom.png']
     if not all(path.exists() for path in paths):
         pytest.skip(f'live target hash fixtures unavailable under {_ROOT}')
-    cards = [cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB) for path in paths]
+    cards = [read_rgb(path) for path in paths]
 
     assert _stable_card_hash(cards[0]) == _stable_card_hash(cards[1])
 
 
 def test_numeric_stat_may_exceed_maximum_after_overflow(monkeypatch: pytest.MonkeyPatch) -> None:
-    reader = CetusTargetCardReader(SimpleNamespace(), SimpleNamespace())
-    reader.ocr.recognize_number = MagicMock(return_value=31)
+    ocr = MagicMock()
+    ocr.recognize_number.return_value = 31
+    reader = CetusTargetCardReader(MagicMock(), ocr)
     monkeypatch.setattr(
         'autowsgr.ui.live_target_inventory._extract_digit_color',
         lambda _crop: np.zeros((20, 20, 3), dtype=np.uint8),
@@ -150,8 +158,10 @@ def test_reader_recovers_saved_chitose_strength_vector() -> None:
     paths = [_ROOT / f'target-strength-tight-{index}.png' for index in range(4)]
     if not all(path.exists() for path in paths):
         pytest.skip(f'live Chitose vector fixtures unavailable under {_ROOT}')
-    reader = CetusTargetCardReader(_NoIdentities(), _FallbackOcr())
-    crops = [cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB) for path in paths]
+    reader = CetusTargetCardReader(
+        cast('ShipCardRecognizer', _NoIdentities()), cast('OCREngine', _FallbackOcr())
+    )
+    crops = [read_rgb(path) for path in paths]
     values = [
         reader._read_stat(crop, maximum)
         for crop, maximum in zip(crops, (20, 0, 20, 30), strict=True)
@@ -162,11 +172,11 @@ def test_reader_recovers_saved_chitose_strength_vector() -> None:
 def test_reader_resolves_max_from_canonical_identity() -> None:
     crop = np.zeros((40, 40, 3), dtype=np.uint8)
     crop[10:30, 10:30] = cv2.cvtColor(
-        np.uint8([[[15, 230, 230]]]),
+        np.array([[[15, 230, 230]]], dtype=np.uint8),
         cv2.COLOR_HSV2RGB,
     )[0, 0]
     reader = CetusTargetCardReader(
-        _NoIdentities(),
+        cast('ShipCardRecognizer', _NoIdentities()),
         max_resolver=lambda _ship_id: __import__(
             'autowsgr.ui.intensify_workflow', fromlist=['ShipStats']
         ).ShipStats(20, 0, 20, 30),
@@ -214,7 +224,7 @@ def test_reader_never_uses_ocr_or_portrait_for_failed_identity() -> None:
     with pytest.raises(TargetInventoryScanError, match='未识别完整卡片'):
         CetusTargetCardReader(
             identities,
-            ocr=ocr,
+            ocr=cast('OCREngine', ocr),
         ).identify_all(screen, cards)
 
     assert portraits.calls == []
@@ -222,11 +232,11 @@ def test_reader_never_uses_ocr_or_portrait_for_failed_identity() -> None:
 
 
 def test_target_scan_device_returns_exact_frame_after_one_scroll_quantum() -> None:
-    device = SimpleNamespace(
+    device = MagicMock(
         screenshot=lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
         resolution=(1920, 1080),
     )
-    scroll = SimpleNamespace(scroll=MagicMock())
+    scroll = MagicMock()
     adapter = CetusTargetScanDevice(
         device,
         scroll_input=scroll,
@@ -250,11 +260,11 @@ def test_target_scan_device_returns_exact_frame_after_one_scroll_quantum() -> No
 
 
 def test_target_scan_device_waits_for_delayed_content_movement() -> None:
-    device = SimpleNamespace(
+    device = MagicMock(
         screenshot=lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
         resolution=(1920, 1080),
     )
-    scroll = SimpleNamespace(scroll=MagicMock())
+    scroll = MagicMock()
     adapter = CetusTargetScanDevice(device, scroll_input=scroll, scroll_amount=-0.25)
     unchanged = np.zeros((10, 10, 3), dtype=np.uint8)
     moved = np.ones((10, 10, 3), dtype=np.uint8)
@@ -277,9 +287,9 @@ def test_target_scan_device_waits_for_delayed_content_movement() -> None:
 def test_live_target_scan_returns_formal_snapshot_after_reverifying_device(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    device = SimpleNamespace(verify_cetus=MagicMock())
-    identities = SimpleNamespace()
-    scroll_input = SimpleNamespace()
+    device = MagicMock(verify_cetus=MagicMock())
+    identities = MagicMock()
+    scroll_input = MagicMock()
     snapshot = MagicMock(spec=TargetInventorySnapshot)
     scanner = MagicMock()
     scanner.scan_snapshot.return_value = snapshot

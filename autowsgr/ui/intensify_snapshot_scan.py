@@ -15,6 +15,7 @@ from autowsgr.ui.material_inventory_scanner import scan_material_inventory_from_
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from autowsgr.context import GameContext
     from autowsgr.ui.live_target_inventory import TargetMaxResolver, TargetScrollInput
     from autowsgr.ui.material_inventory_scanner import (
         AdbLosslessMaterialDevice,
@@ -53,7 +54,7 @@ class IntensifySnapshotNavigator:
         self._interval = interval
         self._stable_frames = stable_frames
 
-    def ensure_home(self, ctx: object | None = None) -> None:
+    def ensure_home(self, ctx: GameContext | None = None) -> None:
         MaterialFirstIntensifyController(
             self._device,
             timeout=self._timeout,
@@ -139,7 +140,7 @@ def scan_intensify_inventory_pair(
     max_resolver: TargetMaxResolver,
     max_target_scrolls: int = 80,
     max_material_viewports: int = 24,
-    ctx: object | None = None,
+    ctx: GameContext | None = None,
 ) -> tuple[TargetInventorySnapshot, MaterialInventorySnapshot]:
     """Create both complete snapshots before returning either to the server store."""
     device.verify_cetus()

@@ -35,9 +35,10 @@ from pathlib import Path
 
 # ── UTF-8 输出兼容（Windows 终端）──
 try:
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            reconfigure(encoding='utf-8', errors='replace')
 except Exception:
     try:
         if isinstance(sys.stdout, io.TextIOWrapper):
@@ -54,6 +55,7 @@ from loguru import logger
 
 from autowsgr.ops.campaign import CAMPAIGN_NAME_MAP, CampaignRunner
 from autowsgr.types import ConditionFlag, Formation, RepairMode
+
 from testing.ops._framework import launch_for_test
 
 
@@ -130,7 +132,6 @@ def main() -> None:
     except Exception as exc:
         print(f'[ERROR] 启动失败: {exc}')
         sys.exit(1)
-    ctrl = ctx.ctrl
 
     logger.info('=' * 50)
     logger.info('战役交互式测试')
@@ -139,7 +140,7 @@ def main() -> None:
     logger.info('  阵型: {}', formation.name)
     logger.info('  夜战: {}', night)
     logger.info('  日志: {}', log_dir)
-    logger.info('已连接: {}', ctrl.serial)
+    logger.info('已连接: {}', ctx.config.emulator.serial)
     logger.info('=' * 50)
 
     # ── 初始化战役执行器 ──────────────────────────────────────────────────────

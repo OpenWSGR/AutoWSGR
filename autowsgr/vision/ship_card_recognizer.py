@@ -145,7 +145,7 @@ def _load_metadata(  # noqa: PLR0912
                     )
                     if len(exact_name_matches) == 1:
                         canonical_ship_id, canonical_identity = exact_name_matches[0]
-                if canonical_identity is None:
+                if canonical_identity is None or canonical_ship_id is None:
                     continue
                 encoded_costume_id = (
                     int(''.join(costume_match.groups())) if costume_match else ship_id
@@ -214,7 +214,7 @@ class WsgNccShipCardRecognizer:
         )
         if engine is None:
             try:
-                from cascade_ncc import CascadeRecognizer
+                from cascade_ncc import CascadeRecognizer  # ty: ignore[import-not-found]  # 可选授权包
             except ImportError as exc:
                 raise ShipCardRecognitionError(
                     '未安装 WSG-NCC cascade_ncc；请显式提供已授权的运行时包'

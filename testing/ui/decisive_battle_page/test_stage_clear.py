@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import cv2
@@ -21,6 +21,7 @@ from autowsgr.ui.decisive.map_controller import DecisiveMapController
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from autowsgr.context import GameContext
     from autowsgr.vision.image_template import ImageTemplate
 
 
@@ -45,14 +46,22 @@ def _reward_screen(menu: ImageTemplate | None, *, dialogue: bool) -> np.ndarray:
     return image
 
 
+class _MockController(DecisiveMapController):
+    _ctrl: MagicMock
+    _ocr: MagicMock
+
+
 @pytest.fixture
-def controller(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> DecisiveMapController:
-    ctrl = DecisiveMapController.__new__(DecisiveMapController)
+def controller(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _MockController:
+    ctrl = _MockController.__new__(_MockController)
     ctrl._ctrl = MagicMock()
     ctrl._ocr = MagicMock(side_effect=AssertionError('Unexpected OCR model dependency'))
-    ctrl._ctx = SimpleNamespace(
-        stop_event=threading.Event(),
-        config=SimpleNamespace(log=SimpleNamespace(dir=tmp_path)),
+    ctrl._ctx = cast(
+        'GameContext',
+        SimpleNamespace(
+            stop_event=threading.Event(),
+            config=SimpleNamespace(log=SimpleNamespace(dir=tmp_path)),
+        ),
     )
     elapsed = [0.0]
     monkeypatch.setattr(module.time, 'monotonic', lambda: elapsed[0])
@@ -114,7 +123,7 @@ def screen(monkeypatch: pytest.MonkeyPatch) -> Callable[..., np.ndarray]:
 
 @pytest.mark.parametrize('missing', [None, *_CLEAR])
 def test_clear_requires_both_titles_and_confirmation_button(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
     missing: str | None,
 ) -> None:
@@ -125,7 +134,7 @@ def test_clear_requires_both_titles_and_confirmation_button(
 
 @pytest.mark.parametrize('visible', [(), ('drop_menu',), ('drop_dialog',), _DROP])
 def test_drop_requires_menu_and_complete_dialogue(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
     visible: tuple[str, ...],
 ) -> None:
@@ -135,7 +144,7 @@ def test_drop_requires_menu_and_complete_dialogue(
 @pytest.mark.parametrize('menu', [Templates.Symbol.GET_SHIP, Templates.Symbol.GET_ITEM, None])
 @pytest.mark.parametrize('dialogue', [False, True])
 def test_real_reward_templates_require_menu_and_dialogue(
-    controller: DecisiveMapController, menu: ImageTemplate | None, dialogue: bool
+    controller: _MockController, menu: ImageTemplate | None, dialogue: bool
 ) -> None:
     image = _reward_screen(menu, dialogue=dialogue)
 
@@ -143,7 +152,7 @@ def test_real_reward_templates_require_menu_and_dialogue(
 
 
 def test_item_reward_can_resume_settlement_with_real_templates(
-    controller: DecisiveMapController, monkeypatch: pytest.MonkeyPatch
+    controller: _MockController, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     image = _reward_screen(Templates.Symbol.GET_ITEM, dialogue=True)
     entry = np.full((720, 1280, 3), 40, dtype=np.uint8)
@@ -169,7 +178,7 @@ def test_item_reward_can_resume_settlement_with_real_templates(
 
 
 def test_clear_without_visible_confirmation_button_is_not_actionable(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
 ) -> None:
     image = screen('clear_title', 'clear_abandon')
@@ -179,11 +188,12 @@ def test_clear_without_visible_confirmation_button_is_not_actionable(
     with pytest.raises(RuntimeError, match='拒绝结算操作'):
         controller.confirm_stage_clear()
     controller._ctrl.click.assert_not_called()
+    assert controller._ctx.config.log.dir is not None
     assert list((Path(controller._ctx.config.log.dir) / 'images').glob('decisive-clear-error*.png'))
 
 
 def test_clear_transition_cannot_become_a_stable_normal_map(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -203,7 +213,7 @@ def test_clear_transition_cannot_become_a_stable_normal_map(
 
 
 def test_settlement_checks_each_control_and_waits_for_two_fresh_entry_frames(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -235,7 +245,7 @@ def test_settlement_checks_each_control_and_waits_for_two_fresh_entry_frames(
     [('测试舰甲', False), ('测试舰乙', False), ('', False), (None, True)],
 )
 def test_drop_advances_only_on_continue_click_regardless_of_ship_name(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
     monkeypatch: pytest.MonkeyPatch,
     ship_name: str | None,
@@ -269,8 +279,26 @@ def test_drop_advances_only_on_continue_click_regardless_of_ship_name(
     drop.assert_called_once()
 
 
+def test_missing_ocr_still_advances_reward(
+    controller: _MockController,
+    screen: Callable[..., np.ndarray],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recognize = MagicMock()
+    monkeypatch.setattr('autowsgr.combat.recognize_ship_drop', recognize)
+    monkeypatch.setattr(controller, '_ocr', None)
+    controller._ctrl.capture_frame.side_effect = [
+        CapturedFrame(screen(*_DROP), 1, 1.0),
+        CapturedFrame(screen('entry'), 2, 2.0),
+        CapturedFrame(screen('entry'), 3, 3.0),
+    ]
+    assert controller.confirm_stage_clear(resume_rewards=True) == []
+    recognize.assert_not_called()
+    controller._ctrl.click.assert_called_once_with(0.953, 0.954)
+
+
 def test_ship_menu_without_finished_dialogue_does_not_trigger_continue(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
 ) -> None:
     image = screen('drop_menu')
@@ -284,7 +312,7 @@ def test_ship_menu_without_finished_dialogue_does_not_trigger_continue(
 
 
 def test_explicit_reward_resume_requires_and_advances_complete_drop(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -313,7 +341,7 @@ def test_explicit_reward_resume_requires_and_advances_complete_drop(
 
 @pytest.mark.parametrize('visible', [_CLEAR, ('reward_confirm',), (), ('entry',), ('drop_menu',)])
 def test_reward_resume_rejects_other_initial_pages(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
     visible: tuple[str, ...],
 ) -> None:
@@ -321,11 +349,12 @@ def test_reward_resume_rejects_other_initial_pages(
     with pytest.raises(RuntimeError, match='拒绝恢复'):
         controller.confirm_stage_clear(resume_rewards=True)
     controller._ctrl.click.assert_not_called()
+    assert controller._ctx.config.log.dir is not None
     assert list((Path(controller._ctx.config.log.dir) / 'images').glob('decisive-clear-error*.png'))
 
 
 def test_default_settlement_does_not_accept_drop_as_stage_clear(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
 ) -> None:
     controller._ctrl.capture_frame.return_value = CapturedFrame(screen(*_DROP), 1, 1.0)
@@ -335,7 +364,7 @@ def test_default_settlement_does_not_accept_drop_as_stage_clear(
 
 
 def test_settlement_cannot_finish_at_unrecognized_page(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
 ) -> None:
     first = CapturedFrame(screen(*_CLEAR), 1, 1.0)
@@ -347,7 +376,7 @@ def test_settlement_cannot_finish_at_unrecognized_page(
 
 
 def test_entry_confirmation_requires_consecutive_frames(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
 ) -> None:
     pages = [screen(*_CLEAR), screen('entry'), screen(), screen('entry'), screen('entry')]
@@ -359,7 +388,7 @@ def test_entry_confirmation_requires_consecutive_frames(
 
 
 def test_unselected_clear_card_is_selected_before_confirmation(
-    controller: DecisiveMapController,
+    controller: _MockController,
     screen: Callable[..., np.ndarray],
 ) -> None:
     controller._ctrl.capture_frame.side_effect = [
@@ -373,7 +402,7 @@ def test_unselected_clear_card_is_selected_before_confirmation(
     assert controller._ctrl.click.call_args_list[1].args == (0.502, 0.847)
 
 
-def test_stop_before_settlement_has_no_device_actions(controller: DecisiveMapController) -> None:
+def test_stop_before_settlement_has_no_device_actions(controller: _MockController) -> None:
     controller._ctx.stop_event.set()
     with pytest.raises(InterruptedError):
         controller.confirm_stage_clear()

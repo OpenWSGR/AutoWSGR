@@ -42,7 +42,7 @@ def _page_name(page: str | PageName) -> str:
     """归一化页面名 (兼容 :class:`PageName` 与纯 ``str``)。"""
     # Python 3.13+ 中 StrEnum 的 str()/format() 返回 'ClassName.MEMBER',
     # 显式取 .value 确保始终为纯 str。
-    return page.value if hasattr(page, 'value') else page
+    return getattr(page, 'value', page)
 
 
 @dataclass(slots=True)

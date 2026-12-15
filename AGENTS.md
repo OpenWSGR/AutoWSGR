@@ -4,35 +4,35 @@
 
 用户要求一键安装 AutoWSGR、配置模拟器或安装战舰少女 R 时，请按 [安装技能](.agents/skills/autowsgr-setup/SKILL.md) 执行。
 
+复用已有 `.venv` 时，先用其中的解释器确认版本。若要沿用非默认版本，运行 uv 前按[快速入门](docs/usage/usage_quickstart.md#准备环境)设置 `UV_PYTHON`。
+
 ```bash
 git clone git@github.com:OpenWSGR/AutoWSGR.git
 cd AutoWSGR
-uv sync
-pre-commit install
+uv sync --extra dev
+uv run --extra dev --frozen pre-commit install
 ```
 
-激活虚拟环境后可直接运行命令（无需 `uv run` 前缀）：
+使用 uv 管理 Python 和依赖。变更依赖时一并提交 `uv.lock`。
+调整 `requires-python` 时，确保 Ruff 和 ty 仍按最低支持版本检查，
+并同步更新 [.python-version](.python-version) 和 [CI 测试矩阵](.github/workflows/pytest.yml)。
+
+## 提交前检查
+
+提交前通过 [pre-commit](.pre-commit-config.yaml) 检查全仓。Ruff 和 ty 的规则见 [pyproject.toml](pyproject.toml)。
 
 ```bash
-source .venv/bin/activate   # Linux/macOS
-# .venv\Scripts\activate    # Windows
-pytest
-pre-commit run --all-files
+uv run --extra dev --frozen pre-commit run --all-files
 ```
 
-## 代码风格
+如有自动修复，复核差异，重新暂存相关文件后再运行一次。
+只检查类型时，运行 `uv run --extra dev --frozen pre-commit run ty --all-files`。
 
-- Python 版本：3.12+
-- 格式化与 lint：**Ruff**（已覆盖 isort / black 功能），配置见 `pyproject.toml`
-- 目标行宽 100，单引号字符串
-- 禁止相对导入（`ban-relative-imports = all`）
-- 英语拼写检查：**codespell**，忽略词表见 `docs/spelling_wordlist.txt`
+## 处理类型错误
 
-提交前务必运行：
-
-```bash
-pre-commit run --all-files
-```
+- 优先通过空值检查等方式缩小类型范围。只读容器参数优先使用 `Sequence` 或 `Mapping`。
+- `typing.cast` 仅用于测试替身。
+- 确需忽略类型诊断时，写明原因。
 
 ## 测试
 
@@ -40,12 +40,12 @@ pre-commit run --all-files
 - 功能测试：运行 `examples/` 目录中的脚本进行端到端验证
 
 ```bash
-pytest
+uv run --extra dev --frozen pytest
 ```
 
 ## 约定式提交（Conventional Commits）
 
-提交信息格式：
+提交信息和 PR 标题使用约定式提交格式，正文可选。
 
 ```
 <type>(<scope>): <简短描述>
@@ -66,7 +66,7 @@ pytest
 示例：
 
 ```
-build: migrate from setuptools to hatchling
+build(python): migrate from setuptools to hatchling
 
 - Replace setuptools with hatchling as build backend
 - Remove obsolete MANIFEST.in

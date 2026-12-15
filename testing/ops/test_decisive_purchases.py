@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -16,7 +17,15 @@ from autowsgr.ui.battle.fleet_change._detect import FleetSnapshot
 from autowsgr.ui.decisive.fleet_ocr import recognize_fleet_options
 
 
-def _controller(*, strict: bool = False) -> DecisiveController:
+if TYPE_CHECKING:
+    from autowsgr.context import GameContext
+
+
+class _MockController(DecisiveController):
+    _map: MagicMock
+
+
+def _controller(*, strict: bool = False) -> _MockController:
     config = DecisiveConfig(
         level1=['U-2540', 'U-96', 'U-1206', 'M-296', 'U-47', '351'],
         level2=[],
@@ -24,20 +33,23 @@ def _controller(*, strict: bool = False) -> DecisiveController:
         useful_skill=strict,
         useful_skill_strict=strict,
     )
-    ctx = SimpleNamespace(
-        ctrl=MagicMock(),
-        ocr=MagicMock(),
-        # 显式固定环境, 避免 os_type/emulator 默认值依赖宿主平台 (非 WSL Linux CI 会抛错)
-        config=UserConfig(
-            emulator=EmulatorConfig(serial='127.0.0.1:5555', path='/tmp/emulator'),
-            os_type=OSType.linux,
-            decisive_battle=config,
+    ctx = cast(
+        'GameContext',
+        SimpleNamespace(
+            ctrl=MagicMock(),
+            ocr=MagicMock(),
+            # 显式固定环境, 避免 os_type/emulator 默认值依赖宿主平台 (非 WSL Linux CI 会抛错)
+            config=UserConfig(
+                emulator=EmulatorConfig(serial='127.0.0.1:5555', path='/tmp/emulator'),
+                os_type=OSType.linux,
+                decisive_battle=config,
+            ),
+            stop_event=threading.Event(),
+            update_ship_damage=MagicMock(),
+            is_ship_available=lambda _name: True,
         ),
-        stop_event=threading.Event(),
-        update_ship_damage=MagicMock(),
-        is_ship_available=lambda _name: True,
     )
-    controller = DecisiveController(ctx, config)
+    controller = _MockController(ctx, config)
     controller.state.stage = 1
     controller.state.node = 'B'
     controller.state.score = 3
@@ -185,7 +197,9 @@ def test_inventory_refresh_failure_preserves_previous_snapshot(
         controller._map.check_fleet.return_value = (fleet, {}, set())
     elif failure == 'sync':
         controller._map.check_fleet.return_value = (fleet, {}, {'U-1206'})
-        controller._ctx.update_ship_damage.side_effect = RuntimeError('registry unavailable')
+        cast('MagicMock', controller._ctx.update_ship_damage).side_effect = RuntimeError(
+            'registry unavailable'
+        )
     else:
 
         def stopped_scan() -> tuple:

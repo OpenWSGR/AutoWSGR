@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Coroutine
 
 
 class DeviceOperationBusyError(RuntimeError):
@@ -58,13 +58,13 @@ device_operation_lease = DeviceOperationLease()
 
 def exclusive_device_operation(
     owner: str,
-) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
+) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Coroutine[Any, Any, Any]]]:
     """Reject concurrent HTTP device operations with a consistent 409 response."""
     from fastapi import HTTPException
 
     def decorator(
         handler: Callable[..., Awaitable[Any]],
-    ) -> Callable[..., Awaitable[Any]]:
+    ) -> Callable[..., Coroutine[Any, Any, Any]]:
         @wraps(handler)
         async def wrapped(*args: Any, **kwargs: Any) -> Any:
             try:

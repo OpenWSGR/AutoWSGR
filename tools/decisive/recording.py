@@ -108,8 +108,10 @@ class RecordingDevice:
         if not isinstance(frame, CapturedFrame):
             frame = CapturedFrame(self.device.screenshot(), None, time.monotonic())
         kind = self.archive.capture_phase
+        if kind is None:
+            return frame
         key = (kind, frame.sequence)
-        if kind is not None and (frame.sequence is None or key != self._last_recorded):
+        if frame.sequence is None or key != self._last_recorded:
             self.archive.record(kind, frame)
             self._last_recorded = key
         return frame

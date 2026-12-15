@@ -6,7 +6,7 @@ import gzip
 import json
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -33,6 +33,8 @@ from autowsgr.types import ConditionFlag, Formation
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from autowsgr.combat.node_fusion.model import FusionTracker
+    from autowsgr.context import GameContext
     from autowsgr.emulator import AndroidController
 
 
@@ -129,6 +131,7 @@ def map_decision_session(
 ) -> TrackingSession:
     if request.param == CombatMode.NORMAL:
         return calibration_session
+    assert calibration_session.tracker is not None
     metadata = calibration_session.tracker.map_data
     monkeypatch.setattr(TrackingMap, 'load_event', lambda *_: metadata)
     session = TrackingSession.start(
@@ -146,10 +149,15 @@ def make_engine(
     detour: bool = False,
     record_replay: bool = False,
 ) -> CombatEngine:
-    context = SimpleNamespace(
-        ctrl=MagicMock(),
-        ocr=MagicMock(),
-        config=SimpleNamespace(log=SimpleNamespace(dir=tmp_path, node_fusion_replay=record_replay)),
+    context = cast(
+        'GameContext',
+        SimpleNamespace(
+            ctrl=MagicMock(),
+            ocr=MagicMock(),
+            config=SimpleNamespace(
+                log=SimpleNamespace(dir=tmp_path, node_fusion_replay=record_replay)
+            ),
+        ),
     )
     engine = CombatEngine(context)
     engine._plan = CombatPlan(
@@ -161,18 +169,40 @@ def make_engine(
         nodes={'Z': NodeDecision(formation=Formation.wedge, detour=detour)},
     )
     engine._node = 'A'
-    engine._recognizer = SimpleNamespace(last_match=frame, last_frame=frame)
+    engine._recognizer = cast(
+        'CombatRecognizer', SimpleNamespace(last_match=frame, last_frame=frame)
+    )
     if not single:
-        engine._tracking = TrackingSession()
-        engine._tracking.tracker = RecordingFusion()
+        session = TrackingSession()
+        session.tracker = cast('FusionTracker', RecordingFusion())
         if record_replay:
-            engine._tracking.log_path = tmp_path / 'tracking.jsonl'
-        engine._tracking.detector = MagicMock(detection_status='no_cluster')
-        engine._tracking.detector.detect.return_value = None
+            session.log_path = tmp_path / 'tracking.jsonl'
+        detector = MagicMock(detection_status='no_cluster')
+        detector.detect.return_value = None
+        session.detector = detector
+        engine._tracking = session
     return engine
 
 
-def _gunzip_lines(path: Path) -> list[str]:
+def _session(engine: CombatEngine) -> TrackingSession:
+    assert engine._tracking is not None
+    return engine._tracking
+
+
+def _tracker(engine: CombatEngine) -> FusionTracker:
+    tracker = _session(engine).tracker
+    assert tracker is not None
+    return tracker
+
+
+def _recording(engine: CombatEngine) -> RecordingFusion:
+    tracker = _tracker(engine)
+    assert isinstance(tracker, RecordingFusion)
+    return tracker
+
+
+def _gunzip_lines(path: Path | None) -> list[str]:
+    assert path is not None
     with gzip.open(path, 'rt', encoding='utf-8') as stream:
         return stream.read().splitlines()
 
@@ -195,7 +225,7 @@ def test_fused_node_controls_selection_and_formation_from_same_frame(
     engine._phase = CombatPhase.SPOT_ENEMY_SUCCESS
     assert engine._make_decision(engine._phase) == ConditionFlag.FIGHT_CONTINUE
     observe.assert_called_once_with(frame.image, engine._ocr, mode='fight')
-    first = engine._tracking.tracker.observations[0]
+    first = _tracker(engine).observations[0]
     assert (first.kind, first.phase, first.frame_id, first.timestamp) == (
         'phase',
         'SPOT_ENEMY_SUCCESS',
@@ -209,7 +239,7 @@ def test_fused_node_controls_selection_and_formation_from_same_frame(
     engine._phase = CombatPhase.FORMATION
     assert engine._make_decision(engine._phase) == ConditionFlag.FIGHT_CONTINUE
     formation.assert_called_once_with(engine._device, Formation.wedge)
-    records = [json.loads(line) for line in _gunzip_lines(engine._tracking.log_path)]
+    records = [json.loads(line) for line in _gunzip_lines(_session(engine).log_path)]
     assert records[0]['estimate']['node_weights'] == {'Z': 1.0}
     assert set(records[0]['estimate']['diagnostics']) == {
         'distance',
@@ -250,7 +280,7 @@ def test_missing_spot_uses_formation_without_invented_enemy(
     clicked = MagicMock()
     monkeypatch.setattr(handlers_module, 'click_formation', clicked)
     engine._make_decision(CombatPhase.FORMATION)
-    first = engine._tracking.tracker.observations[0]
+    first = _tracker(engine).observations[0]
     assert first.phase == 'FORMATION'
     assert first.enemies is None
     assert engine.current_node == 'Z'
@@ -280,7 +310,7 @@ def test_detour_records_actual_dispatch_time(
     leave = MagicMock(return_value=frame.image)
     monkeypatch.setattr(handlers_module, 'wait_leave_page', leave)
     engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS)
-    action = engine._tracking.tracker.observations[-1]
+    action = _tracker(engine).observations[-1]
     assert (action.action, action.clicked, action.page_left) == (
         'detour',
         clicked,
@@ -288,7 +318,7 @@ def test_detour_records_actual_dispatch_time(
     )
     assert action.timestamp == 17.0
     assert leave.call_count == int(clicked)
-    assert engine._tracking.current_node == ('0' if clicked else 'Z')
+    assert _session(engine).current_node == ('0' if clicked else 'Z')
 
 
 def test_click_time_proxy_keeps_shared_click_interface(
@@ -322,17 +352,18 @@ def test_motion_never_reuses_missing_position_or_applies_target(
     monkeypatch: pytest.MonkeyPatch, frame: CapturedFrame, tmp_path: Path
 ) -> None:
     engine = make_engine(frame, tmp_path)
-    engine._tracking.tracker.result = replace(
+    _recording(engine).result = replace(
         estimate('0->Z', stage='NAVIGATING'),
         target_weights={'Z': 1.0},
     )
     monkeypatch.setattr(engine_module, 'click_speed_up', lambda *_: None)
     monkeypatch.setattr(engine_module, 'dismiss_resource_confirm', lambda *_: None)
     poll = engine._get_poll_action(CombatPhase.PROCEED)
+    assert poll is not None
     poll(frame.image)
     poll(frame.image)
-    assert len(engine._tracking.tracker.observations) == 1
-    observation = engine._tracking.tracker.observations[0]
+    assert len(_tracker(engine).observations) == 1
+    observation = _tracker(engine).observations[0]
     assert observation.position is None
     assert (observation.timestamp, observation.frame_id, observation.detector_status) == (
         frame.captured_at,
@@ -340,14 +371,18 @@ def test_motion_never_reuses_missing_position_or_applies_target(
         'no_cluster',
     )
     assert engine.current_node == 'A'
-    assert engine._tracking.current_node == '0'
+    assert _session(engine).current_node == '0'
 
 
 def test_recognizer_preserves_matched_frame(
     monkeypatch: pytest.MonkeyPatch, frame: CapturedFrame
 ) -> None:
-    context = SimpleNamespace(ctrl=MagicMock(), stop_event=SimpleNamespace(is_set=lambda: False))
-    context.ctrl.capture_frame.return_value = frame
+    context = cast(
+        'GameContext',
+        SimpleNamespace(ctrl=MagicMock(), stop_event=SimpleNamespace(is_set=lambda: False)),
+    )
+    ctrl = cast('MagicMock', context.ctrl)
+    ctrl.capture_frame.return_value = frame
     recognizer = CombatRecognizer(context)
     monkeypatch.setattr(recognizer, '_match_phase', lambda *_: True)
     observed = []
@@ -356,7 +391,7 @@ def test_recognizer_preserves_matched_frame(
     assert recognizer.last_match is frame
     assert recognizer.last_frame is frame
     assert observed[0] is frame.image
-    context.ctrl.screenshot.assert_not_called()
+    ctrl.screenshot.assert_not_called()
 
 
 def test_real_model_and_compact_multichannel_log(
@@ -364,17 +399,17 @@ def test_real_model_and_compact_multichannel_log(
 ) -> None:
     engine = make_engine(frame, tmp_path, record_replay=True)
     engine._start_tracking()
-    assert engine._tracking.tracker is not None
+    assert _session(engine).tracker is not None
     assert engine.current_node == '0'
     engine._tracking_phase(CombatPhase.SPOT_ENEMY_SUCCESS, frame=frame, enemies=evidence)
     assert engine.current_node == 'A'
-    records = [json.loads(line) for line in _gunzip_lines(engine._tracking.log_path)]
+    records = [json.loads(line) for line in _gunzip_lines(_session(engine).log_path)]
     assert records[0]['mode'] == 'fusion'
     assert 'history' not in records[-1]['estimate']
     assert 'state_weights' in records[-1]['estimate']
     assert 'diagnostics' in records[-1]['estimate']
     engine._tracking_action('fight', clicked=True, timestamp=13.0)
-    records = [json.loads(line) for line in _gunzip_lines(engine._tracking.log_path)]
+    records = [json.loads(line) for line in _gunzip_lines(_session(engine).log_path)]
     assert 'state_weights' not in records[-1]['estimate']
     assert records[-1]['estimate']['state_count'] > 0
 
@@ -418,8 +453,8 @@ def test_engine_applies_replay_setting(
 ) -> None:
     engine = make_engine(frame, tmp_path, record_replay=record_replay)
     engine._start_tracking()
-    assert engine._tracking.tracker is not None
-    assert (engine._tracking.log_path is not None) is record_replay
+    assert _session(engine).tracker is not None
+    assert (_session(engine).log_path is not None) is record_replay
     assert (tmp_path / 'node-fusion').exists() is record_replay
 
 
@@ -597,9 +632,9 @@ def test_missing_metadata_leaves_unknown_without_old_fallback(
         loader.side_effect = ValueError('地图元数据无效')
     monkeypatch.setattr(TrackingMap, 'load', loader)
     engine._start_tracking()
-    assert engine._tracking.tracker is None
+    assert _session(engine).tracker is None
     assert engine.current_node == '0'
-    records = [json.loads(line) for line in _gunzip_lines(engine._tracking.log_path)]
+    records = [json.loads(line) for line in _gunzip_lines(_session(engine).log_path)]
     assert records[-1]['kind'] == 'disabled'
 
 
@@ -607,12 +642,13 @@ def test_model_failure_prevents_formation_at_previous_node(
     monkeypatch: pytest.MonkeyPatch, frame: CapturedFrame, tmp_path: Path
 ) -> None:
     engine = make_engine(frame, tmp_path)
-    engine._tracking.tracker = MagicMock()
-    engine._tracking.tracker.observe.side_effect = RuntimeError('推断失败')
+    tracker = MagicMock()
+    _session(engine).tracker = tracker
+    tracker.observe.side_effect = RuntimeError('推断失败')
     clicked = MagicMock()
     monkeypatch.setattr(handlers_module, 'click_formation', clicked)
     assert engine._make_decision(CombatPhase.FORMATION) is ConditionFlag.SL
-    assert engine._tracking.tracker is None
+    assert _session(engine).tracker is None
     assert engine.current_node == '0'
     clicked.assert_not_called()
 
@@ -621,7 +657,7 @@ def test_ambiguous_result_cannot_control_formation(
     monkeypatch: pytest.MonkeyPatch, frame: CapturedFrame, tmp_path: Path
 ) -> None:
     engine = make_engine(frame, tmp_path)
-    engine._tracking.tracker.result = estimate(ambiguous=True)
+    _recording(engine).result = estimate(ambiguous=True)
     clicked = MagicMock()
     monkeypatch.setattr(handlers_module, 'click_formation', clicked)
     assert engine._make_decision(CombatPhase.FORMATION) is ConditionFlag.SL
@@ -636,7 +672,7 @@ def test_each_sortie_starts_with_new_history(frame: CapturedFrame, tmp_path: Pat
     assert engine._tracking is None
     engine._start_tracking()
     assert engine._tracking is not previous
-    assert engine._tracking.tracker.observations == []
+    assert _tracker(engine).observations == []
 
 
 def test_motion_requires_matching_capture_provenance(frame: CapturedFrame, tmp_path: Path) -> None:
@@ -644,7 +680,7 @@ def test_motion_requires_matching_capture_provenance(frame: CapturedFrame, tmp_p
     engine._tracking_motion(frame.image.copy())
     engine._recognizer.last_frame = None
     engine._tracking_motion(frame.image)
-    assert engine._tracking.tracker.observations == []
+    assert _tracker(engine).observations == []
 
 
 def test_proceed_timestamp_excludes_click_wait(
@@ -663,7 +699,7 @@ def test_proceed_timestamp_excludes_click_wait(
 
     monkeypatch.setattr(handlers_module, 'click_proceed', click)
     engine._handle_proceed()
-    observation = engine._tracking.tracker.observations[-1]
+    observation = _tracker(engine).observations[-1]
     assert observation.action == 'proceed'
     assert observation.timestamp == 17.0
     assert clock[0] == 20.0
@@ -673,13 +709,13 @@ def test_log_failure_does_not_disable_only_tracker(
     monkeypatch: pytest.MonkeyPatch, frame: CapturedFrame, tmp_path: Path
 ) -> None:
     engine = make_engine(frame, tmp_path, record_replay=True)
-    tracker = engine._tracking.tracker
+    tracker = _session(engine).tracker
     monkeypatch.setattr(engine._tracking, '_write', MagicMock(side_effect=OSError('磁盘已满')))
     clicked = MagicMock()
     monkeypatch.setattr(handlers_module, 'click_formation', clicked)
     assert engine._make_decision(CombatPhase.FORMATION) is ConditionFlag.FIGHT_CONTINUE
-    assert engine._tracking.tracker is tracker
-    assert engine._tracking.log_path is None
+    assert _session(engine).tracker is tracker
+    assert _session(engine).log_path is None
     assert engine.current_node == 'Z'
     clicked.assert_called_once_with(engine._device, Formation.wedge)
 
@@ -692,7 +728,7 @@ def test_detour_success_then_failed_spot_uses_next_node_rules(
     engine._formation_by_rule = Formation.single_column
     engine._plan.nodes['Z'].SL_when_detour_fails = True
     engine._plan.nodes['Z'].formation_when_spot_enemy_fails = Formation.single_horizontal
-    engine._tracking.tracker.result = estimate('Z', stage='COMBAT', transition='new_encounter')
+    _recording(engine).result = estimate('Z', stage='COMBAT', transition='new_encounter')
     clicked = MagicMock()
     monkeypatch.setattr(handlers_module, 'click_formation', clicked)
     assert engine._make_decision(CombatPhase.FORMATION) is ConditionFlag.FIGHT_CONTINUE
@@ -705,7 +741,7 @@ def test_detour_failure_still_obeys_failure_sl(
     engine = make_engine(frame, tmp_path)
     engine._last_action = 'detour'
     engine._plan.nodes['Z'].SL_when_detour_fails = True
-    engine._tracking.tracker.result = estimate('Z', stage='COMBAT')
+    _recording(engine).result = estimate('Z', stage='COMBAT')
     clicked = MagicMock()
     monkeypatch.setattr(handlers_module, 'click_formation', clicked)
     assert engine._make_decision(CombatPhase.FORMATION) is ConditionFlag.SL
@@ -719,7 +755,7 @@ def test_action_then_old_frame_cannot_restore_previous_confirmed_node(
     engine._tracking_phase(CombatPhase.SPOT_ENEMY_SUCCESS, frame=frame)
     assert engine.current_node == 'Z'
     engine._tracking_action('proceed', clicked=True, timestamp=13.0)
-    engine._tracking.tracker.result = replace(estimate('Z'), ignored='frame predates last action')
+    _recording(engine).result = replace(estimate('Z'), ignored='frame predates last action')
     engine._tracking_phase(CombatPhase.FORMATION, frame=frame)
     assert engine.current_node == '0'
 
@@ -741,7 +777,7 @@ def test_enemy_reader_failure_still_uses_phase_history(
     )
     assert engine._tracking_enemy_observation('fight') is None
     assert engine.current_node == 'Z'
-    assert engine._tracking.tracker.observations[-1].enemies is None
+    assert _tracker(engine).observations[-1].enemies is None
 
 
 @pytest.mark.parametrize('mode', [CombatMode.NORMAL, CombatMode.EVENT])
@@ -750,7 +786,7 @@ def test_map_reader_failure_preserves_retreat_rules(
     monkeypatch: pytest.MonkeyPatch,
     frame: CapturedFrame,
     tmp_path: Path,
-    mode: CombatMode,
+    mode: str,
     rule_kind: str,
 ) -> None:
     engine = make_engine(frame, tmp_path)
@@ -779,7 +815,7 @@ def test_map_reader_failure_preserves_retreat_rules(
     enemies.assert_called_once_with(engine._device, mode='fight')
     formation.assert_called_once_with(engine._device, engine._ocr)
     # 兜底识别只用于本场战术，不能冒充失败的原帧证据写回模型。
-    original = engine._tracking.tracker.observations[0]
+    original = _tracker(engine).observations[0]
     assert original.frame_id == frame.sequence
     assert original.enemies is None
 
@@ -799,7 +835,7 @@ def test_decisive_reader_failure_does_not_repeat_native_recognition(
     assert engine._collect_spot_evidence() == ({}, '', None)
     observe.assert_called_once_with(frame.image, engine._ocr, mode='fight')
     assert engine.current_node == 'Z'
-    assert engine._tracking.tracker.observations[-1].enemies is None
+    assert _tracker(engine).observations[-1].enemies is None
 
 
 def test_partial_map_warns_once_and_records_available_capabilities(
@@ -873,6 +909,7 @@ def test_legacy_event_map_tracks_and_replays_frozen_coordinates(
     assert session is not None
     assert session.tracker is not None
     metadata = session.tracker.map_data
+    assert metadata.source
     assert metadata.source.endswith('.yaml')
     assert not metadata.capabilities['encounter_history']
     assert session.tracker.profile.min_travel_seconds is None
@@ -888,6 +925,7 @@ def test_legacy_event_map_tracks_and_replays_frozen_coordinates(
         TrackingMap, 'load_event', MagicMock(side_effect=AssertionError('不应重新加载地图'))
     )
     plain = tmp_path / 'legacy.jsonl'
+    assert session.log_path is not None
     plain.write_bytes(gzip.decompress(session.log_path.read_bytes()))
     summary = replay(plain)
     assert summary['metadata_snapshot_used']
@@ -904,6 +942,7 @@ def test_publish_and_action_keep_distinct_decision_projection(
     session = map_decision_session
     session.phase(CombatPhase.SPOT_ENEMY_SUCCESS, frame, '0')
     session.publish(FusionObservation('action', 13.0, action='detour', clicked=True))
+    assert session.estimate is not None
     assert session.current_node == session.estimate.current_node == 'A'
     session.action('detour', CombatPhase.SPOT_ENEMY_SUCCESS, 'A', clicked=False, timestamp=14.0)
     assert session.current_node == 'A'
@@ -926,6 +965,7 @@ def test_nonencounter_and_direct_publish_anomaly_preserve_published_node(
     session.phase(CombatPhase.SPOT_ENEMY_SUCCESS, frame, '0')
     session.phase(CombatPhase.MAP_PAGE, replace(frame, captured_at=13.0, sequence=74), 'A')
     assert session.current_node == 'A'
+    assert session.estimate is not None
     assert session.estimate.current_node is None
     session.publish(FusionObservation('phase', 14.0, phase='FORMATION', frame_id=75))
     assert session.estimate.anomaly
@@ -933,6 +973,8 @@ def test_nonencounter_and_direct_publish_anomaly_preserve_published_node(
 
     session.phase(CombatPhase.FORMATION, replace(frame, captured_at=15.0, sequence=76), 'A')
 
+    assert session.estimate is not None
+    assert session.tracker is not None
     assert session.estimate.ignored == 'same phase evidence segment'
     assert session.estimate.anomaly
     assert session.estimate.event_id != session.tracker.estimate.event_id

@@ -359,7 +359,7 @@ def get_enemy_info(device: AndroidController, mode: str = 'fight') -> dict[str, 
     return recognize_enemy_ships(screen, mode=mode)
 
 
-def get_enemy_formation(device: AndroidController, ocr_engine: OCREngine) -> str:
+def get_enemy_formation(device: AndroidController, ocr_engine: OCREngine | None) -> str:
     """OCR 识别敌方阵型。
     Returns
     -------

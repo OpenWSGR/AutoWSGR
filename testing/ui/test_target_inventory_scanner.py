@@ -61,7 +61,9 @@ def _cards(items: list[TargetShipSnapshot]) -> tuple[CardRect, ...]:
 
 def test_detects_complete_cards_and_excludes_clipped_card() -> None:
     screen = np.zeros((1000, 1600, 3), dtype=np.uint8)
-    cyan = cv2.cvtColor(np.uint8([[[104, 230, 230]]]), cv2.COLOR_HSV2RGB)[0, 0].tolist()
+    cyan = cv2.cvtColor(np.array([[[104, 230, 230]]], dtype=np.uint8), cv2.COLOR_HSV2RGB)[
+        0, 0
+    ].tolist()
     cv2.rectangle(screen, (80, 100), (239, 473), cyan, 4)
     cv2.rectangle(screen, (280, 100), (439, 473), cyan, 4)
     cv2.rectangle(screen, (80, 750), (239, 999), cyan, 4)
@@ -72,7 +74,9 @@ def test_detects_complete_cards_and_excludes_clipped_card() -> None:
 
 def test_excludes_slightly_clipped_1080p_card() -> None:
     screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    cyan = cv2.cvtColor(np.uint8([[[104, 230, 230]]]), cv2.COLOR_HSV2RGB)[0, 0].tolist()
+    cyan = cv2.cvtColor(np.array([[[104, 230, 230]]], dtype=np.uint8), cv2.COLOR_HSV2RGB)[
+        0, 0
+    ].tolist()
     cv2.rectangle(screen, (86, 190), (277, 594), cyan, 1)
     cv2.rectangle(screen, (931, 622), (1122, 1010), cyan, 1)
 
@@ -132,7 +136,7 @@ def test_target_inventory_snapshot_is_complete_immutable_and_revision_bound() ->
     assert snapshot.targets is positioned
     assert [item.occurrence for item in snapshot.targets] == [0, 1, 0]
     with pytest.raises(FrozenInstanceError):
-        snapshot.total = 4  # type: ignore[misc]
+        snapshot.total = 4  # ty: ignore[invalid-assignment]  # 验证不可变性
 
 
 @pytest.mark.parametrize(
@@ -209,21 +213,25 @@ class _ScanDevice:
 
 def test_viewport_fails_when_any_complete_card_is_unidentified() -> None:
     screen = np.zeros((1000, 1600, 3), dtype=np.uint8)
-    cyan = cv2.cvtColor(np.uint8([[[104, 230, 230]]]), cv2.COLOR_HSV2RGB)[0, 0].tolist()
+    cyan = cv2.cvtColor(np.array([[[104, 230, 230]]], dtype=np.uint8), cv2.COLOR_HSV2RGB)[
+        0, 0
+    ].tolist()
     cv2.rectangle(screen, (80, 100), (239, 473), cyan, 4)
     cv2.rectangle(screen, (280, 100), (439, 473), cyan, 4)
-    scanner = TargetInventoryScanner(object(), _Reader(), settle_seconds=0)
+    scanner = TargetInventoryScanner(MagicMock(), _Reader(), settle_seconds=0)
     with pytest.raises(TargetInventoryScanError, match='未识别完整卡片'):
         scanner.read_viewport(screen, scan_step=0)
 
 
 def test_viewport_reports_identity_when_strength_levels_fail() -> None:
     screen = np.zeros((1000, 1600, 3), dtype=np.uint8)
-    cyan = cv2.cvtColor(np.uint8([[[104, 230, 230]]]), cv2.COLOR_HSV2RGB)[0, 0].tolist()
+    cyan = cv2.cvtColor(np.array([[[104, 230, 230]]], dtype=np.uint8), cv2.COLOR_HSV2RGB)[
+        0, 0
+    ].tolist()
     cv2.rectangle(screen, (80, 100), (239, 473), cyan, 4)
     reader = _Reader()
     reader.read_levels = MagicMock(return_value=None)
-    scanner = TargetInventoryScanner(object(), reader, settle_seconds=0)
+    scanner = TargetInventoryScanner(MagicMock(), reader, settle_seconds=0)
 
     with pytest.raises(
         TargetInventoryScanError,
@@ -234,11 +242,13 @@ def test_viewport_reports_identity_when_strength_levels_fail() -> None:
 
 def test_observe_viewport_never_reads_strength_levels() -> None:
     screen = np.zeros((1000, 1600, 3), dtype=np.uint8)
-    cyan = cv2.cvtColor(np.uint8([[[104, 230, 230]]]), cv2.COLOR_HSV2RGB)[0, 0].tolist()
+    cyan = cv2.cvtColor(np.array([[[104, 230, 230]]], dtype=np.uint8), cv2.COLOR_HSV2RGB)[
+        0, 0
+    ].tolist()
     cv2.rectangle(screen, (80, 100), (239, 473), cyan, 4)
     reader = _Reader()
     reader.read_levels = MagicMock(side_effect=AssertionError('scroll phase must not read levels'))
-    scanner = TargetInventoryScanner(object(), reader, settle_seconds=0)
+    scanner = TargetInventoryScanner(MagicMock(), reader, settle_seconds=0)
 
     observed = scanner.observe_viewport(screen, scan_step=3)
 
@@ -280,14 +290,16 @@ def test_scroll_geometry_does_not_call_wsg_ncc_until_complete_card_count_increas
 
 def test_scroll_geometry_never_submits_incomplete_cards_to_wsg_ncc() -> None:
     screen = np.zeros((1000, 1600, 3), dtype=np.uint8)
-    cyan = cv2.cvtColor(np.uint8([[[104, 230, 230]]]), cv2.COLOR_HSV2RGB)[0, 0].tolist()
+    cyan = cv2.cvtColor(np.array([[[104, 230, 230]]], dtype=np.uint8), cv2.COLOR_HSV2RGB)[
+        0, 0
+    ].tolist()
     cv2.rectangle(screen, (80, 100), (239, 473), cyan, 4)
     cv2.rectangle(screen, (80, 750), (239, 999), cyan, 4)
     reader = _Reader()
     reader.identify_all = MagicMock(
         return_value=(TargetCardIdentity(1, '舰', ShipType.DD, 1, 0.9, 'gallery/ship.png'),)
     )
-    scanner = TargetInventoryScanner(object(), reader, settle_seconds=0)
+    scanner = TargetInventoryScanner(MagicMock(), reader, settle_seconds=0)
 
     observed = scanner.observe_viewport(screen, scan_step=0)
 
@@ -306,7 +318,7 @@ def test_new_complete_row_only_submits_new_cards_to_wsg_ncc() -> None:
             for ship_id in range(15, 22)
         )
     )
-    scanner = TargetInventoryScanner(object(), reader, settle_seconds=0)
+    scanner = TargetInventoryScanner(MagicMock(), reader, settle_seconds=0)
     screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
     current, overlap = scanner.observe_new_complete_cards(
@@ -331,7 +343,7 @@ def test_complete_viewport_reuses_overlap_levels_and_reads_only_new_cards() -> N
     reader.read_levels = MagicMock(
         side_effect=lambda _screen, _card, identity: ShipStats(firepower=identity.ship_id)
     )
-    scanner = TargetInventoryScanner(object(), reader, settle_seconds=0)
+    scanner = TargetInventoryScanner(MagicMock(), reader, settle_seconds=0)
 
     completed = scanner.complete_viewport(
         np.zeros((1080, 1920, 3), dtype=np.uint8),
@@ -573,7 +585,7 @@ def test_navigate_to_viewport_reuses_identity_gated_logical_steps() -> None:
 
 
 def test_scan_snapshot_wraps_only_a_completed_scan() -> None:
-    scanner = TargetInventoryScanner(object(), _Reader(), settle_seconds=0)
+    scanner = TargetInventoryScanner(MagicMock(), _Reader(), settle_seconds=0)
     scanner.scan_all = MagicMock(
         return_value=assign_target_occurrences([_snapshot(7), _snapshot(8)])
     )

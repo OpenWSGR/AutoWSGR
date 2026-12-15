@@ -14,12 +14,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+          python-version-file: .python-version
       - uses: actions/cache@v6
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      # pre-commit is in the dev extra. A fresh `uv run` only installs the
+      # default dependencies, then fails with `Failed to spawn: pre-commit`.
       - name: Run pre-commit checks
-        run: uv run pre-commit run --all-files
+        run: uv run --extra dev --frozen pre-commit run --all-files

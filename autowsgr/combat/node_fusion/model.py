@@ -123,7 +123,7 @@ class NodeEstimate:
         """只返回已到达且无歧义的当前点，航段及预测目的点不能用于决策。"""
         if self.anomaly or self.ambiguous or not self.node_weights:
             return None
-        node = max(self.node_weights, key=self.node_weights.get)
+        node = max(self.node_weights, key=self.node_weights.__getitem__)
         if node == '0' or '->' in node:
             return None
         states = [state for state in self.state_weights if state['location'] == node]
@@ -529,7 +529,7 @@ class FusionTracker:
                 {
                     'event_id': layer.event_id,
                     'node_weights': dict(node_weights),
-                    'best_node': max(node_weights, key=node_weights.get),
+                    'best_node': max(node_weights, key=node_weights.__getitem__),
                     'viterbi_node': self._location(state),
                     'transition': label,
                     'decision_node': self.observations[layer.event_id].decision_node,

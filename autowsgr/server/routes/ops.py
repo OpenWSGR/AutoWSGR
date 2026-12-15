@@ -22,6 +22,7 @@ from autowsgr.server.intensify_preview_service import (
     IntensifyPreviewSessionUnavailableError,
 )
 from autowsgr.server.intensify_snapshot_scan_service import IntensifySnapshotScanError
+from autowsgr.server.main import get_context
 from autowsgr.server.schemas import (
     ApiResponse,
     AutoIntensifyRequest,
@@ -35,8 +36,6 @@ from autowsgr.server.serializers import (
     serialize_intensify_target_inventory,
 )
 from autowsgr.ui.intensify_workflow import IntensifyPolicy, SelectionRef
-
-from ..main import get_context
 
 
 _log = get_logger('server')

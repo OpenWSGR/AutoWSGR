@@ -15,24 +15,26 @@
 ### 初始化
 
 ```python
-from autowsgr.infra.logger import setup_logger, get_logger
+from pathlib import Path
+
+from autowsgr.infra.logger import get_logger, setup_logger
 
 setup_logger(
-    log_dir='./log',
+    log_dir=Path('logs'),
     level='INFO',
     save_images=True,
-    channels=['combat', 'vision'],  # 仅启用指定通道，None = 全部启用
+    channels={'combat': 'DEBUG', 'vision': 'WARNING'},
 )
 ```
 
-`setup_logger` 在 Launcher 启动时调用，配置来自 `UserConfig.log`：
+Launcher 从 `UserConfig.log` 读取日志配置。设置环境变量 `AUTOWSGR_SAVE_IMAGES=true` 可开启自动截图保存。
 
 | 参数           | 说明                                    |
 |----------------|-----------------------------------------|
-| `log_dir`      | 日志目录（自动创建带时间戳的子目录）      |
+| `log_dir`      | 日志目录，传入 `None` 时只输出到控制台    |
 | `level`        | 全局日志级别                             |
 | `save_images`  | 是否保存截图到日志目录                   |
-| `channels`     | 通道白名单 (`None` = 全部启用)           |
+| `channels`     | 按通道名前缀覆盖日志级别                 |
 
 ### 通道日志
 
@@ -50,7 +52,7 @@ _log.info('进入战斗: {}', map_name)
 
 - 控制台: 彩色输出
 - 文件: 每次启动独立目录 `logs/{timestamp}/`
-- 截图保存: `save_images=True` 时，配合 `save_screenshot()` 将调试截图保存到日志目录
+- 开启 `save_images` 且指定了日志目录时，`save_image(image)` 将截图写入 `log_dir/images/`。关闭后再调用会返回 `None`，不会沿用旧目录。显式传入 `img_dir` 仍可保存单张截图。
 
 ---
 

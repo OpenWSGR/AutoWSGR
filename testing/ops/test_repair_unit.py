@@ -8,13 +8,16 @@
 from __future__ import annotations
 
 import types
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+from autowsgr.context import GameContext
 from autowsgr.context.bathroom import BathRoom
 
 
 if TYPE_CHECKING:
     import pytest
+
+    from autowsgr.infra import UserConfig
 
 
 # ── 替身 ──
@@ -36,12 +39,12 @@ class _FakeBathPage:
         return self._results.pop(0) if self._results else -1
 
 
-class _FakeCtx:
+class _FakeCtx(GameContext):
     """最小 ctx 替身: 真实 bathroom 状态机 + bathroom_count 配置。"""
 
     def __init__(self, slot_count: int) -> None:
         self.bathroom = BathRoom(slot_count=slot_count)
-        self.config = types.SimpleNamespace(bathroom_count=slot_count)
+        self.config = cast('UserConfig', types.SimpleNamespace(bathroom_count=slot_count))
 
 
 def _patch_repair(monkeypatch: pytest.MonkeyPatch, fake_page: _FakeBathPage) -> None:

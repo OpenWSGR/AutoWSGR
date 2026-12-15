@@ -6,10 +6,9 @@ import time
 
 from fastapi import APIRouter
 
+from autowsgr.server import main as _main
 from autowsgr.server.schemas import ApiResponse
 from autowsgr.server.task_manager import task_manager
-
-from .. import main as _main
 
 
 router = APIRouter(tags=['health'])

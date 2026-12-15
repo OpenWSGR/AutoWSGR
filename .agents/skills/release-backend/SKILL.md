@@ -9,8 +9,8 @@ description: 'Release AutoWSGR Python backend to PyPI and GitHub. USE WHEN: bump
 
 ## 前置条件
 
-- Python 3.12+ 虚拟环境已激活
-- `pre-commit install` 已执行
+- 已通过 `uv sync --extra dev` 准备 Python 3.12–3.14 开发环境
+- `uv run --extra dev --frozen pre-commit install` 已执行
 - 所有待发布改动已合并到 `main`
 
 ## 发布步骤
@@ -23,7 +23,7 @@ description: 'Release AutoWSGR Python backend to PyPI and GitHub. USE WHEN: bump
 __version__ = 'x.y.z'
 ```
 
-`pyproject.toml` 通过 `{attr = "autowsgr.__version__"}` 动态读取，无需手动编辑。
+`pyproject.toml` 通过 `[tool.hatch.version]` 指向该文件并动态读取版本号，无需手动编辑。
 
 版本号遵循语义化版本：
 - **patch** (x.y.Z): bug 修复、小调整
@@ -36,10 +36,14 @@ __version__ = 'x.y.z'
 
 ```bash
 # 跑全部 pre-commit 检查（等同 CI lint job）
-pre-commit run --all-files
+uv run --extra dev --frozen pre-commit run --all-files
+
+# 运行单元测试并检查补丁
+uv run --extra dev --frozen pytest -q
+git diff --check
 
 # 确认包能正常构建
-python -m build
+uv build
 ```
 
 常见本地 CI 失败原因及修复：
@@ -47,11 +51,11 @@ python -m build
 | 检查项 | 失败原因 | 修复方式 |
 |--------|----------|----------|
 | `check-shebang-scripts-are-executable` | 有 shebang 的脚本未标记可执行 | `git add --chmod=+x <file>` |
-| `ruff-check` | 代码风格/lint 错误 | `ruff check --fix .` 自动修复；无法自动修复的需手动改 |
-| `ruff-format` | 格式不规范 | `ruff format .` |
+| `ruff-check` | 代码风格/lint 错误 | `uv run --extra dev --frozen pre-commit run ruff-check --all-files` 自动修复；无法自动修复的需手动改 |
+| `ty` | 类型错误或过期忽略注释 | `uv run --extra dev --frozen pre-commit run ty --all-files` 查看诊断 |
+| `ruff-format` | 格式不规范 | `uv run --extra dev --frozen pre-commit run ruff-format --all-files` |
 | `trailing-whitespace` | 行尾空格 | pre-commit 自动修复后 re-add |
 | `end-of-file-fixer` | 文件末尾缺换行 | pre-commit 自动修复后 re-add |
-| `codespell` | 拼写错误 | 修正拼写或加入 `docs/spelling_wordlist.txt` |
 
 #### ruff 常见错误处理策略
 
@@ -60,40 +64,28 @@ python -m build
 - **RUF015** (list(...)[0]): 改用 `next(iter(...))`
 - **FURB110** (ternary if/else): 改用 `or` 运算符
 - **SIM401** (if/else → dict.get): 改用 `.get(key, default)`
-- **不适合修复的规则**: 已在 `pyproject.toml [tool.ruff.lint] ignore` 中配置忽略（如 N818, RUF022, RUF012）
 
 **如果 pre-commit 自动修了文件，需要重新 `git add` 再跑一遍（跑两遍是正常的）。**
 
-### 3. 提交并推送
+### 3. 提交版本变更
 
-```bash
-git add -A
-git commit -m "release: vX.Y.Z"
-git push origin main
-```
-
-**注意**：backend 不需要手动打标签。`release.yml` workflow 会自动从 `__init__.py` 提取版本号并创建 `vX.Y.Z` 标签。
+在发布分支提交版本变更并通过 PR 合入上游 `main`。遵守仓库的分支管理约定，
+不要手动打标签。
 
 ### 4. CI 自动执行
 
-推送到 `main` 且 `autowsgr/__init__.py` 有变更时，两个 workflow 并行触发：
+`main` 上的 `autowsgr/__init__.py` 变更会触发 `release.yml`。
+发布工作流独立于 Lint 和 Pytest，合并前应确认两项检查均已通过。
 
-**python-publish.yml**（PyPI 发布）：
-1. `python -m build` 构建 sdist + wheel
-2. `pypa/gh-action-pypi-publish` 上传到 PyPI
-
-**release.yml**（GitHub Release）：
-1. **lint job**: `pre-commit run --all-files` + `python -m build`（质量门禁）
-2. **release job**（依赖 lint 通过）：
-   - 从 `__init__.py` 提取版本号
-   - 创建 git tag `vX.Y.Z`
-   - 创建 GitHub Release（自动生成 release notes）
+1. 从 `__init__.py` 提取版本号，检查远程是否已有对应标签。
+2. 标签不存在时，创建 `vX.Y.Z` 和 GitHub Release 并自动生成发布说明。
+3. 使用 `uv build` 构建 sdist 和 wheel。仅在新建标签时通过 `uv publish` 上传到 PyPI。
 
 ### 5. 验证发布
 
 - [ ] [PyPI 包页面](https://pypi.org/project/autowsgr/) 版本已更新
 - [ ] GitHub Release 页面有新版本
-- [ ] `pip install autowsgr==X.Y.Z` 能正常安装
+- [ ] `uv run --isolated --no-project --with autowsgr==X.Y.Z python -c "import autowsgr"` 能正常安装
 
 ## 关键文件
 
@@ -101,8 +93,8 @@ git push origin main
 |------|------|
 | `autowsgr/__init__.py` | 版本号定义（唯一版本源） |
 | `pyproject.toml` | 包配置、依赖声明 |
-| `.github/workflows/python-publish.yml` | PyPI 发布 workflow |
-| `.github/workflows/release.yml` | GitHub Release workflow（含 lint 门禁） |
+| `.github/workflows/release.yml` | GitHub Release 和 PyPI 发布 |
+| `.github/workflows/lint.yml` 和 `pytest.yml` | 代码检查和单元测试 |
 | `.pre-commit-config.yaml` | 本地 + CI lint 规则 |
 
 ## 回滚

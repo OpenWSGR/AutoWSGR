@@ -166,7 +166,7 @@ def test_missing_ocr_and_detour_do_not_mean_negative_evidence(screen: np.ndarray
     assert observation.counts == {'ALL': 0}
     assert asdict(observation)['raw_slots'] == ('NO',) * 6
     with pytest.raises(FrozenInstanceError):
-        observation.detour = False
+        observation.detour = False  # ty: ignore[invalid-assignment]  # 验证不可变性
 
 
 def test_exercise_uses_existing_six_horizontal_crops(screen: np.ndarray) -> None:

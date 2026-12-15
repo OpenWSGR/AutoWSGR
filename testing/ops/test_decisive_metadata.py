@@ -94,6 +94,7 @@ def test_decisive_metadata_preserves_unknown_geometry_and_formation() -> None:
     assert metadata.nodes['A'].next_nodes == ('B',)
     assert metadata.nodes['J'].next_nodes == ()
     assert all(node.position is None and node.detour is None for node in metadata.nodes.values())
+    assert metadata.nodes['J'].enemy_formations
     assert metadata.nodes['J'].enemy_formations[0].formation is None
     assert metadata.nodes['J'].enemy_formations[0].ships[0] == '机场'
     assert not metadata.capabilities['distance']
@@ -105,7 +106,7 @@ def test_decisive_metadata_preserves_unknown_geometry_and_formation() -> None:
 
 def test_ordered_signatures_distinguish_equal_ship_counts() -> None:
     first, later = MapData.get_enemy(6, 3, 'A'), MapData.get_enemy(6, 3, 'H')
-    assert sorted(first) == sorted(later)
+    assert sorted(first, key=str) == sorted(later, key=str)
     assert first != later
 
 

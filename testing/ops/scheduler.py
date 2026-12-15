@@ -24,9 +24,10 @@ from pathlib import Path
 
 # ── UTF-8 输出兼容（Windows 终端）──
 try:
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            reconfigure(encoding='utf-8', errors='replace')
 except Exception:
     try:
         if isinstance(sys.stdout, io.TextIOWrapper):
@@ -46,6 +47,7 @@ from autowsgr.combat.fleet import resolve_fleet_selection
 from autowsgr.ops.event_fight import EventFightRunner
 from autowsgr.scheduler import FightTask, TaskScheduler
 from autowsgr.types import ConditionFlag
+
 from testing.ops._framework import launch_for_test
 
 
@@ -123,7 +125,6 @@ def main() -> None:
     except Exception as exc:
         print(f'[ERROR] 启动失败: {exc}')
         sys.exit(1)
-    ctrl = ctx.ctrl
 
     logger.info('=' * 60)
     logger.info('调度器 E2E 测试 — Ex5 三连夜战 + 远征')
@@ -131,7 +132,7 @@ def main() -> None:
     logger.info('  地图: {}', args.map_code)
     logger.info('  次数: {}', args.times)
     logger.info('  远征: 每 {}s', args.expedition_interval)
-    logger.info('已连接: {}', ctrl.serial)
+    logger.info('已连接: {}', ctx.config.emulator.serial)
     logger.info('=' * 60)
 
     # ── 加载计划 ──

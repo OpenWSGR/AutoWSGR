@@ -31,6 +31,7 @@ from autowsgr.ui.utils.ship_list_geometry import (
     COLUMN_LEFTS_1920 as _COLUMN_LEFTS_1920,
 )
 from autowsgr.ui.utils.ship_list_geometry import (
+    CapturedShipListViewport,
     NativeLocate,
     ShipListGeometryError,
     ShipListGeometryReader,
@@ -45,7 +46,7 @@ _log = get_logger('ops.intensify')
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from autowsgr.emulator.controller import Controller
+    from autowsgr.ui.utils.ship_list_geometry import ScrollbarDevice
     from autowsgr.vision.ship_card_recognizer import ShipCardRecognizer
 
 
@@ -68,13 +69,8 @@ class MaterialViewport:
 
 
 @dataclass(frozen=True, slots=True)
-class CapturedMaterialViewport:
+class CapturedMaterialViewport(CapturedShipListViewport):
     """Geometry-only viewport captured before identity recognition."""
-
-    crops: tuple[np.ndarray, ...]
-    row_lengths: tuple[int, ...]
-    bands: tuple[tuple[int, int], ...]
-    screen_height: int = 1080
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +88,7 @@ class MaterialInventorySnapshot:
 class AdbLosslessMaterialDevice:
     """Minimal ADB-only screenshot/input adapter for material scanning."""
 
-    def __init__(self, serial: str, *, adb_device: object | None = None) -> None:
+    def __init__(self, serial: str, *, adb_device: adbutils.AdbDevice | None = None) -> None:
         if not serial:
             raise MaterialInventoryScanError('素材扫描必须显式指定 ADB serial')
         self._serial = serial
@@ -153,11 +149,24 @@ class MaterialViewportReader(ShipListGeometryReader):
         super().__init__(locate, error_type=MaterialInventoryScanError)
         self._identities = identities
 
-    def capture(self, screen: np.ndarray) -> CapturedMaterialViewport:
+    def capture(
+        self,
+        screen: np.ndarray,
+        *,
+        leading_control: bool = False,
+        allow_empty: bool = False,
+    ) -> CapturedMaterialViewport:
         """Preserve the material viewport contract over shared card geometry."""
-        captured = super().capture(screen)
+        captured = super().capture(screen, leading_control=leading_control, allow_empty=allow_empty)
         return CapturedMaterialViewport(
-            captured.crops, captured.row_lengths, captured.bands, captured.screen_height
+            crops=captured.crops,
+            row_lengths=captured.row_lengths,
+            bands=captured.bands,
+            screen_height=captured.screen_height,
+            clipped_bands=captured.clipped_bands,
+            has_trailing_partial=captured.has_trailing_partial,
+            row_columns=captured.row_columns,
+            has_leading_partial=captured.has_leading_partial,
         )
 
     def recognize_captures(
@@ -307,7 +316,7 @@ def merge_viewport_names(
 class AdbScrollbarStepper(ShipListScrollbar):
     """Preserve material scrollbar inputs and domain-specific scan errors."""
 
-    def __init__(self, ctrl: Controller, *, x: int = 1580, step_pixels: int = 11) -> None:
+    def __init__(self, ctrl: ScrollbarDevice, *, x: int = 1580, step_pixels: int = 11) -> None:
         super().__init__(ctrl, x=x, step_pixels=step_pixels, error_type=MaterialInventoryScanError)
 
 
@@ -367,7 +376,7 @@ class MaterialInventoryScanner:
 
     def __init__(
         self,
-        ctrl: Controller,
+        ctrl: AdbLosslessMaterialDevice,
         reader: MaterialViewportReader,
         stepper: AdbScrollbarStepper,
         *,

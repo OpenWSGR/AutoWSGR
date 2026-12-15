@@ -19,8 +19,6 @@ from autowsgr.vision import get_api_dll
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from autowsgr.emulator.controller import Controller
-
 
 COLUMN_LEFTS_1920 = (86, 297, 508, 719, 930, 1141, 1352)
 CARD_WIDTH_1920 = 192
@@ -36,8 +34,14 @@ class ShipListGeometryError(RuntimeError):
     """Visible list geometry cannot be established unambiguously."""
 
 
+class ScrollbarDevice(Protocol):
+    @property
+    def resolution(self) -> tuple[int, int]: ...
+    def shell(self, command: str, /) -> str: ...
+
+
 class NativeLocate(Protocol):
-    def __call__(self, image: np.ndarray) -> list[list[int]]: ...
+    def __call__(self, image: np.ndarray, /) -> list[list[int]]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,7 +277,7 @@ class ShipListScrollbar:
 
     def __init__(
         self,
-        ctrl: Controller,
+        ctrl: ScrollbarDevice,
         *,
         x: int = 1580,
         step_pixels: int = 11,

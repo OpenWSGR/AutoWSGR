@@ -40,6 +40,9 @@ class _ShipSelection:
 class FleetSelectionMixin(FleetPlanningMixin):
     """提供船池页面的进入、退出、选择和移除操作。"""
 
+    # True 使用搜索框选船，False 直接通过 OCR 列表选船。
+    _use_search: bool = True
+
     def _search_options(self, option: ShipSelector) -> tuple[ShipSelector, ...]:
         """按固定顺序生成自定义舰名和标准舰名搜索规则。"""
         if not self._use_search or option.search_name is not None:

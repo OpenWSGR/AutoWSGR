@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pytest
 
+from autowsgr.context import GameContext
 from autowsgr.ops import intensify
 from autowsgr.ui import intensify_snapshot_scan
-from autowsgr.ui.intensify_planner import plan_ordered_intensify_batches
+from autowsgr.ui.intensify_planner import IntensifyPlanBatch, plan_ordered_intensify_batches
 from autowsgr.ui.intensify_workflow import (
     MaterialInventoryObservation,
     MaterialOccurrence,
@@ -30,11 +31,15 @@ def _material(index: int, identity: str) -> MaterialOccurrence:
     )
 
 
+class _TestContext(GameContext):
+    _recognized_gpu_modes: list[bool]
+
+
 def _install_auto_intensify_fakes(
     monkeypatch: pytest.MonkeyPatch,
     *,
     target_selectable: Iterator[bool],
-) -> SimpleNamespace:
+) -> _TestContext:
     materials = tuple(_material(index, identity) for index, identity in enumerate('ABC'))
     inventory = MaterialInventoryObservation(materials, True, 'material-revision')
     targets = tuple(
@@ -141,21 +146,32 @@ def _install_auto_intensify_fakes(
     monkeypatch.setattr(intensify, 'goto_page', lambda *_args: None)
     monkeypatch.setattr(intensify.time, 'sleep', lambda _seconds: None)
 
-    context = SimpleNamespace(
-        config=SimpleNamespace(
-            emulator=SimpleNamespace(serial='emulator-5554'),
-            ocr=SimpleNamespace(gpu=True),
-            intensify=SimpleNamespace(
-                material_ship_types=['dd'],
-                max_materials=4,
-                protected_ships=[],
+    context = cast(
+        '_TestContext',
+        SimpleNamespace(
+            config=SimpleNamespace(
+                emulator=SimpleNamespace(serial='emulator-5554'),
+                ocr=SimpleNamespace(gpu=True),
+                intensify=SimpleNamespace(
+                    material_ship_types=['dd'],
+                    max_materials=4,
+                    protected_ships=[],
+                ),
             ),
+            ctrl=SimpleNamespace(),
+            ocr=object(),
         ),
-        ctrl=SimpleNamespace(),
-        ocr=object(),
     )
     context._recognized_gpu_modes = recognized_gpu_modes
     return context
+
+
+def test_missing_ocr_fails_before_connecting_to_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _install_auto_intensify_fakes(monkeypatch, target_selectable=iter(()))
+    ctx.ocr = None
+    with pytest.raises(RuntimeError, match='OCR'):
+        intensify.auto_intensify(ctx)
+    assert not ctx._recognized_gpu_modes
 
 
 def test_material_click_steps_use_incremental_scroll_offsets() -> None:
@@ -174,7 +190,7 @@ def test_remove_consumed_materials_rejects_stale_batch_ref() -> None:
     stale = SimpleNamespace(materials=(_material(1, 'B'),))
 
     with pytest.raises(RuntimeError, match='revision'):
-        intensify._remove_consumed_materials(inventory, stale)
+        intensify._remove_consumed_materials(inventory, cast('IntensifyPlanBatch', stale))
 
 
 def test_runtime_advancement_removes_only_each_executed_batch(
@@ -184,11 +200,11 @@ def test_runtime_advancement_removes_only_each_executed_batch(
     ctx = _install_auto_intensify_fakes(monkeypatch, target_selectable=iter([True] * 6))
     planned_inventories: list[list[str]] = []
 
-    def capture_planning(*args: object, **kwargs: object) -> object:
+    def capture_planning(*args: Any, **kwargs: Any) -> object:
         inventory = args[1]
         assert isinstance(inventory, MaterialInventoryObservation)
         planned_inventories.append([item.identity for item in inventory.occurrences])
-        return plan_ordered_intensify_batches(*args, **kwargs)  # type: ignore[arg-type]
+        return plan_ordered_intensify_batches(*args, **kwargs)
 
     monkeypatch.setattr(intensify, 'plan_ordered_intensify_batches', capture_planning)
 
@@ -209,11 +225,11 @@ def test_unselectable_target_consumes_nothing_and_next_target_can_run(
     )
     planned_inventories: list[list[str]] = []
 
-    def capture_planning(*args: object, **kwargs: object) -> object:
+    def capture_planning(*args: Any, **kwargs: Any) -> object:
         inventory = args[1]
         assert isinstance(inventory, MaterialInventoryObservation)
         planned_inventories.append([item.identity for item in inventory.occurrences])
-        return plan_ordered_intensify_batches(*args, **kwargs)  # type: ignore[arg-type]
+        return plan_ordered_intensify_batches(*args, **kwargs)
 
     monkeypatch.setattr(intensify, 'plan_ordered_intensify_batches', capture_planning)
 

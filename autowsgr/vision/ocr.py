@@ -649,11 +649,15 @@ class FastOCREngine(OCREngine):
                     text = ''.join(character for character in text if character in allowlist)
                 if not text:
                     continue
-                box_x, box_y, box_width, box_height = map(float, result.box)
+                box = getattr(result, 'box', None)
+                score = getattr(result, 'score', None)
+                if box is None or score is None:
+                    continue
+                box_x, box_y, box_width, box_height = map(float, box)
                 results.append(
                     OCRResult(
                         text=text,
-                        confidence=float(result.score),
+                        confidence=float(score),
                         bbox=(
                             round(box_x),
                             round(box_y),

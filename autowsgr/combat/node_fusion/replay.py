@@ -92,7 +92,7 @@ def _observation(raw: dict[str, Any]) -> FusionObservation:
 
 
 def _top_node(weights: dict[str, float]) -> str | None:
-    return max(weights, key=weights.get) if weights else None
+    return max(weights, key=weights.__getitem__) if weights else None
 
 
 def _labels(raw: dict[str, str] | None, observations: int, metadata: TrackingMap) -> dict[int, str]:

@@ -321,7 +321,8 @@ class FleetShipRuleRequest(BaseModel):
 class FleetRuleRequest(FleetShipRuleRequest):
     """一个槽位的主选规则及其位置级备选规则。"""
 
-    name: str | None = Field(default=None, description='主选舰船名')
+    # 允许只配置候选列表，主选舰名可为空。
+    name: str | None = Field(default=None, description='主选舰船名')  # ty: ignore[incompatible-attribute-override]
     candidates: list[str | FleetShipRuleRequest] = Field(
         default_factory=list,
         description='位置级备选舰船规则（按填写顺序尝试）',
@@ -329,7 +330,9 @@ class FleetRuleRequest(FleetShipRuleRequest):
 
     @field_validator('name')
     @classmethod
-    def _validate_name(cls, value: str | None) -> str | None:
+    def _validate_name(  # ty: ignore[incompatible-method-override]  # 子类 name 可选，有意放宽签名
+        cls, value: str | None
+    ) -> str | None:
         if value is None:
             return None
         return value.strip() or None

@@ -37,7 +37,7 @@ _log = get_logger('ui')
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _get_target_checker(target: Target) -> Callable[[np.ndarray], bool]:
+def _get_target_checker(target: Target) -> Callable[[np.ndarray], PageMatch]:
     """延迟导入并返回目标页面的 ``is_current_page``。"""
     if target is Target.SORTIE:
         from autowsgr.ui.map.page import MapPage

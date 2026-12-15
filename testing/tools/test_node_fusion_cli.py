@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 def _write_log(path: Path) -> None:
     metadata = TrackingMap.load(2, 1)
+    assert metadata is not None
     profile = FusionProfile(min_travel_seconds=None)
     records = [
         {

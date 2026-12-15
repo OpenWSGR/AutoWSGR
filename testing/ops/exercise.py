@@ -21,9 +21,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 try:
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            reconfigure(encoding='utf-8', errors='replace')
 except Exception:  # noqa: S110
     pass
 from loguru import logger
@@ -89,12 +90,12 @@ def main() -> None:
     try:
         ctx = launch_for_test(args.serial, log_dir=Path('logs/e2e/exercise'))
         ctrl = ctx.ctrl
-        logger.info('已连接: {}', ctrl.serial)
-        print(f'  [OK] 已连接: {ctrl.serial}')
+        logger.info('已连接: {}', ctx.config.emulator.serial)
+        print(f'  [OK] 已连接: {ctx.config.emulator.serial}')
 
         from autowsgr.ops.exercise import run_exercise
 
-        results = run_exercise(ctrl, fleet_id=args.fleet, rival=args.rival)
+        results = run_exercise(ctx, fleet_id=args.fleet, rival=args.rival)
         logger.info('run_exercise() 返回 {} 场结果', len(results))
         print(f'  [OK] 完成 {len(results)} 场演习')
         print()

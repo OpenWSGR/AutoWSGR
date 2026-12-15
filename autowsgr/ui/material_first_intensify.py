@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import cv2
 import numpy as np
@@ -21,7 +21,12 @@ from autowsgr.ui.tabbed_page import TabbedPageType, get_active_tab_index, identi
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from autowsgr.emulator.controller import Controller
+    from autowsgr.context import GameContext
+
+
+class MaterialNavigationDevice(Protocol):
+    def screenshot(self) -> np.ndarray: ...
+    def click(self, x: float, y: float, /) -> None: ...
 
 
 class MaterialFirstState(StrEnum):
@@ -179,7 +184,7 @@ class MaterialFirstIntensifyController:
 
     def __init__(
         self,
-        ctrl: Controller,
+        ctrl: MaterialNavigationDevice,
         *,
         timeout: float = 6.0,
         interval: float = 0.25,
@@ -200,7 +205,7 @@ class MaterialFirstIntensifyController:
         deadline = time.monotonic() + self._timeout
         stable = 1 if initial_screen is not None and predicate(initial_screen) else 0
         last = initial_screen if stable else None
-        if stable >= self._stable_frames:
+        if last is not None and stable >= self._stable_frames:
             return last
         while time.monotonic() < deadline:
             screen = self._ctrl.screenshot()
@@ -245,7 +250,7 @@ class MaterialFirstIntensifyController:
         time.sleep(1.0)
         return self._wait_stable(MaterialFirstState.INTENSIFY_HOME, is_intensify_home_screen)
 
-    def ensure_intensify_home(self, ctx: object | None = None) -> np.ndarray:
+    def ensure_intensify_home(self, ctx: GameContext | None = None) -> np.ndarray:
         """Accept an existing intensify home or use the verified MAIN navigation path."""
         screen = self._ctrl.screenshot()
         if is_intensify_home_screen(screen):

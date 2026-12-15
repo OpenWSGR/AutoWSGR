@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -79,7 +79,7 @@ def test_stream_restart_does_not_reuse_ids_and_rejects_retired_frames(
 
 def test_abc_fallback_keeps_identity_unknown() -> None:
     image = np.zeros((2, 2, 3), dtype=np.uint8)
-    fake = SimpleNamespace(screenshot=lambda: image)
+    fake = cast('AndroidController', SimpleNamespace(screenshot=lambda: image))
     first = AndroidController.capture_frame(fake)
     second = AndroidController.capture_frame(fake)
     assert first.image is image

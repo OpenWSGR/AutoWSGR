@@ -31,9 +31,10 @@ from pathlib import Path
 
 # ── UTF-8 输出兼容 (Windows 终端) ──
 try:
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            reconfigure(encoding='utf-8', errors='replace')
 except Exception:
     try:
         if isinstance(sys.stdout, io.TextIOWrapper):
@@ -52,6 +53,7 @@ from autowsgr.combat import CombatMode, CombatPlan, NodeDecision, RuleEngine
 from autowsgr.combat.fleet import resolve_fleet_selection
 from autowsgr.ops import NormalFightRunner
 from autowsgr.types import ConditionFlag, FightCondition, Formation, RepairMode
+
 from testing.ops._framework import launch_for_test
 
 
@@ -75,7 +77,7 @@ def _build_7_4_6ss_plan() -> CombatPlan:
         formation=Formation.double_column,
         night=False,
         proceed=True,
-        proceed_stop=[2, 2, 2, 2, 2, 2],
+        proceed_stop=[RepairMode.severe_damage] * 6,
         enemy_rules=default_rules,
     )
 
@@ -88,7 +90,7 @@ def _build_7_4_6ss_plan() -> CombatPlan:
         formation=Formation.single_column,
         night=False,
         proceed=True,
-        proceed_stop=[2, 2, 2, 2, 2, 2],
+        proceed_stop=[RepairMode.severe_damage] * 6,
         enemy_rules=b_rules,
     )
 
@@ -103,7 +105,7 @@ def _build_7_4_6ss_plan() -> CombatPlan:
         formation=Formation.single_column,
         night=True,
         proceed=True,
-        proceed_stop=[2, 2, 2, 2, 2, 2],
+        proceed_stop=[RepairMode.severe_damage] * 6,
         enemy_rules=m_rules,
     )
 
@@ -172,7 +174,6 @@ def main() -> None:
     except Exception as exc:
         print(f'[ERROR] 启动失败: {exc}')
         sys.exit(1)
-    ctrl = ctx.ctrl
 
     # ── 加载计划 ──
     if args.plan:
@@ -188,7 +189,7 @@ def main() -> None:
     logger.info('  节点: {}', plan.selected_nodes)
     logger.info('  次数: {}', times)
     logger.info('  日志: {}', log_dir)
-    logger.info('已连接: {}', ctrl.serial)
+    logger.info('已连接: {}', ctx.config.emulator.serial)
     logger.info('=' * 50)
 
     # ── 初始化引擎 ──

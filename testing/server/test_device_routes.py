@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastapi import HTTPException
@@ -10,6 +11,10 @@ from fastapi import HTTPException
 from autowsgr.server import main as server_main
 from autowsgr.server.device_lease import device_operation_lease
 from autowsgr.server.routes import game, ops
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Coroutine
 
 
 @pytest.mark.parametrize(
@@ -30,7 +35,7 @@ from autowsgr.server.routes import game, ops
 )
 def test_device_routes_reject_active_owner_before_context_access(
     monkeypatch: pytest.MonkeyPatch,
-    route_call: object,
+    route_call: Callable[[], Coroutine[Any, Any, object]],
 ) -> None:
     """Every direct device route shares the same non-blocking lease."""
     context_reads = 0
@@ -46,7 +51,7 @@ def test_device_routes_reject_active_owner_before_context_access(
     token = device_operation_lease.acquire('task:active')
     try:
         with pytest.raises(HTTPException) as exc_info:
-            asyncio.run(route_call())  # type: ignore[operator]
+            asyncio.run(route_call())
     finally:
         device_operation_lease.release(token)
 
