@@ -104,6 +104,15 @@ git pull --ff-only
 uv sync --locked
 ```
 
+如果项目专用环境曾同时安装 `opencv-python` 和 `opencv-python-headless`，首次升级到 Native 0.3.1 时，改用下面的命令同步并验证。两包共用 `cv2` 文件，移除完整版可能删掉 headless 仍需的文件。若已经同步后遇到 `ModuleNotFoundError: cv2`，同一组命令也能修复。开发环境在同步命令中加上 `--extra dev`。
+
+```sh
+uv sync --locked --reinstall-package opencv-python-headless
+uv run --no-sync python -c "import cv2, numpy as np; print(cv2.resize(np.zeros((2, 2), dtype=np.uint8), (1, 1)).shape)"
+```
+
+正常输出为 `(1, 1)`。使用 `--inexact` 会保留旧完整版，处理步骤见[环境验证](../../.agents/skills/autowsgr-setup/SKILL.md#1-安装并验证环境)。
+
 更新后对照 [配置定义](../../autowsgr/infra/config.py) 检查改动。开发者按[贡献指南](../../.github/CONTRIBUTING.md#开发设置-development-setup)同步开发依赖。
 
 若只需安装发布版库，请按 [PyPI](https://pypi.org/project/autowsgr/) 上所选版本的 Python 要求，在独立虚拟环境中运行 `uv pip install -U autowsgr`。升级发布版库不会更新另行下载的示例。

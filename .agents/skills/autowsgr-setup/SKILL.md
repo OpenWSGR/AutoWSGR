@@ -13,10 +13,12 @@ description: 从零配置 AutoWSGR，安装或复用 uv、Python、AutoWSGR 和�
 
 在仓库根目录运行 `uv sync --locked --inexact --check`。通过则跳过安装，否则用 `uv sync --locked --inexact` 补齐项目和依赖，再复查。不另装 PyPI 版，不更新锁文件。
 
+`--inexact` 会保留旧版 Native 引入的 `opencv-python`。在项目专用虚拟环境中用 `uv pip list` 核对 OpenCV 发行包。若仍有 `opencv-python`，先运行 `uv pip uninstall opencv-python`，再运行 `uv sync --locked --inexact --reinstall-package opencv-python-headless` 恢复共用的 `cv2` 文件。若只剩 headless 但下方图像检查失败，也要重装 headless 后复验。共享环境请改用独立环境。
+
 用项目解释器验证安装和启动入口。完整配置还要预取缺失的 OCR 模型，已有有效模型会跳过下载。
 
 ```sh
-uv run --locked python -c "from importlib.metadata import version; import autowsgr_native; print(version('autowsgr'))"
+uv run --locked python -c "from importlib.metadata import version; import cv2, numpy as np; from autowsgr_native.recognition import recognize_enemy; assert recognize_enemy([cv2.resize(np.zeros((32, 64), dtype=np.uint8), (32, 16))]) == 'NO'; print(version('autowsgr'))"
 uv run --locked python examples/auto_daily.py --help
 uv run --locked python -c "from autowsgr.vision.easyocr_models_checker import ensure_models; ensure_models()"
 ```

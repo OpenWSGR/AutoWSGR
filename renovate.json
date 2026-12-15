@@ -54,6 +54,13 @@
       "groupSlug": "all-major",
       "schedule": ["at any time"],
       "automerge": false
+    },
+    {
+      "description": "Review Native wheels and recognition compatibility separately",
+      "matchPackageNames": ["autowsgr-native", "autowsgr_native"],
+      "groupName": "AutoWSGR Native",
+      "groupSlug": "autowsgr-native",
+      "automerge": false
     }
   ]
 }
