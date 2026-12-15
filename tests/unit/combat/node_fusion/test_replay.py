@@ -212,9 +212,9 @@ def test_event_log_uses_matching_event_metadata(tmp_path: Path) -> None:
 
 
 def test_replay_rejects_previous_model_version(scalar_log: Path) -> None:
-    assert MODEL_VERSION != 'history-fusion-1'
+    assert MODEL_VERSION != 'history-fusion-4'
     rows = [json.loads(line) for line in scalar_log.read_text(encoding='utf-8').splitlines()]
-    rows[2]['estimate']['model_version'] = 'history-fusion-1'
+    rows[2]['estimate']['model_version'] = 'history-fusion-4'
     scalar_log.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
     with pytest.raises(ValueError, match='model version differs'):
         replay(scalar_log)

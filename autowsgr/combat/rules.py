@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
-from autowsgr.contracts.vessel_types import FLEET_RECOGNITION_CODES, LEGACY_RULE_FIELD_ALIASES
+from autowsgr.contracts.vessel_types import FLEET_RECOGNITION_CODES
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import Formation
 
@@ -44,9 +44,6 @@ if TYPE_CHECKING:
 # 允许在规则中出现的舰种标识符
 _log = get_logger('combat.recognition')
 
-_SHIP_TYPE_PATTERN = re.compile(
-    rf'\b({"|".join(re.escape(code) for code in FLEET_RECOGNITION_CODES)})\b',
-)
 _RULE_FIELD_CODES = {*FLEET_RECOGNITION_CODES, 'ALL'}
 
 
@@ -320,12 +317,7 @@ def _parse_legacy_condition(condition_str: str) -> list[Condition]:
         field_expr, op, value_str = match.groups()
         value = float(value_str) if '.' in value_str else int(value_str)
         # 规范化字段表达式：去除空格，如 'CL + DD' -> 'CL+DD'
-        field_codes = [
-            LEGACY_RULE_FIELD_ALIASES.get(part.strip(), part.strip())
-            for part in field_expr.split('+')
-        ]
-        if any(part.strip() == 'BG' for part in field_expr.split('+')):
-            raise ValueError('BG 舰种代码语义有歧义：大巡请使用 CBG，导战请使用 BBG')
+        field_codes = [term.strip() for term in field_expr.split('+')]
         unknown_codes = [code for code in field_codes if code not in _RULE_FIELD_CODES]
         if unknown_codes:
             raise ValueError(f'未知舰种代码: {unknown_codes!r}')

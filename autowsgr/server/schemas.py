@@ -9,7 +9,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from autowsgr.combat.fleet import (
     ALLOWED_SHIP_TYPE_CODES,
-    LEGACY_SHIP_TYPE_ALIASES,
     SHIP_TYPE_BY_CODE,
 )
 
@@ -56,12 +55,11 @@ def _normalize_material_ship_types(value: list[str] | None) -> list[str] | None:
         code = item.strip().lower()
         if not code:
             continue
-        canonical = LEGACY_SHIP_TYPE_ALIASES.get(code, code)
-        if canonical not in SHIP_TYPE_BY_CODE:
+        if code not in SHIP_TYPE_BY_CODE:
             allowed = ', '.join(sorted(ALLOWED_SHIP_TYPE_CODES))
             raise ValueError(f'material_ship_types 不合法: {item!r}, 可选值: {allowed}')
-        if canonical not in normalized:
-            normalized.append(canonical)
+        if code not in normalized:
+            normalized.append(code)
     return normalized or None
 
 

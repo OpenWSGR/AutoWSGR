@@ -111,7 +111,7 @@ def test_locate_delegates(mock_native: MagicMock) -> None:
 
 
 def test_recognize_enemy_delegates(mock_native: MagicMock) -> None:
-    """recognize_enemy delegates to autowsgr_native.recognition.recognize_enemy."""
+    """recognize_enemy delegates to the main package glyph adapter."""
     images = [np.zeros((100, 100, 3), dtype=np.uint8)]
     mock_native.recognize_enemy.return_value = 'enemy_name'
 
@@ -123,22 +123,11 @@ def test_recognize_enemy_delegates(mock_native: MagicMock) -> None:
 
 
 @pytest.mark.parametrize('shape', [(0, 12, 3), (60, 0, 3), (100, 48, 3)])
-def test_blank_map_does_not_reach_legacy_native(
+def test_blank_map_does_not_reach_native(
     mock_native: MagicMock, shape: tuple[int, int, int]
 ) -> None:
     assert ApiDll().recognize_map(np.full(shape, 50, dtype=np.uint8)) == '\x00'
     mock_native.recognize_map.assert_not_called()
-
-
-def test_legacy_map_panic_becomes_recoverable_error(mock_native: MagicMock) -> None:
-    panic = type('PanicException', (BaseException,), {'__module__': 'pyo3_runtime'})
-    error = panic('index out of bounds')
-    mock_native.recognize_map.side_effect = error
-    image = np.zeros((20, 40, 3), dtype=np.uint8)
-    image[0, 0] = 20
-    with pytest.raises(RuntimeError, match='Native 地图识别失败') as caught:
-        ApiDll().recognize_map(image)
-    assert caught.value.__cause__ is error
 
 
 @pytest.mark.parametrize('error', [KeyboardInterrupt, SystemExit, ValueError])

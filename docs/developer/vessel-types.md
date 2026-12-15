@@ -1,61 +1,61 @@
-# 舰种契约与 Native 升级
+# 舰种定义与图像匹配
 
-[AutoWSGR-Native](https://github.com/OpenWSGR/AutoWSGR-Native) 把定位、敌方舰种和地图字母识别编译为 Python 扩展。需要原生编译的部分单独发布 wheel，AutoWSGR 的 Python 逻辑和资源可以独立更新。Native 通过 NumPy 数组收发图像数据，主仓使用 `opencv-python-headless` 处理图像。
+在 [autowsgr/types.py](../../autowsgr/types.py) 维护玩家舰种 `ShipType` 和敌方专属项 `EnemyOnlyType`。成员名用英文大写，值是中文简称，成员下的文档字符串供编辑器悬停查看。`full_name` 保存全称，`code` 返回百科缩写。玩家舰种的缩写就是成员名。敌方专属项保留百科的大小写和标点，例如 `EnemyOnlyType.AIRFIELD.code` 为 `Airfield`，`EnemyOnlyType.TUNER.code` 为 `?`。
 
-## 从截图到用户计划
+[共享字典](../../autowsgr/contracts/vessel_types.py)从上述枚举派生。23 个玩家舰种用于编队、船卡、OCR 和舰种规则，另有 5 个敌方专属项用于敌情和地图。`ShipType.OTHER` 表示未分类。`NO` 表示槽位没有可用匹配，两者都不进入编队列表。
 
-1. [战斗识别](../../autowsgr/combat/recognition.py) 切出有序的六个灰度图块。[ApiDll](../../autowsgr/vision/api_dll.py) 调用 Native，保留识别原码和空槽 `NO`。
-2. [主仓舰种表](../../autowsgr/contracts/vessel_types.py) 声明允许的 22 个普通舰种和 5 个敌方专属条目。加载时校验 Native 代码和中文含义。Native 新增属性不会自行进入编队范围。节点推断与校准使用同一张表，未知代码和 `NO` 在槽位观察中都代表缺失证据，日志仍保留原码。
-3. [编队入口](../../autowsgr/combat/fleet.py) 和[旧规则解析器](../../autowsgr/combat/rules.py) 分别处理用户别名。下表中的列不能互换。
+## 迁移现有配置
 
-| 名称 | 识别原码 | 舰队 API | 旧规则 | Python 枚举 |
-| --- | --- | --- | --- | --- |
-| 大巡 | `BG` | `bg`、旧别名 `cbg` | `CBG` | `ShipType.CBG` |
-| 导战 | `BBG` | `bbg` | `BBG` | `ShipType.BG` |
-| 补给 | `AP` | `ap` | `NAP` | `ShipType.NAP` |
-| 防战 | 尚无已验证模板 | 未开放 | 未开放 | `ShipType.AABG`，仅 OCR |
+**旧的 `BG` 有多种含义。** 请按来源检查，避免全局替换。代码、计划、船卡资源和 GUI 导出都应使用新表，不再解析旧别名。
 
-旧规则拒绝有歧义的裸 `BG`。舰队 API 中的 `bg` 继续表示大巡。
+| 旧来源 | 旧写法 | 当前写法 | 含义 |
+| --- | --- | --- | --- |
+| Python 玩家舰种 | `ShipType.BG` | `ShipType.BBG` | 导战 |
+| Python 玩家舰种 | `ShipType.AABG` | `ShipType.BG` | 防战 |
+| Python 玩家舰种 | `ShipType.NAP`、`ShipType.Other` | `ShipType.AP`、`ShipType.OTHER` | 补给、其他 |
+| 舰队、强化材料、船卡 | `bg` | `cbg` | 大巡 |
+| 船卡或旧 GUI 数据 | `aabg` | `bg` | 防战 |
+| 舰队旧别名 | `cf`、`cgaa`、`ddg`、`ddgaa` | `cv`、`cg`、`asdg`、`aadg` | 航母、防巡、导驱、防驱 |
+| 敌舰规则或船卡 | `NAP`、`nap` | `AP`、`ap` | 补给 |
+| Native 0.3 原始结果 | `BG`、`NotDef` | 主仓 `CBG`、`?` | 大巡、调谐 |
 
-## 导出舰队契约
+新版规则中 `CBG` 是大巡，`BBG` 是导战，`BG` 是防战。舰队 API 使用同一组缩写的小写形式。`ss_or_ssg` 仍是潜艇和导潜的组合条件。导入旧计划前备份原文件，尤其要检查强化材料和解装配置。旧日志的代号按当时记录的映射解释。
 
-在仓库根目录执行以下命令，可将输出与 GUI 使用的快照比较。
+## 识别样本归主仓维护
+
+[战斗识别](../../autowsgr/combat/recognition.py)按槽位切出 16×32 灰度图。[主仓适配器](../../autowsgr/vision/enemy_glyphs.py)首次使用时按文件名排序加载[样本](../../autowsgr/data/enemy_glyphs)，按首尾文字确定需要比较的区域。例如轻巡和重巡只比左半边。之后复用已预处理的匹配器。
+
+[AutoWSGR-Native](https://github.com/OpenWSGR/AutoWSGR-Native) 0.4 的 `GlyphMatcher` 只接收像素和比较区域，按输入顺序返回从 0 开始的模板序号或 `None`。下标只在本次加载的模板集合中有效。主仓把命中项转为舰种代码，把空白、未匹配和“无”模板转为 `NO`。Native 不再导出 `VesselType` 或 `recognize_enemy`。业务调用使用 `ApiDll.recognize_enemy`。
+
+现有 25 张模板和 21 张回归裁图分别迁自 [Native 的 TemplateData](https://github.com/OpenWSGR/AutoWSGR-Native/tree/a14d62268fff00dc9deb77bfeaa2e16b66491bca/TemplateData) 和[识别用例](https://github.com/OpenWSGR/AutoWSGR-Native/tree/a14d62268fff00dc9deb77bfeaa2e16b66491bca/tests/recognize_enemy)，保留[原许可](../../licenses/AutoWSGR-Native.LICENSE)。旧裁图文件名包含历史预测，回归测试只检验迁移前后行为。
+
+- 新增模板用中文简称加数字和 `.png` 命名，例如 `大巡0.png`。补充独立的实机裁图和人工核对的预期结果，运行 `tests/unit/vision/test_enemy_glyphs.py`，确认没有改变其他类别的结果。
+- 防战可以用于编队、OCR 和解装筛选。1280×720 解装页的舰种筛选最后一行依次是大巡、导战、防战。`OTHER` 没有独立按钮。新增舰种时按游戏画面核对坐标和 [筛选测试](../../tests/unit/ui/test_build_page.py)。
+- 防战尚无已验证的敌舰模板。解装按钮的字体和背景与敌情界面不同，不能用它代替敌舰裁图。
+- 修改名称、缩写、分类、比较区域或样本只需更新主仓。修改像素算法或原生接口才需要重新发布 Native。
+
+## 核对百科与导出
+
+舰种全称、简称和缩写统一以[舰 R 百科的舰船类型表](https://www.zjsnrwiki.com/wiki/舰船类型)为准。项目内只维护上面的两组枚举，其他模块从枚举派生数据。
+
+[百科舰娘数据库](https://www.zjsnrwiki.com/wiki/模块:数据库/舰娘)可用于查询每艘船所属的舰种。它的内部代码有时与类型表不同。导入时应根据来源转换，例如数据库里的 `BBGAA` 对应防战 `BG`，`CG` 对应导巡 `KP`。不能把数据库代码注册为公共别名，否则会把类型表里的防巡 `CG` 误认成导巡。
+
+普通构建、安装和运行不抓取页面。维护者在主仓执行以下命令保存快照、离线重放或导出编队列表。
 
 ```sh
+uv run --extra dev --frozen python -m tools.check_vessel_types --save vessels.json --list
+uv run --extra dev --frozen python -m tools.check_vessel_types --input vessels.json --list
 uv run --frozen python -m autowsgr.contracts.vessel_types
 ```
 
-v1 保留历史字段 `source`、排序和小写代号。增加可选舰种时，要同时审核领域映射、旧计划、HTTP 校验和 GUI 兼容性。启用新的敌舰识别还需要 Native 模板、带真值的裁图和节点回放。仅增加中文名称不能证明模型能识别图像。
+核对工具比较全称、简称、缩写及所属表，处理全角和已知同形字母，包括导巡的西里尔字母 `КР` 到 ASCII `KP`。退出码 `0` 表示一致，`1` 表示有差异，`2` 表示抓取、校验或文件操作失败。快照保留修订号且不覆盖已有文件。工具不会改写枚举。发现变化时审核原页面、更新枚举与中文说明并补测试。[持续更新清单](https://github.com/OpenWSGR/AutoWSGR/issues/614)同时跟踪舰种和舰名。
+
+编队导出使用 `schema_version=2`，`source=autowsgr.types.ShipType`。GUI 按后端版本消费 `ship_types` 里的小写 `code` 和中文 `label`，无需加载 Native。更新后端和快照时一并检查上表中的历史字段。
+
+船卡和头像读取器会核对资料库的 `labels.ship_types`。旧清单若将 `bg` 标为大巡，读取器会中止并提示更新。请用配套 GUI 更新整份资料库，包括船只记录、标签和分组，避免仅修改标签后误认舰种。
 
 ## 升级 Native
 
-- 在独立测试环境安装候选 wheel，使用 `uv run --no-sync` 避免锁文件替换候选。核对契约导出、识别样本、舰队规则、节点校准与决战地图。Native CI 还会用固定的 AutoWSGR 提交回归，升级基准时同步复核测试路径。
-- 正式 wheel 发布后再更新主仓版本和 `uv.lock`。单独审核 Native 升级，确认新装和[旧环境更新](../usage/usage_quickstart.md)都只安装 headless。运行 `uv run --extra dev --frozen pytest` 与 `uv run --extra dev --frozen pre-commit run --all-files`。
-- 合入前记录双方提交、包版本和契约版本。发现不兼容时保留旧版锁文件。已发布的 wheel 通过新补丁更正。
-
-## 自动核对舰 R 百科
-
-[舰船类型](https://www.zjsnrwiki.com/wiki/舰船类型)是外部玩家百科。需要更新参考数据时，在主仓运行一次命令。普通构建、安装和游戏运行都不会访问百科。
-
-```sh
-uv run --extra dev --frozen python -m tools.check_vessel_types --list
-```
-
-工具调用 MediaWiki API，按“全称、二字简称、字母缩写”识别玩家表和敌方专属表，处理全角与已知的同形字母。它会列出新条目、缺失项、缩写和所属表变化。百科缩写大巡 `CBG`、防战 `BG` 和调谐 `?` 已单独登记，不改变识别结果和用户计划。
-
-用 `--save` 可把通过结构校验的原始响应写入新文件。保留页面版本号和快照，便于审核时重放同一次抓取。已有文件不会被覆盖。
-
-```sh
-uv run --extra dev --frozen python -m tools.check_vessel_types --save vessels.json
-uv run --extra dev --frozen python -m tools.check_vessel_types --input vessels.json --list
-```
-
-退出码 `0` 表示主仓关注的简称、缩写和分类一致，`1` 表示有待审核的差异，`2` 表示下载、解析或文件操作失败。表头变化、缺列、缩写冲突或无法识别的字符都会阻止写入。快照只作本地核对，不提交整页响应。
-
-如需检查全称变化，把同一快照传给 AutoWSGR-Native 主线的离线工具，在 Native 仓库根目录运行以下命令。
-
-```sh
-cargo run --locked -p vessel_type --example compare_wiki -- /path/to/vessels.json
-```
-
-核对工具不会改写代码。采纳差异前应确认它是百科文字修订、游戏数据变化，还是识别协议的实际变化。后两种情况需分别更新数据或模板和回归样本，保留既有识别代号的含义。
+1. 在独立环境安装候选 wheel，用 `uv run --no-sync` 回放识别样本并验证编队、规则、节点和决战。Native CI 在固定的 AutoWSGR 提交上安装候选 wheel 联测。
+2. 正式包可用后再更新主仓的精确版本和 `uv.lock`。验证全新环境、[旧环境升级](../usage/usage_quickstart.md#更新)和打包后的模板资源。
+3. 运行 `uv run --extra dev --frozen pytest` 和 `uv run --extra dev --frozen pre-commit run --all-files`。主仓合入后将 Native CI 的联测基准更新到正式提交。

@@ -31,6 +31,7 @@ _LEGACY_ANTI_SUB = {
 
 
 def test_all_84_migrated_fleets_preserve_order_and_placeholder() -> None:
+    # 仅重建 282ca457 的历史文件以验证摘要。该文件中的 BG 当时表示大巡。
     legacy_codes = {label: code for code, label in ENEMY_VESSEL_LABELS.items()}
     legacy_codes.update({'机场': 'AF', '大巡': 'BG', '导战': 'BBG', '': ''})
     rows = [

@@ -15,11 +15,27 @@ def ctx(monkeypatch: pytest.MonkeyPatch, fake_clock: MagicMock) -> MagicMock:
     return MagicMock()
 
 
-def test_unverified_destroy_type_fails_before_clicking(ctx: MagicMock) -> None:
+def test_unknown_destroy_type_fails_before_clicking(ctx: MagicMock) -> None:
     # 第二项缺少坐标时也不能先勾选第一项。
-    with pytest.raises(ValueError, match='未校准'):
-        build.BuildPage(ctx).destroy_ships([ShipType.DD, ShipType.AABG])
+    with pytest.raises(ValueError, match='其他没有对应的解装筛选按钮'):
+        build.BuildPage(ctx).destroy_ships([ShipType.DD, ShipType.OTHER])
     ctx.ctrl.click.assert_not_called()
+
+
+def test_destroy_filter_positions_match_the_game_grid() -> None:
+    # 按 1280x720 实测面板逐行记录，尤其避免把“其他”或“导战”点到防战。
+    rows = [
+        ('航母', '轻母', '装母', '战列', '航战'),
+        ('战巡', '重巡', '航巡', '雷巡', '轻巡'),
+        ('重炮', '驱逐', '导潜', '潜艇', '炮潜'),
+        ('补给', '导驱', '防驱', '导巡', '防巡'),
+        ('大巡', '导战', '防战'),
+    ]
+    assert {ShipType(label) for row in rows for label in row} == set(ShipType) - {ShipType.OTHER}
+    for labels, y in zip(rows, (141, 208, 274, 342, 407), strict=True):
+        for label, x in zip(labels, (710, 828, 947, 1066, 1186)[: len(labels)], strict=True):
+            rx, ry = ShipType(label).relative_position_in_destroy
+            assert (rx * 1280, ry * 720) == pytest.approx((x, y), abs=5)
 
 
 @pytest.mark.parametrize('remove', [True, False])

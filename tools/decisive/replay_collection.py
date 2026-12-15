@@ -81,13 +81,6 @@ def _initial(
     return initial, source
 
 
-def _enemy(raw: dict[str, Any]) -> EnemyObservation:
-    values = dict(raw)
-    values['raw_slots'] = tuple(values['raw_slots'])
-    values['ships'] = tuple(values['ships'])
-    return EnemyObservation(**values)
-
-
 def _timestamp(row: dict[str, Any], *, action: bool = False) -> float:
     value = (
         row.get('recorded_monotonic')
@@ -277,7 +270,9 @@ class _Stage:
                 _timestamp(row),
                 frame_id=row.get('frame_sequence'),
                 phase=_PHASES[kind],
-                enemies=_enemy(row['observation']) if kind == 'enemy' else None,
+                enemies=EnemyObservation.from_record(row['observation'])
+                if kind == 'enemy'
+                else None,
                 node_label=node_label,
                 encounter_id=encounter_id,
                 decision_node=row.get('predicted_node'),

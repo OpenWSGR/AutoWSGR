@@ -99,10 +99,10 @@ def test_packaged_event_map_graph(chapter: str, map_id: int) -> None:
 
 @pytest.mark.parametrize('text', ['防战', '防 战（U国）', '(U国)防战'])
 def test_air_defense_battleship_ocr(text: str) -> None:
-    assert extract_ship_type_from_text(text) is ShipType.AABG
-    assert ShipType('防战') is ShipType.AABG
+    assert extract_ship_type_from_text(text) is ShipType.BG
+    assert ShipType('防战') is ShipType.BG
     assert all(c in SHIP_TYPE_OCR_ALLOWLIST for c in '防战')
-    assert extract_ship_type_from_text('导战') is ShipType.BG
+    assert extract_ship_type_from_text('导战') is ShipType.BBG
 
 
 @pytest.mark.parametrize('map_code', ['E1', 'H6'])

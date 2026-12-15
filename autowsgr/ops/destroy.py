@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPES
 from autowsgr.infra.logger import get_logger
 from autowsgr.ops.navigate import goto_page
 from autowsgr.types import DestroyShipWorkMode, PageName, ShipType
@@ -32,6 +33,12 @@ CLICK_DOCK_DIALOG_DESTROY: tuple[float, float] = (0.38, 0.565)
 沿用 classic 实测坐标。点击后游戏直达建造页解体标签。"""
 
 
+def _validate_filter(ship_types: list[ShipType] | None) -> None:
+    """导航或计算保留列表的补集前，拒绝没有筛选按钮的分类。"""
+    for ship_type in ship_types or []:
+        _ = ship_type.relative_position_in_destroy
+
+
 def destroy_ships(
     ctx: GameContext,
     *,
@@ -49,6 +56,7 @@ def destroy_ships(
     remove_equipment:
         是否在解装前卸下装备。默认 ``True``。
     """
+    _validate_filter(ship_types)
     _log.info('[OPS] 开始解装')
     goto_page(ctx, PageName.BUILD)
 
@@ -92,6 +100,9 @@ def destroy_ships_auto(ctx: GameContext, *, from_dialog: bool = False) -> bool:
     cfg = ctx.config
     mode = cfg.destroy_ship_work_mode
 
+    if mode != DestroyShipWorkMode.all:
+        _validate_filter(cfg.destroy_ship_types)
+
     if mode == DestroyShipWorkMode.all:
         # 拆解全部: 不过滤, 直接走快速全选拆解路线
         ship_types = None
@@ -99,12 +110,7 @@ def destroy_ships_auto(ctx: GameContext, *, from_dialog: bool = False) -> bool:
         ship_types = cfg.destroy_ship_types or None
     else:  # keep_only (保留舰种): 解装除指定舰种外的所有
         protected = set(cfg.destroy_ship_types)
-        # 防战筛选坐标尚未校准，自动解装保留该舰种，避免误点其他分类。
-        ship_types = [
-            t for t in ShipType if t not in (ShipType.Other, ShipType.AABG) and t not in protected
-        ]
-        if ShipType.AABG not in protected:
-            _log.warning('[OPS] 防战筛选坐标未校准，本轮自动解装保留防战')
+        ship_types = [t for t in FLEET_VESSEL_TYPES if t not in protected]
         if not ship_types:
             _log.warning('[OPS] 保留舰种覆盖全部舰种, 无可解装对象, 跳过')
             return False

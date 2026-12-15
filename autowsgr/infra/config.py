@@ -399,19 +399,17 @@ class IntensifyConfig(BaseModel):
             return None
         from autowsgr.combat.fleet import (
             ALLOWED_SHIP_TYPE_CODES,
-            LEGACY_SHIP_TYPE_ALIASES,
             SHIP_TYPE_BY_CODE,
         )
 
         normalized: list[str] = []
         for item in value:
             code = item.strip().lower()
-            canonical = LEGACY_SHIP_TYPE_ALIASES.get(code, code)
-            if not code or canonical not in SHIP_TYPE_BY_CODE:
+            if not code or code not in SHIP_TYPE_BY_CODE:
                 allowed = ', '.join(sorted(ALLOWED_SHIP_TYPE_CODES))
                 raise ValueError(f'material_ship_types 不合法: {item!r}, 可选值: {allowed}')
-            if canonical not in normalized:
-                normalized.append(canonical)
+            if code not in normalized:
+                normalized.append(code)
         return normalized or None
 
     @field_validator('protected_ships')

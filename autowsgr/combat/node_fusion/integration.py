@@ -32,7 +32,7 @@ from autowsgr.combat.node_fusion.model import (
 from autowsgr.combat.node_fusion.position import ShipPositionDetector
 from autowsgr.combat.plan import CombatMode
 from autowsgr.combat.state import CombatPhase
-from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
+from autowsgr.contracts.vessel_types import CONTRACT_SCHEMA_VERSION, ENEMY_VESSEL_LABELS
 from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.infra.logger import get_logger
 
@@ -225,7 +225,8 @@ class TrackingSession:
                 'capabilities': metadata.capabilities,
                 'degradation_reasons': metadata.degradation_reasons,
                 'native_version': version('autowsgr-native'),
-                'native_ship_types': {**ENEMY_VESSEL_LABELS, 'NO': '无'},
+                'vessel_schema_version': CONTRACT_SCHEMA_VERSION,
+                'ship_types': {**ENEMY_VESSEL_LABELS, 'NO': '无'},
             }
         )
         self._record({'kind': 'profile', 'profile': asdict(profile)})

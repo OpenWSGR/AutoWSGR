@@ -308,7 +308,7 @@ class CetusTargetCardReader:
             TargetCardIdentity(
                 ship_id=identity.ship_id if identity is not None else 0,
                 name=identity.name if identity is not None else '未知舰船',
-                ship_type=identity.ship_type if identity is not None else ShipType.Other,
+                ship_type=identity.ship_type if identity is not None else ShipType.OTHER,
                 visual_hash=_stable_card_hash(card_image),
                 identity_confidence=identity.confidence if identity is not None else 0.0,
                 identity_match_key=identity.match_key if identity is not None else 'unknown',

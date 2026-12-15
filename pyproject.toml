@@ -4,11 +4,12 @@ dynamic = ["version"]
 description = "Auto Warship Girls Framework."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
-# AutoWSGR, the bundled PP-OCRv6-small models and scrcpy-server, respectively.
+# AutoWSGR, the bundled PP-OCRv6-small models, enemy glyphs and scrcpy-server.
 license = "LicenseRef-OpenWSGR-Strict-Non-Commercial AND MIT AND Apache-2.0"
 license-files = [
     "LICENSE",
     "autowsgr/data/ocr/ppocr_v6_small/LICENSE",
+    "licenses/AutoWSGR-Native.LICENSE",
     "licenses/scrcpy-server.LICENSE",
 ]
 classifiers = [
@@ -30,7 +31,7 @@ dependencies = [
     "easyocr>=1.7.1",
     "maafw>=6,<6.1",
     "adbutils>=2.0,<3.0",
-    "autowsgr_native==0.3.1",
+    "autowsgr_native==0.4.0",
     "av>=12.0",
     # RuleSpec uses a Python 3.12 type alias (pydantic/pydantic#10713).
     "pydantic>=2.10,<3.0",

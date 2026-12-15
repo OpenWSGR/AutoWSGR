@@ -65,4 +65,6 @@ print(ops.collect_rewards(ctx))
 
 **`destroy_only` 配空列表仍会全选。** `keep_only` 则保留列表内的舰种。两种模式含义相反。自动解装前默认卸下装备（`remove_equipment_mode: true`）。要关闭常规战和活动的自动解装，请用 `dock_full_mode: 0`，不要靠清空列表关闭。
 
+**升级后，防战也参与舰种筛选。** 旧版 `keep_only` 总会跳过防战。要继续保留防战，请在启动前把 `防战` 加入 `destroy_ship_types`。游戏没有名为「其他」的舰种筛选按钮，指定 `其他` 会中止按舰种解装。
+
 详见 [日常调度](../../autowsgr/scheduler/daily_plan.py)、[满仓处理](../../autowsgr/ops/normal_fight.py)、[解装](../../autowsgr/ops/destroy.py) 和 [强化](../../autowsgr/ops/intensify.py)。

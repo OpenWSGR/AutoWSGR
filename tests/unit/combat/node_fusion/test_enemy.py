@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from autowsgr.combat.node_fusion import enemy as observation_mod
-from autowsgr.combat.node_fusion.enemy import observe_enemy
+from autowsgr.combat.node_fusion.enemy import EnemyObservation, observe_enemy
 from autowsgr.combat.recognition import recognize_enemy_formation, recognize_enemy_ships
 from autowsgr.vision.ocr import OCRResult
 
@@ -29,14 +29,14 @@ def detour_match(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 def test_slots_keep_order_unknowns_and_reviewed_semantics(screen: np.ndarray) -> None:
     dll = MagicMock()
-    dll.recognize_enemy.return_value = 'BG DD NO NotDef BB unknown'
+    dll.recognize_enemy.return_value = 'CBG BG NO ? BBG unknown'
 
     observation = observe_enemy(screen, dll=dll)
 
-    assert observation.raw_slots == ('BG', 'DD', 'NO', 'NotDef', 'BB', 'unknown')
-    assert observation.ships == ('大巡', '驱逐', None, '调谐', '战列', None)
+    assert observation.raw_slots == ('CBG', 'BG', 'NO', '?', 'BBG', 'unknown')
+    assert observation.ships == ('大巡', '防战', None, '调谐', '导战', None)
     assert observation.valid_slots
-    assert observation.counts == {'BG': 1, 'DD': 1, 'NotDef': 1, 'BB': 1, 'unknown': 1, 'ALL': 5}
+    assert observation.counts == {'CBG': 1, 'BG': 1, '?': 1, 'BBG': 1, 'unknown': 1, 'ALL': 5}
     assert observation.counts == recognize_enemy_ships(screen, dll=dll)
 
 
@@ -154,3 +154,18 @@ def test_exercise_uses_existing_six_horizontal_crops(screen: np.ndarray) -> None
 
     crops = dll.recognize_enemy.call_args.args[0]
     assert [int(crop[0, 0]) for crop in crops] == [10, 20, 30, 40, 50, 60]
+
+
+def test_record_with_legacy_bg_cannot_be_reinterpreted_as_air_defense() -> None:
+    with pytest.raises(ValueError, match=r'BG.*大巡'):
+        EnemyObservation.from_record(
+            {
+                'raw_slots': ['BG'] * 6,
+                'ships': ['大巡'] * 6,
+                'formation': None,
+                'formation_text': '',
+                'formation_confidence': None,
+                'detour': None,
+                'detour_score': None,
+            }
+        )

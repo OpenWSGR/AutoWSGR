@@ -27,12 +27,14 @@ def _table(rows: str) -> str:
 
 
 def _row(label: str, code: str) -> str:
-    return f'<tr><td>{label}全称</td><td><i>{label}</i></td><td>{code}</td></tr>'
+    names = {v.value: v.full_name for v in (*wiki.FLEET_VESSEL_TYPES, *wiki.EnemyOnlyType)}
+    name = names.get(label, f'{label}全称')
+    return f'<tr><td>{name}</td><td><i>{label}</i></td><td>{code}</td></tr>'
 
 
 def _snapshot(*, extra: str = '', omit: str = '', change: str = '\uff21\uff30') -> bytes:
-    player = {item.label: item.code.upper() for item in wiki.FLEET_VESSEL_TYPES}
-    player.update({'大巡': 'CBG', '防战': 'BG', '导巡': '\u041a\u0420'})
+    player = {item.value: item.code for item in wiki.FLEET_VESSEL_TYPES}
+    player['导巡'] = '\u041a\u0420'
     rows = ''.join(
         _row(label, change if code == 'AP' else code)
         for label, code in player.items()
@@ -140,3 +142,20 @@ def test_moving_a_vessel_between_tables_is_reported() -> None:
 )
 def test_code_normalization_preserves_ascii_case(raw: str, expected: str) -> None:
     assert wiki.normalize_code(raw) == expected
+
+
+def test_no_exceptions_for_changed_wiki_codes_or_names() -> None:
+    _, items = wiki.parse_snapshot(_snapshot())
+    changes = {
+        '大巡': {'code': 'BG'},
+        '防战': {'code': 'CBG'},
+        '调谐': {'code': 'NotDef'},
+        '导战': {'full_name': '新全称'},
+    }
+    modified = [replace(item, **changes.get(item.label, {})) for item in items]
+    assert set(wiki.differences(modified)) == {
+        '缩写变化 大巡 CBG → BG',
+        '缩写变化 防战 BG → CBG',
+        '缩写变化 调谐 ? → NotDef',
+        '全称变化 导战 反舰导弹战列舰 → 新全称',
+    }

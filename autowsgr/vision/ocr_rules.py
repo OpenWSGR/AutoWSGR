@@ -119,7 +119,7 @@ SHIP_LEVEL_MAX = 110
 LEVEL_OCR_ALLOWLIST = '0123456789ILilOoDdSsBbVvYy.:'
 LEVEL_DIGIT_CONFUSABLES = 'ILilOoDdSsBb'
 SHIP_TYPE_OCR_ALLOWLIST = ''.join(
-    dict.fromkeys(ship_type.value for ship_type in ShipType if ship_type is not ShipType.Other),
+    dict.fromkeys(ship_type.value for ship_type in ShipType if ship_type is not ShipType.OTHER),
 )
 
 _EASY_OCR_PARAMS_BY_PROFILE: dict[EasyOCRProfile, EasyOCRParams] = {

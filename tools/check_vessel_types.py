@@ -12,15 +12,13 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
-from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS, FLEET_VESSEL_TYPES
-from autowsgr.types import ShipType
+from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPES
+from autowsgr.types import EnemyOnlyType
 
 
 _API = 'https://www.zjsnrwiki.com/api.php'
 _PAGE = '舰船类型'
 _HEADER = ['全称', '二字简称', '字母缩写']
-# 与 Native 历史结果码不同的百科缩写。防战仅有 OCR 支持。
-_REFERENCE_CODES = {'大巡': 'CBG', '防战': 'BG', '调谐': '?'}
 
 # 页面中的导巡缩写使用西里尔字母。仅替换已知同形字，保留大小写。
 _LOOKALIKES = str.maketrans(
@@ -47,7 +45,7 @@ def normalize_code(raw: str) -> str:
 
 
 def fetch_snapshot() -> bytes:
-    # 同时保留 wikitext，供 Native 的离线工具独立检查全称和缩写。
+    # 保存页面原文，便于人工复核渲染后的表格。
     response = requests.get(
         _API,
         params={
@@ -109,19 +107,20 @@ def parse_snapshot(raw: bytes) -> tuple[int, list[WikiVessel]]:
 
 
 def differences(vessels: list[WikiVessel]) -> list[str]:
-    player = {v.label for v in FLEET_VESSEL_TYPES} | {ShipType.AABG.value}
-    expected = {label: code for code, label in ENEMY_VESSEL_LABELS.items()} | _REFERENCE_CODES
+    expected = {item.value: item for item in (*FLEET_VESSEL_TYPES, *EnemyOnlyType)}
     changes = []
     for vessel in vessels:
         previous = expected.pop(vessel.label, None)
         if previous is None:
             changes.append(f'新增 {vessel.full_name} / {vessel.label} / {vessel.code}')
             continue
-        if previous != vessel.code:
-            changes.append(f'缩写变化 {vessel.label} {previous} → {vessel.code}')
-        if vessel.enemy_only != (vessel.label not in player):
+        if previous.code != vessel.code:
+            changes.append(f'缩写变化 {vessel.label} {previous.code} → {vessel.code}')
+        if previous.full_name != vessel.full_name:
+            changes.append(f'全称变化 {vessel.label} {previous.full_name} → {vessel.full_name}')
+        if vessel.enemy_only != isinstance(previous, EnemyOnlyType):
             changes.append(f'所属表变化 {vessel.label}')
-    changes.extend(f'缺失 {label} / {code}' for label, code in sorted(expected.items()))
+    changes.extend(f'缺失 {label} / {item.code}' for label, item in sorted(expected.items()))
     return changes
 
 
@@ -143,8 +142,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f'核对失败，{exc}', file=sys.stderr)
         return 2
     print(f'舰R百科《{_PAGE}》版本 {revision}，共 {len(vessels)} 项，{len(changes)} 处差异')
-    known = '、'.join(f'{name} {code}' for name, code in _REFERENCE_CODES.items())
-    print(f'已登记的百科缩写为{known}，不改变识别代号。')
     if args.list:
         for vessel in vessels:
             group = '敌方专属' if vessel.enemy_only else '玩家'

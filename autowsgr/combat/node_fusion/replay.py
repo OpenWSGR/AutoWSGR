@@ -84,10 +84,7 @@ def _observation(raw: dict[str, Any]) -> FusionObservation:
     if values.get('position') is not None:
         values['position'] = tuple(values['position'])
     if values.get('enemies') is not None:
-        enemy = dict(values['enemies'])
-        enemy['raw_slots'] = tuple(enemy['raw_slots'])
-        enemy['ships'] = tuple(enemy['ships'])
-        values['enemies'] = EnemyObservation(**enemy)
+        values['enemies'] = EnemyObservation.from_record(values['enemies'])
     return FusionObservation(**values)
 
 
