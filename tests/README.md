@@ -10,6 +10,10 @@ uv run --extra dev --frozen pre-commit run --all-files
 
 ## 离线测试
 
+CI 在 Ubuntu x64 上运行 Python 3.12、3.13 和 3.14，在 Windows x64 和 macOS ARM64 上运行
+Python 3.12。五个组合均运行完整离线单测，仅 Ubuntu 3.12 上传覆盖率和测试结果到 Codecov。
+Ubuntu 任务验证 WSL 所依赖的 Linux 环境中的基本行为，不覆盖真实 WSL 集成场景。
+
 pytest 默认只收集 [unit/](unit/)，不连接模拟器。全量运行使用 xdist 并行执行，
 覆盖率报告位于 `htmlcov/index.html`。调试单个模块时可以关闭并行和覆盖率。
 
