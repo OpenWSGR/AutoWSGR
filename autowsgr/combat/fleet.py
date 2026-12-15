@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from autowsgr.contracts.vessel_types import (
     FLEET_VESSEL_TYPE_BY_CODE,
     FLEET_VESSEL_TYPES,
+    LEGACY_SHIP_TYPE_ALIASES,
 )
 from autowsgr.types import ShipType
 
@@ -26,46 +27,11 @@ if TYPE_CHECKING:
 
 
 NATIVE_FLEET_VESSEL_TYPES = tuple(vessel_type.native for vessel_type in FLEET_VESSEL_TYPES)
-"""由公共 native 契约提供的普通舰种。"""
-
-_NATIVE_CODE_TO_SHIP_TYPE: Mapping[str, ShipType] = MappingProxyType(
-    {
-        'cv': ShipType.CV,
-        'cvl': ShipType.CVL,
-        'av': ShipType.AV,
-        'bb': ShipType.BB,
-        'bbv': ShipType.BBV,
-        'bc': ShipType.BC,
-        'ca': ShipType.CA,
-        'cav': ShipType.CAV,
-        'clt': ShipType.CLT,
-        'cl': ShipType.CL,
-        'bm': ShipType.BM,
-        'dd': ShipType.DD,
-        'ssg': ShipType.SSG,
-        'ss': ShipType.SS,
-        'sc': ShipType.SC,
-        'ap': ShipType.NAP,
-        'asdg': ShipType.ASDG,
-        'aadg': ShipType.AADG,
-        'kp': ShipType.KP,
-        'cg': ShipType.CG,
-        'bbg': ShipType.BG,
-        'bg': ShipType.CBG,
-    },
-)
-"""native 0.3 舰种代码到 AutoWSGR 领域枚举的显式映射。"""
+"""公共契约中可用于编队的普通舰种。"""
 
 VESSEL_TYPE_TO_SHIP_TYPE: tuple[tuple[VesselType, ShipType], ...] = tuple(
-    (vessel_type.native, _NATIVE_CODE_TO_SHIP_TYPE[vessel_type.code])
-    for vessel_type in FLEET_VESSEL_TYPES
+    (vessel_type.native, ShipType(vessel_type.label)) for vessel_type in FLEET_VESSEL_TYPES
 )
-
-for _native_type, _ship_type in VESSEL_TYPE_TO_SHIP_TYPE:
-    if _native_type.as_chinese() != _ship_type.value:
-        raise RuntimeError(
-            f'native 舰种中文语义不一致: {_native_type.as_english()}',
-        )
 
 
 def ship_type_from_native(vessel_type: VesselType) -> ShipType:
@@ -93,17 +59,6 @@ SHIP_TYPE_BY_CODE: Mapping[str, tuple[ShipType, ...]] = MappingProxyType(
     },
 )
 """API 舰种代码到后端领域枚举的唯一映射。"""
-
-LEGACY_SHIP_TYPE_ALIASES: Mapping[str, str] = MappingProxyType(
-    {
-        'cf': 'cv',
-        'cgaa': 'cg',
-        'cbg': 'bg',
-        'ddg': 'asdg',
-        'ddgaa': 'aadg',
-    },
-)
-"""旧版 API/GUI 舰种代码到 canonical code 的兼容映射。"""
 
 _ALL_SHIP_TYPE_CODES = {
     *SHIP_TYPE_BY_CODE,

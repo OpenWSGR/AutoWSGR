@@ -338,7 +338,7 @@ class ShipType(StrEnum):
     CG = '防巡'
     CBG = '大巡'
     BG = '导战'
-    AABG = '防战'  # Python OCR 类型; native 0.3.0 尚未提供对应舰种。
+    AABG = '防战'  # Python OCR 类型，尚未启用敌舰识别和舰队规则。
     Other = '其他'
 
     @property

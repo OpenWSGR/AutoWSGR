@@ -6,8 +6,8 @@ import hashlib
 import json
 
 import pytest
-from autowsgr_native.vessel_type import VesselType
 
+from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
 from autowsgr.infra import DecisiveConfig
 from autowsgr.ops.decisive.config import MapData, _enemy_slots, _load_enemy_spec_data
 from autowsgr.ops.decisive.logic import DecisiveLogic, _count_anti_sub
@@ -31,11 +31,7 @@ _LEGACY_ANTI_SUB = {
 
 
 def test_all_84_migrated_fleets_preserve_order_and_placeholder() -> None:
-    legacy_codes = {
-        value.as_chinese(): value.as_english()
-        for name in dir(VesselType)
-        if isinstance(value := getattr(VesselType, name), VesselType)
-    }
+    legacy_codes = {label: code for code, label in ENEMY_VESSEL_LABELS.items()}
     legacy_codes.update({'机场': 'AF', '大巡': 'BG', '导战': 'BBG', '': ''})
     rows = [
         (chapter, stage, node, [legacy_codes[ship] for ship in ships])

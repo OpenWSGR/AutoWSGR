@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
-from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPES
+from autowsgr.contracts.vessel_types import FLEET_RECOGNITION_CODES, LEGACY_RULE_FIELD_ALIASES
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import Formation
 
@@ -45,12 +45,9 @@ if TYPE_CHECKING:
 _log = get_logger('combat.recognition')
 
 _SHIP_TYPE_PATTERN = re.compile(
-    rf'\b({"|".join(re.escape(vessel_type.native.as_english()) for vessel_type in FLEET_VESSEL_TYPES)})\b',
+    rf'\b({"|".join(re.escape(code) for code in FLEET_RECOGNITION_CODES)})\b',
 )
-_RULE_FIELD_CODES = {vessel_type.native.as_english() for vessel_type in FLEET_VESSEL_TYPES} | {
-    'ALL'
-}
-_LEGACY_RULE_FIELD_ALIASES = {'NAP': 'AP', 'CBG': 'BG'}
+_RULE_FIELD_CODES = {*FLEET_RECOGNITION_CODES, 'ALL'}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -324,7 +321,7 @@ def _parse_legacy_condition(condition_str: str) -> list[Condition]:
         value = float(value_str) if '.' in value_str else int(value_str)
         # 规范化字段表达式：去除空格，如 'CL + DD' -> 'CL+DD'
         field_codes = [
-            _LEGACY_RULE_FIELD_ALIASES.get(part.strip(), part.strip())
+            LEGACY_RULE_FIELD_ALIASES.get(part.strip(), part.strip())
             for part in field_expr.split('+')
         ]
         if any(part.strip() == 'BG' for part in field_expr.split('+')):
