@@ -22,10 +22,8 @@ classifiers = [
 urls.Documentation = "https://github.com/OpenWSGR/AutoWSGR/tree/main/docs/usage"
 urls.Repository = "https://github.com/OpenWSGR/AutoWSGR"
 dependencies = [
-    "rich",
     "opencv-python-headless",
     "loguru",
-    "keyboard",
     "easyocr>=1.7.1",
     "maafw>=6,<6.1",
     "adbutils>=2.0,<3.0",
@@ -37,7 +35,6 @@ dependencies = [
     "fastapi>=0.100.0",
     "uvicorn[standard]>=0.23.0",
     "websockets>=11.0",
-    "retry>=0.9.2",
 ]
 
 [project.optional-dependencies]
