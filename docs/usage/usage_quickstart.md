@@ -12,6 +12,13 @@ Agent 会检查并补齐 uv、Python、AutoWSGR 和依赖。你可以先选模�
 
 安装核验完成后，请自行打开游戏、更新资源、登录并停在母港。默认新建的 `local.yaml` 已按下方示例配置，已有文件不会被覆盖。核对配置后可直接跳到 [第一次运行](#第一次运行) 末尾的命令。
 
+## 使用 Windows 图形界面
+
+Windows 10/11 x64 用户可从独立项目的 [稳定版发布页](https://github.com/yltx/AutoWSGR-GUI/releases/latest) 下载 AutoWSGR-GUI 安装包。先启动模拟器并自行登录游戏。
+
+1. 在「设置」核对模拟器和 ADB 地址。默认 `managed` 模式首次需联网安装配套后端。若要复用兼容的本地环境，选 `external`，指定仓库目录和其中的 `.venv\Scripts\python.exe`。
+2. 在「计划」编辑并保存舰队与出征计划，回到「作战」加载计划、加入队列，核对次数后开始。版本兼容和升级步骤见 [GUI 说明](https://github.com/yltx/AutoWSGR-GUI#安装与运行)。
+
 ## 准备环境
 
 1. 在 Windows 或 macOS 上安装安卓模拟器和战舰少女 R。建议将安卓画面设为横屏 16:9（如 1280×720），开启 ADB 调试，手动登录并停在游戏主界面。
@@ -26,6 +33,20 @@ uv run python examples/auto_daily.py --help
 ```
 
 看到参数列表就说明脚本可以加载。这一步不会连接游戏。
+
+### 连接模拟器
+
+- Windows x64 可用雷电、MuMu 或蓝叠 5，Apple Silicon Mac 可用 MuMu 或蓝叠 Air。各平台的下载地址和端口查询方法见[模拟器设置](../../.agents/skills/autowsgr-setup/references/platforms.md#模拟器)。
+- 多开或使用非默认端口时，用 [ADB](https://developer.android.com/tools/releases/platform-tools) 执行 `adb connect 127.0.0.1:实际端口`，再用 `adb devices -l` 找到状态为 `device` 的目标实例。把对应序列号填入下方的 `emulator.serial`。
+- Windows 连接云手机时，把 `emulator.type` 设为 `云手机`，显式填写服务商提供的 ADB 序列号。设备需已在线并允许运行 scrcpy 服务，脚本不会代为开关机。
+- 在 WSL 下，模拟器仍在 Windows 运行，须同时填写可访问的 `emulator.serial` 和 `emulator.path`。当前不支持原生 Linux。
+
+### 可选的 OCR 加速
+
+默认使用 CPU。使用 NVIDIA 显卡时，先运行 `uv run python -c "import torch; print(torch.cuda.is_available())"`。
+输出 `True` 后，在下面的 `local.yaml` 顶层加上 `ocr: {gpu: true}`。若输出 `False`，可继续使用 CPU，
+或参考 [PyTorch 安装指南](https://pytorch.org/get-started/locally/) 核对驱动、当前虚拟环境和 PyTorch 版本。
+已设置的环境变量 `AUTOWSGR_OCR_GPU_MODE`（`cpu` 或 `cuda`）优先于配置文件。
 
 ## 第一次运行
 
@@ -60,7 +81,7 @@ uv run python examples/auto_daily.py --config local.yaml
 
 ## 更新
 
-使用上述 Git 安装方式时，先停止脚本，备份个人配置和计划，再在仓库根目录执行：
+使用上述 Git 安装方式时，先停止脚本，备份个人配置和计划，再在仓库根目录执行以下命令。
 
 ```sh
 git pull --ff-only
@@ -69,12 +90,36 @@ uv sync
 
 更新后对照 [配置定义](../../autowsgr/infra/config.py) 检查改动。只升级 PyPI 包不会更新另行下载的示例。若只需安装发布版库，可在独立的 Python 3.12 或 3.13 虚拟环境中执行 `python -m pip install -U autowsgr`。
 
+若提示检测到 classic 旧版格式，先用 [迁移工具](../../tools/migrate_config.py) 预览。把路径改成实际文件和目录。省略某个输入参数时，工具会查找当前目录的 `usersettings.yaml` 或 `plans/`，请核对预览列出的输入。
+
+```sh
+uv run python tools/migrate_config.py --usersettings old/usersettings.yaml --planroot old/plans --dry-run
+```
+
+确认后去掉 `--dry-run` 再执行。新文件默认写到 `migrated_config/`，原文件不动。检查新配置的 `plan_root` 和模拟器地址，再用 `--config` 指向新配置。
+
 ## 常见问题
+
+排查版本时，在仓库根目录运行 `uv run python -c "from importlib.metadata import version; print(version('autowsgr'))"`。反馈问题前请隐去账号、密码和设备地址。
 
 | 现象 | 优先检查 |
 | --- | --- |
 | 找不到文件或出现 WinError 2 | 核对报错中的路径、当前目录和文件扩展名，排除 `local.yaml.txt`。若缺少可执行文件，检查安装位置和系统隔离记录。 |
-| 连错设备或连接失败 | 检查 ADB 调试和多开端口。装有 ADB 时用 `adb devices` 核对状态为 `device` 的序列号，再填入 `emulator.serial`。 |
+| 连错设备或连接失败 | 检查 ADB 调试和[实例端口](#连接模拟器)。若自动查找模拟器失败，可在 `emulator.path` 指定安装路径。 |
 | 配置没有生效 | 日常脚本未传 `--config` 时依次查找 `user_settings.yaml`、`usersettings.yaml`。其他示例可能直接写死文件名，见 [任务与策略](tasks.md)。 |
-| 安装失败或 DLL 冲突 | 先检查网络和 `uv run python --version`。旧环境混装 OCR 依赖时，另建干净的源码目录执行 `uv sync`，避免手动删除系统 DLL。 |
-| 舰名识别错误 | 检查画面比例、遮挡和游戏内改名。尽量让舰名完整显示，避免滚动。可在 `ocr.ship_name_corrections` 中按“识别结果 → 标准舰名”添加映射。 |
+| 包或模型下载失败 | 用 `uv sync -v` 定位失败的依赖。若启动时卡在 EasyOCR 模型下载，可在同一 `ocr` 段将 `mirror` 从默认的 `modelscope` 改为 `github`、`tencent` 或 `origin`（由 EasyOCR 下载）。 |
+| WinError 127 或 OMP Error #15 | 用 `uv run python --version` 确认环境。曾混装 OCR 或数值库时，在全新源码目录执行 `uv sync --python 3.12` 复测。避免手删 DLL 或强制忽略冲突。 |
+| 找不到 `autowsgr.fight.event` 模块 | 旧活动脚本依赖日期类，改用同版 [event_fight.py](../../examples/event_fight.py) 和[活动计划](tasks.md#出击计划)。 |
+| 舰名识别错误 | 检查画面比例、遮挡和游戏内改名。尽量让舰名完整显示，避免滚动。仍然出错时可[配置舰名纠错和别名](#舰名纠错和别名)。 |
+
+### 舰名纠错和别名
+
+识别错字用 `ship_name_corrections`，游戏内主动改名用 `ship_name_aliases`。将需要的条目并入 `local.yaml` 的同一个 `ocr` 段。左边换成实际识别结果或自定义名，右边填标准舰名。无法匹配标准舰名的条目会被跳过。
+
+```yaml
+ocr:
+  ship_name_corrections:
+    鳟盹: 鳞鲀
+  ship_name_aliases:
+    U-47·狼群: U-47
+```
