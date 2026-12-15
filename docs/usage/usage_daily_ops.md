@@ -59,4 +59,10 @@ print(ops.collect_rewards(ctx))
 未设该项时，会回退到默认开启的 `dock_full_destroy`。满仓且无法继续时，日常调度停止派发常规战，需清理船坞后重启。
 决战单独使用 `decisive_battle.full_destroy`，默认关闭。
 
+### 自动解装范围
+
+常规战、活动和决战一旦触发自动解装，都读取 `local.yaml` 顶层的 `destroy_ship_work_mode`。默认 `all` 不筛选舰种。只想解装指定舰种时，设为 `destroy_only` 并填非空的 `destroy_ship_types`，例如 `[驱逐, 重巡]`。请使用中文舰种名。
+
+**`destroy_only` 配空列表仍会全选。** `keep_only` 则保留列表内的舰种。两种模式含义相反。自动解装前默认卸下装备（`remove_equipment_mode: true`）。要关闭常规战和活动的自动解装，请用 `dock_full_mode: 0`，不要靠清空列表关闭。
+
 详见 [日常调度](../../autowsgr/scheduler/daily_plan.py)、[满仓处理](../../autowsgr/ops/normal_fight.py)、[解装](../../autowsgr/ops/destroy.py) 和 [强化](../../autowsgr/ops/intensify.py)。
