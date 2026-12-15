@@ -17,7 +17,7 @@
 
 ## 安装使用
 
-请从 [用户文档](docs/usage/README.md) 开始，按 [快速入门](docs/usage/usage_quickstart.md) 安装并运行第一个任务。
+查看 [用户文档](docs/usage/README.md)，选择 [让 Agent 一键配置](docs/usage/usage_quickstart.md#让-agent-一键配置) 或 [手动安装](docs/usage/usage_quickstart.md#准备环境)。
 
 ## 参与开发
 

@@ -2,6 +2,18 @@
 
 [用户文档](README.md) · [任务与策略](tasks.md)
 
+## 让 Agent 一键配置
+
+在支持仓库技能的 Agent 中打开本项目，发送下面这句话：
+
+> 用 $autowsgr-setup 帮我装好 AutoWSGR 环境，配置模拟器并安装战舰少女 R，登录我自己来。
+
+还没下载项目时，可让 Agent 先获取 [仓库源码](https://github.com/OpenWSGR/AutoWSGR)，再按 [SKILL.md](../../.agents/skills/autowsgr-setup/SKILL.md) 执行。
+
+Agent 会检查并补齐 uv、Python、AutoWSGR 和依赖。你可以先选模拟器，再按原账号选择游戏渠道，两次都会优先列出已安装的选项。官服支持自动下载，小米或应用宝可能需要提供对应渠道的 APK。
+
+安装核验完成后，请自行打开游戏、更新资源、登录并停在母港。默认新建的 `local.yaml` 已按下方示例配置，已有文件不会被覆盖。核对配置后可直接跳到 [第一次运行](#第一次运行) 末尾的命令。
+
 ## 准备环境
 
 1. 在 Windows 或 macOS 上安装安卓模拟器和战舰少女 R。建议将安卓画面设为横屏 16:9（如 1280×720），开启 ADB 调试，手动登录并停在游戏主界面。

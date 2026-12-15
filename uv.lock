@@ -52,6 +52,15 @@ wheels = [
 ]
 
 [[package]]
+name = "apkinspector"
+version = "1.4.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/79/cb88a9c1b6b6f4d76305d97344b19323f5b9f2521ac5e02e521702120fab/apkinspector-1.4.0.tar.gz", hash = "sha256:845a6a1d7c153c362db233c5d9641501706cc89a34feb7869bfcf5d16b2baefd", size = 37372, upload-time = "2026-12-08T14:23:02.228Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a3/9e/f863b0227bedadb0431443fc59c502d1de5766c5aa8383345bf529ad7193/apkinspector-1.4.0-py3-none-any.whl", hash = "sha256:b0fcf7c57216798ec2570d21d5f466c43bf2fd8fcb37a6673dc81a0e45fa6604", size = 39823, upload-time = "2026-12-08T14:23:01.37Z" },
+]
+
+[[package]]
 name = "autowsgr"
 source = { editable = "." }
 dependencies = [
@@ -73,7 +82,9 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "apkinspector" },
     { name = "beautifulsoup4" },
+    { name = "defusedxml" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -101,7 +112,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "apkinspector", specifier = ">=1.4,<2" },
     { name = "beautifulsoup4" },
+    { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "pre-commit" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-cov" },
@@ -382,6 +395,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/4e/a2/dc08c667e7e51cb035ffab38ae98d7d0f249092591130db4f67dc26b0021/decorator-5.3.2.tar.gz", hash = "sha256:d9883f1b8259e3bfc42565d0bc6fdc760012008552aa449f75efd2d48319b82b", size = 62733, upload-time = "2026-11-21T05:12:51.05Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c0/bb/03ad4489fe19a410fe0065bbfb5424d28455eac9115e9cee7a56b6b1ec37/decorator-5.3.2-py3-none-any.whl", hash = "sha256:d3fb2a434ac31e231d14175ecbda823d83f26b7e45270cd7cd4d0350264b79e2", size = 11830, upload-time = "2026-11-21T05:12:50.003Z" },
+]
+
+[[package]]
+name = "defusedxml"
+version = "0.7.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0f/d5/c66da9b79e5bdb124974bfe172b4daf3c984ebd9c2a06e2b8a4dc7331c72/defusedxml-0.7.1.tar.gz", hash = "sha256:1bb3032db185915b62d7c6209c5a8792be6a32ab2fedacc84e01b52c51aa3e69", size = 75520, upload-time = "2021-03-08T10:59:26.269Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl", hash = "sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61", size = 25604, upload-time = "2021-03-08T10:59:24.45Z" },
 ]
 
 [[package]]

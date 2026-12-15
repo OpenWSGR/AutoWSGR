@@ -1,0 +1,207 @@
+"""首次安装验证，不连接真实设备或下载模型。"""
+
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from autowsgr.infra import UserConfig
+from autowsgr.types import EmulatorType, GameAPP, OSType
+
+from tools import setup_autowsgr as setup
+
+
+@pytest.mark.parametrize(
+    ('system', 'installed', 'expected'),
+    [
+        (OSType.windows, [], ['雷电', 'MuMu', '蓝叠']),
+        (OSType.windows, ['蓝叠', 'MuMu'], ['MuMu', '蓝叠', '雷电']),
+        (OSType.macos, ['蓝叠'], ['蓝叠', 'MuMu']),
+    ],
+)
+def test_installed_first(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    system: OSType,
+    installed: list[str],
+    expected: list[str],
+) -> None:
+    for name in installed:
+        (tmp_path / name).touch()
+
+    def find(emulator: EmulatorType, os_type: OSType) -> str:
+        assert os_type == system
+        if emulator == EmulatorType.leidian:
+            raise FileNotFoundError
+        return str(tmp_path / emulator.value)
+
+    monkeypatch.setattr(EmulatorType, 'auto_emulator_path', find)
+    assert [item.value for item, _ in setup.emulator_options(system)] == expected
+
+
+ARGS = ['--serial', '127.0.0.1:5555', '--emulator', 'MuMu', '--emulator-path', '/example']
+
+
+@pytest.fixture
+def device(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    monkeypatch.chdir(tmp_path)
+    client = Mock()
+    monkeypatch.setattr(setup, 'adb', client)
+    target = client.device.return_value
+    target.serial = ARGS[1]
+    target.get_state.return_value = 'device'
+    target.installed = set()
+
+    def shell(cmd: str | list[str], timeout: int) -> str:
+        assert timeout > 0
+        if cmd == 'getprop sys.boot_completed':
+            return '1'
+        assert cmd[:2] == ['pm', 'path']
+        return 'package:/example.apk' if cmd[-1] in target.installed else ''
+
+    target.shell.side_effect = shell
+    return target
+
+
+@pytest.mark.parametrize(
+    ('installed', 'expected'),
+    [
+        ([], ['官服', '小米', '应用宝']),
+        ([GameAPP.tencent], ['应用宝', '官服', '小米']),
+        ([GameAPP.tencent, GameAPP.xiaomi], ['小米', '应用宝', '官服']),
+    ],
+)
+def test_list_channels_before_choice(
+    device: Mock,
+    capsys: pytest.CaptureFixture[str],
+    installed: list[GameAPP],
+    expected: list[str],
+) -> None:
+    device.installed.update(game.package_name for game in installed)
+    setup.main(['--list-channels', '--serial', ARGS[1]])
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split('（')[0] for line in lines] == expected
+    assert sum('已安装' in line for line in lines) == len(installed)
+    with pytest.raises(SystemExit) as error:
+        setup.main([*ARGS, '--install'])
+    assert error.value.code == 2
+    assert not Path('local.yaml').exists()
+
+
+def test_skip_installed_and_preserve_config(device: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    install = Mock()
+    monkeypatch.setattr(setup, 'install_game', install)
+    device.installed.add(GameAPP.xiaomi.package_name)
+    setup.main([*ARGS, '--channel', '小米'])
+    path = Path('local.yaml')
+    cfg = UserConfig.from_yaml(path)
+    assert cfg.account.game_app == GameAPP.xiaomi
+    assert cfg.emulator.serial == ARGS[1]
+    assert cfg.dock_full_mode == 0
+    assert cfg.daily_automation.auto_expedition
+    assert not cfg.daily_automation.auto_normal_fight
+    original = path.read_bytes() + b'# personal settings\n'
+    path.write_bytes(original)
+    setup.main([*ARGS, '--channel', '小米', '--install'])
+    with pytest.raises(SystemExit, match='目标设备不符'):
+        setup.main(['--serial', 'emulator-5554', '--emulator', '雷电', '--channel', '小米'])
+    with pytest.raises(SystemExit, match='渠道不符'):
+        setup.main([*ARGS, '--channel', '官服', '--install'])
+    install.assert_not_called()
+    assert path.read_bytes() == original
+
+
+def test_official_install_and_verify(device: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    package = GameAPP.official.package_name
+    url = 'https://cdn.moefantasy.com/unity/package/android/hm_android/v1.2.apk'
+    monkeypatch.setattr(setup.shutil, 'which', lambda _: '/bin/curl')
+    monkeypatch.setattr(setup, 'adb_path', lambda: '/bin/adb')
+    monkeypatch.setattr(setup.subprocess, 'check_output', lambda *_a, **_kw: f'href="?url={url}"')
+    monkeypatch.setattr(setup, 'get_manifest', lambda _: f'<manifest package="{package}"/>')
+    calls = []
+
+    def run(cmd: list[str], *, check: bool, timeout: int) -> None:
+        assert check
+        assert timeout > 0
+        calls.append(cmd)
+        if cmd[0] == '/bin/curl':
+            assert cmd[-1] == url
+            with zipfile.ZipFile(cmd[cmd.index('--output') + 1], 'w') as apk:
+                apk.writestr('AndroidManifest.xml', package.encode('utf-16le'))
+        else:
+            assert cmd[:-1] == ['/bin/adb', '-s', device.serial, 'install']
+            assert Path(cmd[-1]).is_file()
+            device.installed.add(package)
+
+    monkeypatch.setattr(setup.subprocess, 'run', run)
+    setup.main([*ARGS, '--channel', '官服', '--install'])
+    assert device.shell.call_args.args[0] == ['pm', 'path', package]
+    setup.main([*ARGS, '--channel', '官服', '--install'])
+    assert len(calls) == 2
+    assert not Path(calls[-1][-1]).exists()
+    device.app_start.assert_not_called()
+
+
+def test_channel_apk_must_match_and_verify(device: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = Path('渠道 安装.apk')
+    manifest = (
+        f'<manifest package="{GameAPP.tencent.package_name}">'
+        f'<activity name="{GameAPP.xiaomi.package_name}.Common"/></manifest>'
+    )
+    monkeypatch.setattr(setup, 'get_manifest', lambda _: manifest)
+    with zipfile.ZipFile(path, 'w') as apk:
+        apk.writestr('AndroidManifest.xml', GameAPP.tencent.package_name)
+    run = Mock()
+    monkeypatch.setattr(setup, 'adb_path', lambda: '/bin/adb')
+    monkeypatch.setattr(setup.subprocess, 'run', run)
+    with pytest.raises(SystemExit, match='渠道不符'):
+        setup.main([*ARGS, '--channel', '小米', '--install', '--apk', str(path)])
+    run.assert_not_called()
+    with pytest.raises(SystemExit, match='安装后未检测'):
+        setup.main([*ARGS, '--channel', '应用宝', '--install', '--apk', str(path)])
+    run.assert_called_once()
+    assert device.shell.called
+    assert path.exists()
+    assert not Path('local.yaml').exists()
+
+
+def test_no_target_no_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = Mock()
+    monkeypatch.setattr(setup, 'adb', client)
+    with pytest.raises(SystemExit):
+        setup.main(['--serial', '', '--emulator', 'MuMu', '--install'])
+    client.device.assert_not_called()
+
+
+def test_invalid_manifest(tmp_path: Path) -> None:
+    path = tmp_path / 'invalid.apk'
+    with zipfile.ZipFile(path, 'w') as apk:
+        apk.writestr('other', 'no manifest')
+    with pytest.raises(SystemExit, match='无法读取'):
+        setup.check_apk(path, GameAPP.official)
+
+
+def test_no_install_for_implicit_channel(device: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    device.installed.add(GameAPP.xiaomi.package_name)
+    install = Mock()
+    monkeypatch.setattr(setup, 'install_game', install)
+    Path('local.yaml').write_text(
+        'emulator: {type: MuMu, serial: "127.0.0.1:5555", path: /example}\n',
+        encoding='utf-8',
+    )
+    with pytest.raises(SystemExit) as error:
+        setup.main([*ARGS, '--install'])
+    assert error.value.code == 2
+    install.assert_not_called()
+
+
+def test_invalid_setup_before_device_access(device: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(OSType, 'auto', lambda: OSType.linux)
+    with pytest.raises(SystemExit, match='--emulator-path'):
+        setup.main([*ARGS[:4], '--channel', '官服', '--install'])
+    with pytest.raises(SystemExit, match='配置路径'):
+        setup.main([*ARGS, '--config', 'missing/local.yaml', '--channel', '官服', '--install'])
+    device.get_state.assert_not_called()

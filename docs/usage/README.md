@@ -1,6 +1,6 @@
 # AutoWSGR 用户文档
 
-第一次使用请看 [快速入门](usage_quickstart.md)，先用收取远征确认模拟器连接正常。
+第一次使用可以[让 Agent 一键配置](usage_quickstart.md#让-agent-一键配置)，也可以[手动安装](usage_quickstart.md#准备环境)。
 项目仅供学习交流，禁止代练、售卖脚本等商业用途，详见 [许可证](../../LICENSE)。
 
 | 我要做什么 | 从这里开始 |
