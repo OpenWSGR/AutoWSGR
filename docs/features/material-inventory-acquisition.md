@@ -481,7 +481,7 @@ class MaterialInventorySnapshot:
 
 ### 禁止高成本 OCR 策略
 
-- 禁止逐卡重复初始化 EasyOCR/Torch；
+- 复用上下文中的 OCR 引擎，避免逐卡重复初始化；
 - 禁止同一舰名栏多倍率轮询；
 - 禁止无限 OCR 重试；
 - 禁止针对每张卡搜索不同阈值或裁切参数；

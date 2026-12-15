@@ -157,7 +157,7 @@ class FleetDetectMixin(BaseBattlePreparation):
         y2 = int(_NAME_STRIP_Y2 * h)
         strip = screen[y1:y2, :]
 
-        ocr = self._preferred_ocr
+        ocr = self._ocr
         if ocr is None:
             raise RuntimeError('识别舰队需要 OCR 引擎')
         results = sorted(
@@ -245,7 +245,7 @@ class FleetDetectMixin(BaseBattlePreparation):
         expected_pool: Sequence[str] | None = None,
     ) -> dict[int, str | None]:
         """只裁切并识别指定槽位的舰名。"""
-        ocr = self._preferred_ocr
+        ocr = self._ocr
         target_slots = sorted(set(slots))
         names: dict[int, str | None] = dict.fromkeys(target_slots)
         if ocr is None:

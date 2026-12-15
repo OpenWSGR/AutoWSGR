@@ -16,10 +16,10 @@ from autowsgr.constants import SHIPNAMES
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import ShipType
 from autowsgr.vision import apply_ship_patches, get_api_dll
-from autowsgr.vision.ocr import EasyOCREngine, OCRResult, _fuzzy_match
+from autowsgr.vision.ocr import OCRResult, _fuzzy_match
 from autowsgr.vision.ocr_rules import (
     LEVEL_DIGIT_CONFUSABLES,
-    EasyOCRProfile,
+    LEVEL_OCR_ALLOWLIST,
     is_valid_ship_level,
     normalize_level_digits,
 )
@@ -324,7 +324,6 @@ def _probe_level_near_name(
         return None
 
     noisy_level_hits = 0
-    use_otsu = isinstance(ocr, EasyOCREngine)
 
     for scale in _SHIP_LEVEL_OCR_SCALES:
         enlarged_source = cv2.resize(
@@ -342,21 +341,7 @@ def _probe_level_near_name(
         if enlarged.size == 0:
             continue
 
-        prepared = enlarged
-        if use_otsu:
-            gray = cv2.cvtColor(enlarged, cv2.COLOR_RGB2GRAY)
-            binary = cv2.threshold(
-                gray,
-                0,
-                255,
-                cv2.THRESH_BINARY + cv2.THRESH_OTSU,
-            )[1]
-            prepared = cv2.cvtColor(binary, cv2.COLOR_GRAY2RGB)
-
-        results = ocr.recognize_line(
-            prepared,
-            easyocr_profile=EasyOCRProfile.SHIP_POOL_LEVEL,
-        )
+        results = ocr.recognize_line(enlarged, allowlist=LEVEL_OCR_ALLOWLIST)
         parsed_levels: list[int] = []
         split_level_hits: list[int] = []
         for result in results:

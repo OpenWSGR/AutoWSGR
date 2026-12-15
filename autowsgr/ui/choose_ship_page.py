@@ -31,7 +31,7 @@ from autowsgr.vision import (
     PixelSignature,
 )
 from autowsgr.vision.ocr import _fuzzy_match
-from autowsgr.vision.ocr_rules import EasyOCRProfile
+from autowsgr.vision.ocr_rules import SHIP_TYPE_OCR_ALLOWLIST
 
 from .utils import wait_for_page, wait_leave_page
 from .utils.ship_list import (
@@ -146,12 +146,6 @@ class ChooseShipPage:
     def __init__(self, ctx: GameContext) -> None:
         self._ctx = ctx
         self._ctrl = ctx.ctrl
-        self._ship_ocr = getattr(ctx, 'ship_ocr', None)
-
-    @property
-    def _preferred_ocr(self) -> OCREngine | None:
-        """返回选船识别优先使用的 OCR 引擎 (增强识别开启时用 FastOCR)。"""
-        return self._ship_ocr or self._ctx.ocr
 
     def _detect_hit_ship_type(
         self,
@@ -432,8 +426,7 @@ class ChooseShipPage:
         str | None
             匹配并点击成功时返回舰船名；失败返回 ``None``。
         """
-        assert self._ctx.ocr is not None
-        ocr = self._preferred_ocr
+        ocr = self._ctx.ocr
         assert ocr is not None
         use_level_filter = min_level is not None or max_level is not None
         use_card_constraints = ship_type is not None or use_level_filter
@@ -551,7 +544,7 @@ class ChooseShipPage:
         row_key: float,
     ) -> ShipType | None:
         """根据舰名中心和所在横带，裁剪单张卡片的舰种区域。"""
-        ocr = self._preferred_ocr
+        ocr = self._ctx.ocr
         assert ocr is not None
 
         h, w = screen.shape[:2]
@@ -588,7 +581,7 @@ class ChooseShipPage:
             detected_types: set[ShipType] = set()
             results = ocr.recognize_line(
                 enlarged,
-                easyocr_profile=EasyOCRProfile.SHIP_POOL_TYPE,
+                allowlist=SHIP_TYPE_OCR_ALLOWLIST,
             )
             for result in results:
                 text = str(getattr(result, 'text', '')).strip()

@@ -15,12 +15,12 @@ description: 从零配置 AutoWSGR，安装或复用 uv、Python、AutoWSGR 和�
 
 `--inexact` 会保留旧版 Native 引入的 `opencv-python`。在项目专用虚拟环境中用 `uv pip list` 核对 OpenCV 发行包。若仍有 `opencv-python`，先运行 `uv pip uninstall opencv-python`，再运行 `uv sync --locked --inexact --reinstall-package opencv-python-headless` 恢复共用的 `cv2` 文件。若只剩 headless 但下方图像检查失败，也要重装 headless 后复验。共享环境请改用独立环境。
 
-用项目解释器验证安装和启动入口。默认配置执行下面的 EasyOCR 模型预取。用户选择 `ocr.engine: fastocr` 时，跳过预取，改用 `uv run --locked python -c "from autowsgr.vision import OCREngine; OCREngine.create(engine='fastocr')"` 验证内置模型。
+用项目解释器验证安装、启动入口和内置 FastOCR 模型。模型随包提供，无需联网下载。
 
 ```sh
 uv run --locked python -c "from importlib.metadata import version; import cv2, numpy as np; from autowsgr.vision import ApiDll; assert ApiDll().recognize_enemy([cv2.resize(np.zeros((32, 64), dtype=np.uint8), (32, 16))]) == 'NO'; print(version('autowsgr'))"
 uv run --locked python examples/auto_daily.py --help
-uv run --locked python -c "from autowsgr.vision.easyocr_models_checker import ensure_models; ensure_models()"
+uv run --locked python -c "from autowsgr.vision import OCREngine; print(type(OCREngine.create()).__name__)"
 ```
 
 ## 2. 让用户选择模拟器

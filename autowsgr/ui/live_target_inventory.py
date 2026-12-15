@@ -380,7 +380,7 @@ class CetusTargetCardReader:
                                 vals.append(None)
             card_values.append(vals)
 
-        # Batch OCR invocation: runs 1 GPU kernel for all crops at once
+        # 批量接口保留槽位顺序，FastOCR 在 CPU 上逐个识别。
         if unresolved_slots and self.ocr is not None:
             batch_images = [slot[2] for slot in unresolved_slots]
             ocr_results = self.ocr.recognize_batch(batch_images, allowlist='0123456789')

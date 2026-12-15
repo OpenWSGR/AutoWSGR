@@ -1,4 +1,4 @@
-"""FastOCR 在进入原生库前检查模型，异常交给启动器回退。"""
+"""FastOCR 在进入原生库前检查模型，异常时停止启动。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def test_bundled_models_match_without_subprocess(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.parametrize('name', ['det.onnx', 'rec.onnx', 'keys.txt'])
-def test_damaged_bundled_model_falls_back_before_native_load(
+def test_damaged_bundled_model_stops_before_native_load(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     directory = shutil.copytree(FastOCREngine._BUNDLED_MODEL_DIR, tmp_path / 'models')
@@ -38,21 +38,14 @@ def test_damaged_bundled_model_falls_back_before_native_load(
         f.write(bytes([first[0] ^ 1]))
     monkeypatch.setattr(FastOCREngine, '_BUNDLED_MODEL_DIR', directory)
     monkeypatch.delenv(FastOCREngine._MODEL_DIR_ENV, raising=False)
-    monkeypatch.setattr(OCREngine, '_instances', {})
+    monkeypatch.setattr(OCREngine, '_instance', None)
     launcher = Launcher()
     launcher.set_config(MagicMock(ocr=OCRConfig()))
     launcher._ctrl = MagicMock()
-    launcher._ocr = MagicMock()
-
-    with patch.object(subprocess, 'run') as run, patch('autowsgr.scheduler.launcher._log') as log:
-        ctx = launcher.build_context()
-
+    with patch.object(subprocess, 'run') as run, pytest.raises(RuntimeError, match=name):
+        launcher.build_context()
     run.assert_not_called()
-    assert ctx.ship_ocr is None
-    assert ctx.ocr is launcher._ocr
-    assert not OCREngine._instances
-    log.warning.assert_called_once()
-    assert name in str(log.warning.call_args)
+    assert OCREngine._instance is None
 
 
 def test_missing_file_is_reported_before_probe(tmp_path: Path) -> None:
@@ -106,10 +99,9 @@ def test_probe_exercises_detection_and_line_recognition(tmp_path: Path) -> None:
 def test_fastocr_shares_one_cpu_model_across_callers(monkeypatch: pytest.MonkeyPatch) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
-    monkeypatch.setattr(OCREngine, '_instances', {})
+    monkeypatch.setattr(OCREngine, '_instance', None)
     with patch('autowsgr.vision.ocr.FastOCREngine') as engine, ThreadPoolExecutor(4) as pool:
-        results = list(
-            pool.map(lambda gpu: OCREngine.create('fastocr', gpu=gpu), [True, False] * 4)
-        )
+        futures = [pool.submit(OCREngine.create) for _ in range(8)]
+        results = [future.result() for future in futures]
     engine.assert_called_once_with()
     assert all(item is results[0] for item in results)

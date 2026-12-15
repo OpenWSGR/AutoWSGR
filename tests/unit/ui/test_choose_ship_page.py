@@ -12,7 +12,7 @@ from autowsgr.ui.choose_ship_page import ChooseShipPage
 from autowsgr.ui.utils.ship_list import LevelOCRRetryNeededError
 from autowsgr.vision import OCRResult
 from autowsgr.vision.ocr import set_ship_name_match_confidence
-from autowsgr.vision.ocr_rules import EasyOCRProfile, set_user_ship_name_aliases
+from autowsgr.vision.ocr_rules import SHIP_TYPE_OCR_ALLOWLIST, set_user_ship_name_aliases
 
 
 if TYPE_CHECKING:
@@ -76,7 +76,7 @@ class TestShipTypeProbeRoutes:
         assert ocr.recognize_line.call_count == 1
         assert ocr.recognize_line.call_args.args[0].shape == (49, 98, 3)
         assert ocr.recognize_line.call_args.kwargs == {
-            'easyocr_profile': EasyOCRProfile.SHIP_POOL_TYPE,
+            'allowlist': SHIP_TYPE_OCR_ALLOWLIST,
         }
 
     def test_uses_single_card_roi_at_720p(self):

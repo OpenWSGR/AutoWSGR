@@ -30,9 +30,9 @@ from pathlib import Path
 
 from autowsgr.context import GameContext
 from autowsgr.emulator import AndroidController, ScrcpyController
-from autowsgr.infra import ConfigManager, UserConfig, resolve_ocr_gpu_enabled
+from autowsgr.infra import ConfigManager, UserConfig
 from autowsgr.infra.logger import get_logger, setup_logger
-from autowsgr.vision import EasyOCREngine, OCREngine
+from autowsgr.vision import OCREngine
 
 
 _log = get_logger('scheduler')
@@ -140,14 +140,8 @@ class Launcher:
     def create_ocr(self) -> OCREngine:
         """根据配置创建通用 OCR 引擎。"""
         cfg = self.config
-        _log.info('[Launcher] 创建通用 OCR 引擎: {}', cfg.ocr.engine)
-        self._ocr = (
-            OCREngine.create(engine='fastocr', gpu=False)
-            if cfg.ocr.engine == 'fastocr'
-            else EasyOCREngine.create(
-                gpu=resolve_ocr_gpu_enabled(cfg.ocr.gpu), mirror=cfg.ocr.mirror
-            )
-        )
+        _log.info('[Launcher] 初始化 FastOCR (PP-OCRv6-small, CPU)')
+        self._ocr = OCREngine.create()
         # 同步船池感知匹配置信度到 ocr 模块
         from autowsgr.vision.ocr import set_ship_name_match_confidence
         from autowsgr.vision.ocr_rules import (
@@ -168,21 +162,6 @@ class Launcher:
         if loaded_aliases:
             _log.info('[Launcher] OCR用户舰名别名加载（有效别名：{}）', loaded_aliases)
         return self._ocr
-
-    def create_ship_ocr(self) -> OCREngine | None:
-        """默认启用增强识别。关闭或初始化失败时沿用通用 OCR。"""
-        cfg = self.config
-        if not cfg.ocr.enhanced_ship_ocr:
-            _log.info('[Launcher] 增强船只识别 OCR 未开启，船只识别节点沿用通用引擎')
-            return None
-        if cfg.ocr.engine == 'fastocr':
-            return self._ocr or self.create_ocr()
-        _log.info('[Launcher] 创建增强船只识别 OCR 引擎: FastOCR (PP-OCRv6-small)')
-        try:
-            return OCREngine.create(engine='fastocr', gpu=False)
-        except Exception as exc:
-            _log.warning('[Launcher] FastOCR 初始化失败（{!r}），本次船只识别回退到 EasyOCR', exc)
-            return None
 
     # ── 构造 GameContext ──
 
@@ -205,13 +184,6 @@ class Launcher:
             ctrl=self.ctrl,
             config=self.config,
             ocr=self._ocr,
-            ship_ocr=self.create_ship_ocr(),
-        )
-        ship_engine = 'fastocr' if ctx.ship_ocr is not None else self.config.ocr.engine
-        _log.info(
-            '[Launcher] OCR 加载完成: 通用引擎={}, 船只识别引擎={}',
-            self.config.ocr.engine,
-            ship_engine,
         )
         _log.info('[Launcher] GameContext 已构建')
         return ctx
@@ -247,7 +219,7 @@ class Launcher:
         try:
             ctx = self.build_context()
         except Exception:
-            # 显式选择的通用引擎不可用时终止启动，释放已建立的视频流。
+            # OCR 初始化失败时终止启动，释放已建立的视频流。
             ctrl.disconnect()
             self._ctrl = None
             raise

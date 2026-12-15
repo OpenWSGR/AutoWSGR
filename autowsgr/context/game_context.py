@@ -73,12 +73,6 @@ class GameContext:
 
     ocr: OCREngine | None = None
     """OCR 引擎实例 (章节/阵型识别等)。"""
-    ship_ocr: OCREngine | None = None
-    """增强船只识别 OCR 引擎 (FastOCR + PP-OCRv6-small, 可选)。
-
-    默认由启动器注入，显式关闭或初始化失败时为 ``None``。
-    舰名、等级和舰种优先使用它，不可用时与其他识别节点共用 ``ocr``。
-    """
 
     # ── 游戏运行时状态 ──
 

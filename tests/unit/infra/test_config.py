@@ -14,6 +14,7 @@ from autowsgr.infra import (
     IntensifyConfig,
     OCRConfig,
     UserConfig,
+    load_yaml,
 )
 from autowsgr.infra.config import LogConfig, resolve_ocr_gpu_enabled
 from autowsgr.types import (
@@ -50,9 +51,20 @@ class TestEmulatorConfig:
 
 
 class TestOCRConfig:
-    def test_unknown_engine_is_rejected(self):
-        with pytest.raises(ValueError, match='engine'):
-            OCRConfig.model_validate({'engine': 'typo'})
+    @pytest.mark.parametrize(
+        'filename',
+        [
+            'usersettings.yaml',
+            'examples/usersettings.full.yaml',
+            'examples/usersettings.minimal.yaml',
+        ],
+    )
+    def test_examples_only_include_supported_ocr_fields(
+        self, pytestconfig: pytest.Config, filename: str
+    ) -> None:
+        # 直接检查原始 YAML，引擎配置加载后会丢弃已淘汰的键。
+        settings = load_yaml(pytestconfig.rootpath / filename)
+        assert set(settings.get('ocr', {})) <= OCRConfig.model_fields.keys()
 
     def test_unused_backend_field_is_removed(self):
         assert not hasattr(OCRConfig(), 'backend')
@@ -145,22 +157,19 @@ class TestIntensifyConfig:
 
 
 class TestUserConfig:
-    @pytest.mark.parametrize(
-        ('ocr_yaml', 'expected'),
-        [
-            ('', True),
-            ('ocr: {gpu: false}', True),
-            ('ocr: {enhanced_ship_ocr: false}', False),
-        ],
-    )
-    def test_enhanced_ship_ocr_yaml_default(
-        self, tmp_yaml: Callable[[str, str], Path], ocr_yaml: str, expected: bool
-    ) -> None:
-        content = 'emulator: {serial: emulator-5554, path: /tmp/emulator}\n' + ocr_yaml
-        config = UserConfig.from_yaml(tmp_yaml('settings.yaml', content))
+    def test_retired_ocr_settings_are_ignored(self, tmp_yaml: Callable[[str, str], Path]) -> None:
+        content = (
+            'emulator: {serial: offline, path: offline}\n'
+            'ocr: {engine: easyocr, mirror: github, enhanced_ship_ocr: false, gpu: true, '
+            'ship_name_match_confidence: 0.78}'
+        )
+        path = tmp_yaml('settings.yaml', content)
+        original = path.read_bytes()
+        config = UserConfig.from_yaml(path)
 
-        assert config.ocr.engine == 'easyocr'
-        assert config.ocr.enhanced_ship_ocr is expected
+        assert path.read_bytes() == original
+        assert config.ocr == OCRConfig(gpu=True, ship_name_match_confidence=0.78)
+        assert not {'engine', 'mirror', 'enhanced_ship_ocr'} & config.ocr.model_dump().keys()
 
     def test_unused_bathroom_feature_count_is_removed(self):
         config = UserConfig(

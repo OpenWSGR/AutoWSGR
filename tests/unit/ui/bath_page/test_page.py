@@ -10,7 +10,6 @@ from autowsgr.ui.utils import NavigationError
 
 def test_repair_cards_use_the_configured_general_ocr():
     ctx = MagicMock()
-    ctx.config.ocr.engine = 'fastocr'
     page = BathPage(ctx)
     with (
         patch('autowsgr.vision.OCREngine.create') as create,
@@ -21,7 +20,7 @@ def test_repair_cards_use_the_configured_general_ocr():
         recognize.assert_called_once_with(ctx.ctrl.screenshot.return_value, ctx.ocr)
         ctx.ocr = None
         page.recognize_repair_ships()
-        create.assert_called_once_with(engine='fastocr')
+        create.assert_called_once_with()
         recognize.assert_called_with(ctx.ctrl.screenshot.return_value, create.return_value)
 
 

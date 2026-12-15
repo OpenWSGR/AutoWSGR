@@ -25,7 +25,6 @@ from autowsgr.types import (
     DockFullAction,
     EmulatorType,
     GameAPP,
-    OcrMirror,
     OSType,
     RepairMode,
     ShipType,
@@ -90,7 +89,7 @@ class AccountConfig(BaseModel):
 
 
 def resolve_ocr_gpu_enabled(configured: bool) -> bool:
-    """Apply the process OCR GPU override to one configured GPU preference."""
+    """解析 WSG-NCC 舰卡识别的 GPU 设置，兼容原有环境变量。"""
     override = os.getenv('AUTOWSGR_OCR_GPU_MODE', '').lower()
     if override == 'cuda':
         return True
@@ -100,19 +99,12 @@ def resolve_ocr_gpu_enabled(configured: bool) -> bool:
 
 
 class OCRConfig(BaseModel):
-    """OCR 引擎配置。"""
+    """OCR 配置。旧版引擎选项只在读取时忽略，不改写用户的 YAML。"""
 
-    model_config = {'frozen': True}
+    model_config = {'frozen': True, 'extra': 'ignore'}
 
-    engine: Literal['easyocr', 'fastocr'] = 'easyocr'
-    """通用 OCR 引擎。FastOCR 使用内置 PP-OCRv6-small 和 CPU。"""
     gpu: bool = False
-    """EasyOCR 和独立的 WSG-NCC 舰卡识别是否使用 GPU。FastOCR 始终使用 CPU。"""
-    mirror: OcrMirror = OcrMirror.modelscope
-    """EasyOCR 模型下载镜像源"""
-    enhanced_ship_ocr: bool = True
-    """默认使用 FastOCR (PP-OCRv6-small) 识别舰名、等级和舰种。
-    显式关闭或增强引擎初始化失败时沿用通用 OCR。"""
+    """仅控制独立的 WSG-NCC 舰卡识别。FastOCR 始终使用 CPU。"""
 
     # 舰名匹配
     ship_name_match_confidence: float = Field(

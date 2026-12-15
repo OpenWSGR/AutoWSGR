@@ -51,35 +51,21 @@ uv run --locked python examples/auto_daily.py --help
 
 ### 通用 OCR
 
-默认用 EasyOCR 读取任务、章节和阵型。要试用随包提供的 PP-OCRv6-small，在 `local.yaml`
-的同一个 `ocr` 段加入下列设置，保存后重启。
+任务、章节、舰船等文字识别共用内置 FastOCR（PP-OCRv6-small，CPU）。模型随包提供，
+首次使用会校验模型和字典，无需下载或单独配置。校验或初始化失败时启动会停止。
 
-```yaml
-ocr:
-  engine: fastocr
-```
-
-FastOCR 使用 CPU，不加载 EasyOCR 或 Torch，也不下载模型。`mirror` 和 EasyOCR 的 GPU
-设置对它无效。首次创建时校验模型，显式选择 FastOCR 后若初始化失败会停止启动。
-先检查是否设置了 `AUTOWSGR_FASTOCR_MODEL_DIR`，取消自定义路径后重试。
-将 `engine` 改回 `easyocr` 或删除该项并重启即可回退。
+已有 OCR 配置无需修改。加载时会忽略 `ocr.engine`、`ocr.mirror` 和 `ocr.enhanced_ship_ocr`，保留原文件。
+项目专用环境运行 `uv sync --locked` 可清理锁文件中已移除的依赖。旧模型缓存由用户自行保留或清理。
+`ocr.gpu` 和优先级更高的 `AUTOWSGR_OCR_GPU_MODE`（`cpu` 或 `cuda`）仅用于独立的 WSG-NCC 舰卡识别。
 
 在源码目录运行 `uv run --extra dev --frozen python -m tools.benchmark_ocr` 可离线复测
-3 张截图的 18 个标注区域。加 `--compare` 可对照已缓存模型的 EasyOCR。
-默认重复 3 轮，分别报告单行识别和带检测识别的完全匹配次数、P50 和 P95 耗时，不含模型预热。
-
-### 可选的 OCR 加速
-
-EasyOCR 默认在 CPU 上运行。使用 NVIDIA 显卡时，先运行 `uv run python -c "import torch; print(torch.cuda.is_available())"`。
-输出 `True` 后，在下面的 `local.yaml` 顶层加上 `ocr: {gpu: true}`。若输出 `False`，可继续使用 CPU，
-或参考 [PyTorch 安装指南](https://pytorch.org/get-started/locally/) 核对驱动、当前虚拟环境和 PyTorch 版本。
-已设置的环境变量 `AUTOWSGR_OCR_GPU_MODE`（`cpu` 或 `cuda`）优先于配置文件。
+3 张截图的 18 个标注区域。默认重复 3 轮，分别报告单行识别和带检测识别的完全匹配次数、
+P50 和 P95 耗时，不含模型预热。
 
 ### 舰船识别
 
-准备页和选船页默认启用 `ocr.enhanced_ship_ocr`，优先用 FastOCR 识别舰名、等级和舰种。
-通用引擎为 EasyOCR 时，增强识别初始化失败会记录原因并沿用 EasyOCR。
-关闭增强识别后舰船使用通用引擎。若已选 `engine: fastocr`，两种设置都复用同一个 FastOCR 实例。
+舰船识别和通用识别使用同一个 OCR 实例。原有的[舰名纠错和别名](#舰名纠错和别名)及
+`ocr.ship_name_match_confidence` 继续生效。
 
 ## 第一次运行
 
@@ -157,7 +143,8 @@ uv run python tools/migrate_config.py --usersettings old/usersettings.yaml --pla
 | 找不到文件或出现 WinError 2 | 核对报错中的路径、当前目录和文件扩展名，排除 `local.yaml.txt`。若缺少可执行文件，检查安装位置和系统隔离记录。 |
 | 连错设备或连接失败 | 检查 ADB 调试和[实例端口](#连接模拟器)。若自动查找模拟器失败，可在 `emulator.path` 指定安装路径。 |
 | 配置没有生效 | 日常脚本未传 `--config` 时依次查找 `user_settings.yaml`、`usersettings.yaml`。其他示例可能直接写死文件名，见 [任务与策略](tasks.md)。 |
-| 包或模型下载失败 | 用 `uv sync -v` 定位失败的依赖。若启动时卡在 EasyOCR 模型下载，可在同一 `ocr` 段将 `mirror` 从默认的 `modelscope` 改为 `github`、`tencent` 或 `origin`（由 EasyOCR 下载）。 |
+| 包下载失败 | 用 `uv sync -v` 定位失败的依赖。 |
+| FastOCR 启动失败 | 取消自定义的 `AUTOWSGR_FASTOCR_MODEL_DIR` 后重试。若内置文件校验失败，检查源码或重新安装同版包。需要旧引擎时，请切回兼容版本并按该版本的锁文件同步环境。 |
 | WinError 127 或 OMP Error #15 | 用 `uv run python --version` 确认环境。曾混装 OCR 或数值库时，在全新源码目录执行 `uv sync --python 3.12` 复测。避免手删 DLL 或强制忽略冲突。 |
 | 找不到 `autowsgr.fight.event` 模块 | 旧活动脚本依赖日期类，改用同版 [event_fight.py](../../examples/event_fight.py) 和[活动计划](tasks.md#出击计划)。 |
 | 舰名识别错误 | 检查画面比例、遮挡和游戏内改名。尽量让舰名完整显示，避免滚动。仍然出错时可[配置舰名纠错和别名](#舰名纠错和别名)。 |

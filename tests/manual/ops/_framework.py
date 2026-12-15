@@ -36,7 +36,6 @@ def launch_for_test(
         launcher.set_config(ctx.config)
         if with_ocr:
             ctx.ocr = launcher.create_ocr()
-            ctx.ship_ocr = launcher.create_ship_ocr()
         launcher.ensure_ready(ctx)
         yield ctx
 

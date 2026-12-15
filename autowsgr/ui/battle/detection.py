@@ -16,12 +16,12 @@ from autowsgr.infra.logger import get_logger
 from autowsgr.types import ShipDamageState, ShipType
 from autowsgr.ui.battle.base import BaseBattlePreparation
 from autowsgr.ui.utils.ship_list import extract_ship_type_from_text
-from autowsgr.vision import FastOCREngine, PixelChecker
+from autowsgr.vision import PixelChecker
 from autowsgr.vision.ocr_rules import (
     LEVEL_NOISY_PATTERN,
+    LEVEL_OCR_ALLOWLIST,
     LEVEL_PATTERN,
     LEVEL_SHORT_PATTERN,
-    EasyOCRProfile,
     is_valid_ship_level,
     normalize_level_digits,
 )
@@ -153,7 +153,7 @@ class DetectionMixin(BaseBattlePreparation):
         """
         requested_slots = list(range(6)) if slots is None else sorted(set(slots))
         levels: dict[int, int | None] = dict.fromkeys(requested_slots)
-        ocr = self._preferred_ocr
+        ocr = self._ocr
         if ocr is None:
             _log.warning('[UI] 未提供 OCR 引擎，无法识别舰船等级')
             return levels
@@ -172,28 +172,7 @@ class DetectionMixin(BaseBattlePreparation):
                 continue
 
             prepared = PixelChecker.crop(screen, *crop_region)
-            if self._ship_ocr is None and not isinstance(ocr, FastOCREngine):
-                prepared = cv2.resize(
-                    prepared,
-                    None,
-                    fx=2,
-                    fy=2,
-                    interpolation=cv2.INTER_CUBIC,
-                )
-                gray = cv2.cvtColor(prepared, cv2.COLOR_RGB2GRAY)
-                _, binary = cv2.threshold(
-                    gray,
-                    0,
-                    255,
-                    cv2.THRESH_BINARY + cv2.THRESH_OTSU,
-                )
-                prepared = cv2.cvtColor(binary, cv2.COLOR_GRAY2RGB)
-
-            # 两种引擎统一使用等级字符集和同一套结果解析规则。
-            ocr_results = ocr.recognize_line(
-                prepared,
-                easyocr_profile=EasyOCRProfile.FLEET_SHIP_LEVEL,
-            )
+            ocr_results = ocr.recognize_line(prepared, allowlist=LEVEL_OCR_ALLOWLIST)
             level = self._best_level_from_results(ocr_results)
             levels[slot] = level
 
@@ -219,7 +198,7 @@ class DetectionMixin(BaseBattlePreparation):
         """
         requested_slots = list(range(6)) if slots is None else sorted(set(slots))
         ship_types: dict[int, ShipType | None] = dict.fromkeys(requested_slots)
-        ocr = self._preferred_ocr
+        ocr = self._ocr
         if ocr is None:
             _log.warning('[UI] 未提供 OCR 引擎，无法识别舰种')
             return ship_types

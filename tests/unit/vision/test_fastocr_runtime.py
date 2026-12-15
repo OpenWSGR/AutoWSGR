@@ -21,13 +21,13 @@ if TYPE_CHECKING:
 def test_general_fastocr_reads_a_real_screen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     config = tmp_path / 'offline.yaml'
     config.write_text(
-        'emulator: {serial: offline, path: offline}\nocr: {engine: fastocr}\n',
+        'emulator: {serial: offline, path: offline}\n',
         encoding='utf-8',
     )
     monkeypatch.setenv('AUTOWSGR_FASTOCR_USER_DIR', str(tmp_path))
     monkeypatch.delenv('AUTOWSGR_FASTOCR_MODEL_DIR', raising=False)
     monkeypatch.delenv('AUTOWSGR_FASTOCR_THRESHOLD', raising=False)
-    monkeypatch.setattr(OCREngine, '_instances', {})
+    monkeypatch.setattr(OCREngine, '_instance', None)
     with (
         patch('autowsgr.scheduler.launcher.setup_logger'),
         patch('autowsgr.scheduler.launcher.ScrcpyController') as controller,
@@ -36,7 +36,7 @@ def test_general_fastocr_reads_a_real_screen(tmp_path: Path, monkeypatch: pytest
         controller.return_value.start_app.assert_not_called()
         assert ctx.ctrl is controller.return_value
         assert isinstance(ctx.ocr, FastOCREngine)
-        assert ctx.ship_ocr is ctx.ocr
+        assert OCREngine.create() is ctx.ocr
 
     screen = read_rgb(FIXTURES / 'intensify-navigation/cetus-intensify-home-empty.png')
     tab = ROI(80 / 560, 4 / 315, 125 / 560, 25 / 315).crop(screen)

@@ -177,19 +177,6 @@ class EmulatorType(StrEnum):
         raise FileNotFoundError(f'没有找到 {self.value} 的安装路径')
 
 
-class OcrMirror(StrEnum):
-    """EasyOCR 模型下载镜像源。"""
-
-    origin = 'origin'
-    """EasyOCR 原生下载"""
-    github = 'github'
-    """GitHub releases"""
-    tencent = 'tencent'
-    """腾讯云 EdgeOne"""
-    modelscope = 'modelscope'
-    """ModelScope 镜像"""
-
-
 # ── 游戏概念 ──
 
 
