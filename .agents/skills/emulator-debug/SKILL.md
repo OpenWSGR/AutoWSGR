@@ -1,12 +1,16 @@
 ---
 name: emulator-debug
-description: 'Debug and fix emulator connection issues in AutoWSGR. Use when: ADB device not found, scrcpy connection timeout, ModuleNotFoundError for cv2/retry/adbutils, emulator serial mismatch, no first frame, screenshot timeout, emulator detection failure.'
+description: 'Troubleshoot AutoWSGR emulator detection, ADB and scrcpy connections, serial mismatches, missing dependencies, screenshot timeouts, and macOS AVD display, storage or startup issues.'
 argument-hint: 'Describe the error message or connection symptom'
 ---
 
 # Emulator Connection Debugging
 
 Diagnose and fix emulator connection problems in AutoWSGR's scrcpy-based device control pipeline.
+
+For Android Emulator on Apple silicon, start with the [AVD checklist](../autowsgr-setup/references/platforms.md#mac-上的-android-emulator).
+Compare the selected instance with the checklist before changing settings. Skip the Windows process
+and TCP checks for an `emulator-*` serial. Use `type: 其他` and the verified serial.
 
 ## Connection Pipeline Overview
 
@@ -79,10 +83,10 @@ emulator:
 
 | Error | Cause | Fix |
 |---|---|---|
-| `device 'emulator-5554' not found` | Config `type` mismatches actual emulator (e.g., 雷电 config but MuMu running) | Change `emulator.type` in usersettings.yaml |
+| `device 'emulator-5554' not found` | Instance offline or serial changed | Check `adb devices -l` and verify the intended instance before updating `emulator.serial` |
 | `device '127.0.0.1:16384' not found` | ADB server not connected to TCP device | Code auto-connects now; if still failing, manually `adb connect 127.0.0.1:16384` |
 | `ModuleNotFoundError: cv2` | opencv-python + opencv-python-headless conflict | `uv pip uninstall opencv-python` then `uv sync` (project uses headless) |
-| `ModuleNotFoundError: retry` | `retry2` not installed (provides `retry` module) | `uv sync` (retry2 is a transitive dep of adbutils) |
+| `ModuleNotFoundError: retry` | Missing files in `retry2`, which provides `adbutils` with the `retry` module | `uv sync --locked --inexact --reinstall-package retry2` |
 | `scrcpy video stream no first frame` | JAR not pushed, device too slow, or port conflict | Check `autowsgr/data/bin/scrcpy-server.jar` exists; increase screenshot_timeout |
 | `未发现已连接的 ADB 设备` | No emulator process running or ADB server down | Start emulator; run `adb start-server` |
 | `EmulatorConnectionError` after 3 retries | Persistent ADB issue | Kill all adb processes, restart emulator, then retry |
@@ -101,7 +105,7 @@ Serial-to-type matching patterns:
 
 | Pattern | Type |
 |---|---|
-| `emulator-\d+` | 雷电 |
+| `emulator-\d+` | Inferred as 雷电, also used by Google AVDs. Set the serial explicitly. |
 | `127.0.0.1:1638x-16xxx` | MuMu 12 |
 | `127.0.0.1:620xx` | MuMu (old) |
 | `127.0.0.1:555x-59xx` | 蓝叠 |

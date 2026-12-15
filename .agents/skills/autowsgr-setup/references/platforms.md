@@ -17,13 +17,56 @@
 | 平台 | 候选和安装来源 |
 | --- | --- |
 | Windows x64 | [雷电](https://www.ldmnq.com/) → [MuMu](https://mumu.163.com/download/) → [蓝叠 5](https://www.bluestacks.com/) |
-| Apple Silicon Mac | [MuMu](https://mumu.163.com/download/) → [蓝叠 Air](https://www.bluestacks.com/mac) |
+| Apple Silicon Mac | [Android Emulator](https://developer.android.com/studio/run/emulator)（[AVD 配置清单](#mac-上的-android-emulator)）→ [MuMu](https://mumu.163.com/download/) → [蓝叠 Air](https://www.bluestacks.com/mac) |
 
-只为选中且缺失的产品下载对应平台的官方安装包，核对发布者和系统签名，按安装界面完成安装，跳过可选捆绑。Mac 已有 Homebrew 时也可用 [`brew install --cask mumuplayer`](https://formulae.brew.sh/cask/mumuplayer)。首次启动等待安卓镜像装好，缺实例才新建。从模拟器管理器设置横屏 16:9（新实例建议 1280×720），保留已有兼容分辨率。只开本地 ADB，无需远程调试。虚拟化未开启时说明具体阻塞，交由本人处理固件或系统重启。
+只安装选中且缺失的产品，从官网下载并核对发布者和系统签名，跳过可选捆绑。新建实例用 16:9 横屏（建议 1280×720），保留已有兼容分辨率。只开本地 ADB。Windows 未开启虚拟化时，说明阻塞并交由用户处理固件或重启。
 
 - 雷电可用安装目录下的 `ldconsole.exe list2` 核对实例，从设置开启本地 ADB。
-- MuMu 用 [Windows 设备诊断](https://mumu.163.com/help/20240807/40912_1073151.html) 或 [Mac 工具菜单](https://mumu.163.com/mac/tutorials/connect-adb.html) 查实际端口。Mac 也可在应用包的 `Contents/MacOS` 下用 `./mumutool info all` 查看，`./mumutool open 编号` 打开已选实例。
+- MuMu 用 [Windows 设备诊断](https://mumu.163.com/help/20240807/40912_1073151.html) 或 [Mac 工具菜单](https://mumu.163.com/mac/tutorials/connect-adb.html) 查端口。Mac 可用 [`brew install --cask mumuplayer`](https://formulae.brew.sh/cask/mumuplayer) 安装，在应用包的 `Contents/MacOS` 下用 `./mumutool info all` 查看，`./mumutool open 编号` 打开已选实例。
 - 蓝叠从设置查看 Android 调试桥和端口，参见 [蓝叠 5 说明](https://support.bluestacks.com/hc/en-us/articles/23925869130381)。以当前版本实际提供的本地 ADB 为准。
+
+### Mac 上的 Android Emulator
+
+Apple 芯片 Mac 上，战舰少女 R 专用 AVD 选**普通手机（Phone）**。创建前按表设置，启动后和排障时按表核对。已有实例先只读检查，保留可用配置和数据。
+
+| 项目 | 新建推荐 | 验收与排障 |
+| --- | --- | --- |
+| 镜像 | Android 14（API 34），Google APIs，`arm64-v8a` | `config.ini` 中的 `tag.id=google_apis`，以及 `getprop ro.build.version.sdk`、`getprop ro.product.cpu.abi` |
+| [虚拟化](https://developer.android.com/studio/run/emulator-acceleration) | macOS 内置 Hypervisor.Framework | Mac 上的 `-accel-check` 应返回 `0` 和 `Hypervisor.Framework` |
+| CPU / 内存 | 4 核、3072 MB | `config.ini` 中的 `hw.cpu.ncore` 和 `hw.ramSize` |
+| 存储 | 16 GB 内部存储（Internal Storage） | 更新前用 `df -h /data` 查总量和余量，SD 卡容量不计入 |
+| 画面 | 1280×720 横屏、240 DPI | `wm size`、`wm density` 核对有效值，有 Override 时以它为准 |
+| 窗口 | 关闭 Freeform 和强制调整应用大小 | `settings get global enable_freeform_support` 和 `settings get global force_resizable_activities` 均不应为 `1` |
+| [图形](https://developer.android.com/studio/run/emulator-troubleshooting) | GPU 选 Hardware（`host`），专用实例关闭 Vulkan | `dumpsys SurfaceFlinger` 的 `GLES:` 行应显示 Apple GPU，另查下方实例参数 |
+
+#### 检查环境
+
+`--list-emulators` 只检测程序，Rosetta 下可能漏报。用 [Android Studio](https://developer.android.com/studio) 的 SDK Manager 补齐 Android Emulator 和 Platform-Tools，再从终端检查虚拟化和已有实例。
+
+```sh
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+"$SDK/emulator/emulator" -accel-check
+"$SDK/emulator/emulator" -list-avds
+```
+
+#### 新建与启动
+
+1. 缺少合适实例时，在 [Device Manager](https://developer.android.com/studio/run/managing-avds) 自定义手机硬件，按表设置分辨率，选 Landscape，在高级设置中分配内存和内部存储。
+2. 仅对已关机的游戏专用 AVD，用 **Show on Disk** 打开目录，备份 `config.ini`。确认 `hw.lcd.density=240`、`hw.gpu.enabled=yes`、`hw.gpu.mode=host`，设置 `hw.featureflags=-Vulkan`。保留其他标志，用逗号分隔。依赖 Vulkan 的应用可能受影响。
+
+用实际名称替换示例名。以下命令保留 OpenGL ES 硬件加速并[冷启动](https://developer.android.com/studio/run/emulator-commandline)，避免载入旧快照。实例已运行时跳过此步。
+
+```sh
+"$SDK/emulator/emulator" -avd AutoWSGR_API_34 -gpu host -feature -Vulkan -no-snapshot-load
+```
+
+#### 验收与排障
+
+另开终端，用 `adb devices -l` 查在线序列号，替换下列示例中的 `emulator-5554`。找不到 `adb` 时用 SDK 的 `platform-tools/adb`。
+
+- 用 `adb -s emulator-5554 emu avd name` 核对实例，`adb -s emulator-5554 emu avd path` 定位目录。登录闪退时先查 `hardware-qemu.ini` 中的 `host` 和 `-Vulkan`，只读不改。
+- 表中安卓命令通过 ADB 运行，例如 `adb -s emulator-5554 shell wm size`。竖屏或小窗先查画面和窗口两行。
+- 安装工具传 `--emulator 其他 --serial emulator-5554`。AVD 无需 `adb connect`，运行 AutoWSGR 前先启动实例。
 
 ## ADB 与游戏
 

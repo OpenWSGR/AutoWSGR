@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import zipfile
 from pathlib import Path
 from unittest.mock import Mock
@@ -39,7 +40,54 @@ def test_installed_first(
         return str(tmp_path / emulator.value)
 
     monkeypatch.setattr(EmulatorType, 'auto_emulator_path', find)
+    monkeypatch.setattr(setup.platform, 'machine', lambda: 'x86_64')
     assert [item.value for item, _ in setup.emulator_options(system)] == expected
+
+
+@pytest.mark.parametrize('sdk_installed', [True, False])
+def test_apple_silicon_prefers_installed_emulators_then_avd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sdk_installed: bool,
+) -> None:
+    monkeypatch.setattr(OSType, 'auto', lambda: OSType.macos)
+    monkeypatch.setattr(setup.platform, 'machine', lambda: 'arm64')
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.setenv('ANDROID_HOME', str(tmp_path / 'Custom SDK'))
+    monkeypatch.delenv('ANDROID_SDK_ROOT', raising=False)
+    monkeypatch.setattr(setup.shutil, 'which', lambda _: None)
+    monkeypatch.setattr(
+        EmulatorType, 'auto_emulator_path', lambda self, _: str(tmp_path / self.value)
+    )
+    (tmp_path / 'MuMu').mkdir()
+    binary = tmp_path / 'Custom SDK/emulator/emulator'
+    if sdk_installed:
+        binary.parent.mkdir(parents=True)
+        binary.touch(mode=0o755)
+    setup.main(['--list-emulators'])
+    lines = capsys.readouterr().out.splitlines()
+    avd = lines[0 if sdk_installed else 1]
+    assert 'Android Emulator' in avd
+    assert '--emulator 其他' in avd
+    assert (str(binary) if sdk_installed else '未检测到') in avd
+    assert lines[1 if sdk_installed else 0].startswith('MuMu')
+    assert lines[2].startswith('蓝叠')
+
+
+def test_sdk_default_location_and_path_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.delenv('ANDROID_HOME', raising=False)
+    monkeypatch.delenv('ANDROID_SDK_ROOT', raising=False)
+    fallback = tmp_path / 'bin/emulator'
+    monkeypatch.setattr(setup.shutil, 'which', lambda _: str(fallback))
+    binary = tmp_path / 'Library/Android/sdk/emulator/emulator'
+    assert setup._android_emulator_path() == fallback
+    binary.parent.mkdir(parents=True)
+    binary.touch(mode=0o755)
+    assert setup._android_emulator_path() == binary
 
 
 ARGS = ['--serial', '127.0.0.1:5555', '--emulator', 'MuMu', '--emulator-path', '/example']
@@ -89,6 +137,25 @@ def test_list_channels_before_choice(
         setup.main([*ARGS, '--install'])
     assert error.value.code == 2
     assert not Path('local.yaml').exists()
+
+
+def test_avd_serial_does_not_need_tcp_connect(
+    device: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # UserConfig 的 default_factory 已持有 OSType.auto，需模拟其读取的平台。
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    client = Mock()
+    client.device.return_value = device
+    monkeypatch.setattr(setup, 'adb', client)
+    device.serial = 'emulator-5556'
+    device.installed.add(GameAPP.official.package_name)
+    setup.main(['--serial', device.serial, '--emulator', '其他', '--channel', '官服'])
+    client.connect.assert_not_called()
+    client.device.assert_called_once_with(serial=device.serial)
+    cfg = UserConfig.from_yaml(Path('local.yaml'))
+    assert cfg.os_type == OSType.macos
+    assert cfg.emulator.type == EmulatorType.others
+    assert cfg.emulator.serial == device.serial
 
 
 def test_skip_installed_and_preserve_config(device: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
