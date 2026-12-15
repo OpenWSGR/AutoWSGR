@@ -13,7 +13,7 @@ body:
       label: Validations
       description: 在提交您的改进建议之前
       options:
-        - label: 我已经阅读了 [用户文档](https://docs-autowsgr.notion.site/) 并尝试自己解决问题，同时在社群中进行了讨论
+        - label: 我已经阅读了 [用户文档](https://github.com/OpenWSGR/AutoWSGR/tree/main/docs/usage) 并尝试自己解决问题，同时在社群中进行了讨论
           required: false
         - label: 我无法找到任何 [open issue](https://github.com/OpenWSGR/AutoWSGR/issues?q=is%3Aopen+is%3Aissue) 提出了相同的建议
           required: false

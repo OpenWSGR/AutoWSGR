@@ -11,7 +11,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: System :: Distributed Computing",
 ]
-urls.Documentation = "https://docs-autowsgr.notion.site"
+urls.Documentation = "https://github.com/OpenWSGR/AutoWSGR/tree/main/docs/usage"
 urls.Repository = "https://github.com/OpenWSGR/AutoWSGR"
 dependencies = [
     "rich",
@@ -39,6 +39,8 @@ dev = [
     "pytest-xdist",
     "requests>=2.32.5",
     "beautifulsoup4",
+    "apkinspector>=1.4,<2",
+    "defusedxml>=0.7.1",
 ]
 
 [build-system]

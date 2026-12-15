@@ -1,216 +1,125 @@
-# 快速入门指南
+# 快速入门与常见问题
 
-> AutoWSGR v2 新手引导 — 从安装到第一次自动出击。
+[用户文档](README.md) · [任务与策略](tasks.md)
 
----
+## 让 Agent 一键配置
 
-## 1. 环境要求
+把下面的指令发给能在本机执行命令的 Agent。即使它不会自动发现技能，也能按 [SKILL.md](../../.agents/skills/autowsgr-setup/SKILL.md) 操作。
 
-| 依赖 | 版本 | 说明 |
-|------|------|------|
-| Python | ≥ 3.10 | 推荐 3.11+ |
-| Android 模拟器 | 雷电 / MuMu / 蓝叠 | 需开启 ADB 调试 |
-| 屏幕分辨率 | 960x540 | 模拟器内分辨率，不是桌面分辨率 |
-| adb | 自带或手动安装 | 通常模拟器自带 |
+> 请使用本地 AutoWSGR 仓库，如果还没有就从 https://github.com/OpenWSGR/AutoWSGR 获取。阅读 `.agents/skills/autowsgr-setup/SKILL.md`，帮我配好环境和模拟器，装好战舰少女 R。登录我自己来。
 
----
+Agent 会检查并补齐 uv、Python、AutoWSGR 和依赖。你可以先选模拟器，再按原账号选择游戏渠道，两次都会优先列出已安装的选项。官服支持自动下载，小米或应用宝可能需要提供对应渠道的 APK。
 
-## 2. 安装
+安装核验完成后，请自行打开游戏、更新资源、登录并停在母港。默认新建的 `local.yaml` 已按下方示例配置，已有文件不会被覆盖。核对配置后可直接跳到 [第一次运行](#第一次运行) 末尾的命令。
 
-```bash
-# 从源码安装 (开发模式)
-git clone https://github.com/huan-yp/Auto-WSGR.git
-cd Auto-WSGR
-pip install -e ".[dev]"
+## 使用 Windows 图形界面
 
-# 或直接安装
-pip install autowsgr
+Windows 10/11 x64 用户可从独立项目的 [稳定版发布页](https://github.com/yltx/AutoWSGR-GUI/releases/latest) 下载 AutoWSGR-GUI 安装包。先启动模拟器并自行登录游戏。
+
+1. 在「设置」核对模拟器和 ADB 地址。默认 `managed` 模式首次需联网安装配套后端。若要复用兼容的本地环境，选 `external`，指定仓库目录和其中的 `.venv\Scripts\python.exe`。
+2. 在「计划」编辑并保存舰队与出征计划，回到「作战」加载计划、加入队列，核对次数后开始。版本兼容和升级步骤见 [GUI 说明](https://github.com/yltx/AutoWSGR-GUI#安装与运行)。
+
+## 准备环境
+
+1. 在 Windows 或 macOS 上安装安卓模拟器和战舰少女 R。建议将安卓画面设为横屏 16:9（如 1280×720），开启 ADB 调试，手动登录并停在游戏主界面。
+2. 安装 [Git](https://git-scm.com/downloads) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。本仓库支持 Python 3.12 和 3.13，下面由 uv 准备 3.12。
+3. 在 PowerShell 或终端中执行以下命令。后续命令都从仓库根目录（能看到 `pyproject.toml` 和 `examples`）运行。
+
+```sh
+git clone https://github.com/OpenWSGR/AutoWSGR.git
+cd AutoWSGR
+uv sync --python 3.12
+uv run python examples/auto_daily.py --help
 ```
 
----
+看到参数列表就说明脚本可以加载。这一步不会连接游戏。
 
-## 3. 配置文件
+### 连接模拟器
 
-创建 `user_settings.yaml`，最小配置：
+- Windows x64 可用雷电、MuMu 或蓝叠 5，Apple Silicon Mac 可用 MuMu 或蓝叠 Air。各平台的下载地址和端口查询方法见[模拟器设置](../../.agents/skills/autowsgr-setup/references/platforms.md#模拟器)。
+- 多开或使用非默认端口时，用 [ADB](https://developer.android.com/tools/releases/platform-tools) 执行 `adb connect 127.0.0.1:实际端口`，再用 `adb devices -l` 找到状态为 `device` 的目标实例。把对应序列号填入下方的 `emulator.serial`。
+- Windows 连接云手机时，把 `emulator.type` 设为 `云手机`，显式填写服务商提供的 ADB 序列号。设备需已在线并允许运行 scrcpy 服务，脚本不会代为开关机。
+- 在 WSL 下，模拟器仍在 Windows 运行，须同时填写可访问的 `emulator.serial` 和 `emulator.path`。当前不支持原生 Linux。
+
+### 可选的 OCR 加速
+
+默认使用 CPU。使用 NVIDIA 显卡时，先运行 `uv run python -c "import torch; print(torch.cuda.is_available())"`。
+输出 `True` 后，在下面的 `local.yaml` 顶层加上 `ocr: {gpu: true}`。若输出 `False`，可继续使用 CPU，
+或参考 [PyTorch 安装指南](https://pytorch.org/get-started/locally/) 核对驱动、当前虚拟环境和 PyTorch 版本。
+已设置的环境变量 `AUTOWSGR_OCR_GPU_MODE`（`cpu` 或 `cuda`）优先于配置文件。
+
+## 第一次运行
+
+在根目录新建 UTF-8 文本文件 `local.yaml`，粘贴以下内容。请勿提交个人配置。这个示例只开启远征收取，
+**收取后会重新派遣**。请先在游戏中安排好远征。
 
 ```yaml
-# 模拟器类型: 雷电 / MuMu / 蓝叠
-emulator_type: 雷电
-
-# 日志级别
-log_level: INFO
+emulator:
+  type: MuMu
+  # serial: "127.0.0.1:16384"
+account:
+  game_app: 官服
+dock_full_mode: 0
+daily_automation:
+  auto_expedition: true
+  auto_gain_bonus: false
+  auto_bath_repair: false
+  auto_battle: false
+  auto_exercise: false
+  auto_normal_fight: false
 ```
 
-完整配置项参见 `autowsgr/infra/config.py` 中的 `UserConfig` 类。
+- 把 `type` 改为实际模拟器，如 `雷电`、`蓝叠` 或 `MuMu`。多开时去掉 `serial` 前的注释符，填目标实例的 ADB 地址或设备名。`game_app` 可选 `官服`、`小米` 或 `应用宝`。
+- 用空格缩进，同级字段对齐，冒号后留空格。未写的字段使用默认值，**多个日常任务默认开启**。首次试跑请保留上面的关闭项。
+- `dock_full_mode: 0` 关闭常规战满仓自动处理。省略该项时旧字段 `dock_full_destroy` 默认开启，可能自动解装。出击前请锁好要保留的舰船。
 
----
-
-## 4. 核心概念
-
-### 4.1 分层架构
-
-```
-你的脚本
-    ↓ 调用
-ops (游戏操作层)       ← 你主要使用的 API
-    ↓ 组合
-combat (战斗引擎)      ← 状态机驱动的战斗流程
-    ↓ 使用
-ui (页面控制器)        ← 单页面内的操作
-    ↓ 依赖
-vision (视觉识别)      ← 像素/模板/OCR
-emulator (设备控制)    ← ADB 截图/点击
-infra (基础设施)       ← 配置/日志/异常
+```sh
+uv run python examples/auto_daily.py --config local.yaml
 ```
 
-### 4.2 关键类型
+查看终端日志，确认连接到了目标实例。默认每 600 秒检查一次远征。按一次 Ctrl+C 等当前任务结束，再按一次会强制退出。
 
-| 类型 | 用途 | 导入 |
-|------|------|------|
-| `AndroidController` | 设备控制（截图、点击、滑动） | `from autowsgr.emulator import ADBController` |
-| `CombatPlan` | 作战计划（阵型、夜战、节点决策） | `from autowsgr.combat.plan import CombatPlan` |
-| `CombatResult` | 战斗结果（状态标记、血量、历史） | `from autowsgr.combat.callbacks import CombatResult` |
+## 更新
 
----
+使用上述 Git 安装方式时，先停止脚本，备份个人配置和计划，再在仓库根目录执行以下命令。
 
-## 5. 第一个脚本 — Hello World
-
-```python
-"""连接模拟器并截图"""
-from autowsgr.emulator import ADBController
-
-# 连接设备 (自动检测串口)
-ctrl = ADBController(serial="127.0.0.1:5555")
-ctrl.connect()
-
-# 截图
-screen = ctrl.screenshot()
-print(f"截图尺寸: {screen.shape}")  # (540, 960, 3) RGB
-
-# 点击屏幕中心
-ctrl.click(0.5, 0.5)
-
-ctrl.disconnect()
+```sh
+git pull --ff-only
+uv sync
 ```
 
----
+更新后对照 [配置定义](../../autowsgr/infra/config.py) 检查改动。只升级 PyPI 包不会更新另行下载的示例。若只需安装发布版库，可在独立的 Python 3.12 或 3.13 虚拟环境中执行 `python -m pip install -U autowsgr`。
 
-## 6. 导航到任意页面
+若提示检测到 classic 旧版格式，先用 [迁移工具](../../tools/migrate_config.py) 预览。把路径改成实际文件和目录。省略某个输入参数时，工具会查找当前目录的 `usersettings.yaml` 或 `plans/`，请核对预览列出的输入。
 
-```python
-from autowsgr.emulator import ADBController
-from autowsgr.ops import goto_page, identify_current_page
-
-ctrl = ADBController(serial="127.0.0.1:5555")
-ctrl.connect()
-
-# 识别当前在哪个页面
-page = identify_current_page(ctrl)
-print(f"当前页面: {page}")
-
-# 导航到地图页面 (自动规划路径、处理弹窗)
-goto_page(ctrl, "地图页面")
-
-# 导航到建造页面
-goto_page(ctrl, "建造页面")
-
-# 回到主页面
-goto_page(ctrl, "主页面")
+```sh
+uv run python tools/migrate_config.py --usersettings old/usersettings.yaml --planroot old/plans --dry-run
 ```
 
-支持的页面名称:
+确认后去掉 `--dry-run` 再执行。新文件默认写到 `migrated_config/`，原文件不动。检查新配置的 `plan_root` 和模拟器地址，再用 `--config` 指向新配置。
 
-| 页面 | 名称 |
-|------|------|
-| 主页面 | `"主页面"` |
-| 地图页面 | `"地图页面"` |
-| 出征准备 | `"出征准备页面"` |
-| 后院 | `"后院页面"` |
-| 浴室 | `"浴室页面"` |
-| 食堂 | `"食堂页面"` |
-| 建造 | `"建造页面"` |
-| 强化 | `"强化页面"` |
-| 任务 | `"任务页面"` |
+## 常见问题
 
----
+排查版本时，在仓库根目录运行 `uv run python -c "from importlib.metadata import version; print(version('autowsgr'))"`。反馈问题前请隐去账号、密码和设备地址。
 
-## 7. 收取远征 & 任务奖励
+| 现象 | 优先检查 |
+| --- | --- |
+| 找不到文件或出现 WinError 2 | 核对报错中的路径、当前目录和文件扩展名，排除 `local.yaml.txt`。若缺少可执行文件，检查安装位置和系统隔离记录。 |
+| 连错设备或连接失败 | 检查 ADB 调试和[实例端口](#连接模拟器)。若自动查找模拟器失败，可在 `emulator.path` 指定安装路径。 |
+| 配置没有生效 | 日常脚本未传 `--config` 时依次查找 `user_settings.yaml`、`usersettings.yaml`。其他示例可能直接写死文件名，见 [任务与策略](tasks.md)。 |
+| 包或模型下载失败 | 用 `uv sync -v` 定位失败的依赖。若启动时卡在 EasyOCR 模型下载，可在同一 `ocr` 段将 `mirror` 从默认的 `modelscope` 改为 `github`、`tencent` 或 `origin`（由 EasyOCR 下载）。 |
+| WinError 127 或 OMP Error #15 | 用 `uv run python --version` 确认环境。曾混装 OCR 或数值库时，在全新源码目录执行 `uv sync --python 3.12` 复测。避免手删 DLL 或强制忽略冲突。 |
+| 找不到 `autowsgr.fight.event` 模块 | 旧活动脚本依赖日期类，改用同版 [event_fight.py](../../examples/event_fight.py) 和[活动计划](tasks.md#出击计划)。 |
+| 舰名识别错误 | 检查画面比例、遮挡和游戏内改名。尽量让舰名完整显示，避免滚动。仍然出错时可[配置舰名纠错和别名](#舰名纠错和别名)。 |
 
-```python
-from autowsgr.ops import collect_expedition, collect_rewards
+### 舰名纠错和别名
 
-# 收取远征 (自动重新派遣)
-collected = collect_expedition(ctrl)
+识别错字用 `ship_name_corrections`，游戏内主动改名用 `ship_name_aliases`。将需要的条目并入 `local.yaml` 的同一个 `ocr` 段。左边换成实际识别结果或自定义名，右边填标准舰名。无法匹配标准舰名的条目会被跳过。
 
-# 收取任务奖励
-rewarded = collect_rewards(ctrl)
+```yaml
+ocr:
+  ship_name_corrections:
+    鳟盹: 鳞鲀
+  ship_name_aliases:
+    U-47·狼群: U-47
 ```
-
----
-
-## 8. 执行一次战役
-
-```python
-from autowsgr.ops import CampaignConfig, run_campaign
-
-config = CampaignConfig(
-    map_index=3,          # 第 3 个战役 (驱逐)
-    difficulty="hard",     # 困难模式
-    fleet_id=1,           # 第 1 舰队
-    formation=2,          # 复纵阵
-    night=True,           # 进入夜战
-)
-
-results = run_campaign(ctrl, config)
-print(f"战役结果: {results[0].flag}")
-```
-
----
-
-## 9. 执行一次常规战
-
-```python
-from autowsgr.combat.plan import CombatPlan
-from autowsgr.ops import run_normal_fight
-
-# 从 YAML 加载作战计划
-plan = CombatPlan.from_yaml("plans/normal_fight/5-4.yaml")
-
-# 执行 5 次
-results = run_normal_fight(ctrl, plan, times=5)
-
-for i, r in enumerate(results):
-    print(f"第 {i+1} 次: {r.flag.value}")
-```
-
-关于作战计划的详细配置，见 [战斗系统使用指南](usage_combat.md)。
-
----
-
-## 10. 更多功能
-
-| 功能 | 文档 |
-|------|------|
-| 战斗系统详解 | [usage_combat.md](usage_combat.md) |
-| 日常操作指南 | [usage_daily_ops.md](usage_daily_ops.md) |
-| 决战模式指南 | [usage_decisive.md](usage_decisive.md) |
-| 功能总览与对比 | [feature_overview.md](feature_overview.md) |
-| UI 架构说明 | [ui_architecture.md](ui_architecture.md) |
-
----
-
-## 附录: 从 v1 迁移
-
-如果你之前使用 v1 (autowsgr_legacy)，主要改变：
-
-| v1 写法 | v2 写法 |
-|---------|---------|
-| `timer = start_script('settings.yaml')` | `ctrl = ADBController(serial=...)` + `ctrl.connect()` |
-| `timer.set_page("map_page")` | `goto_page(ctrl, "地图页面")` |
-| `BattlePlan(timer, '困难驱逐')` | `CampaignRunner(ctrl, config, matcher)` |
-| `NormalFightPlan(timer, '5-4.yaml')` | `NormalFightRunner(ctrl, plan, matcher)` |
-| `NormalExercisePlan(timer, ...)` | `ExerciseRunner(ctrl, config, matcher)` |
-| `DecisiveBattle(timer)` | `DecisiveController(ctrl, config)` |
-| `timer.go_main_page()` | `goto_page(ctrl, "主页面")` |
-
-核心变化：用 `ctrl` (AndroidController) 替代 `timer` (God Object)。
