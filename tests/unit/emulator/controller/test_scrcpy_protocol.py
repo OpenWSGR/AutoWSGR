@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import socket
 import struct
+import threading
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -101,7 +103,62 @@ def test_temporary_unavailability_keeps_partial_packet() -> None:
     video = MagicMock()
     video.recv.side_effect = [b'ab', BlockingIOError(), b'cd']
     with patch.object(scrcpy.time, 'sleep'):
-        assert scrcpy._recv_exact(video, 4) == b'abcd'
+        assert scrcpy._recv_exact(video.recv, 4) == b'abcd'
+
+
+@pytest.mark.parametrize('prefix', [b'part', _packet(0, b'frame')[:-2]], ids=['header', 'payload'])
+def test_disconnect_stops_partial_read_even_if_shutdown_does_not_wake_reader(prefix: bytes) -> None:
+    ctrl = ScrcpyController(serial='test')
+    rx, tx = socket.socketpair()
+    waiting = threading.Event()
+    with rx, tx:
+        rx.settimeout(600)
+        video = MagicMock(wraps=rx)
+        video.shutdown.side_effect = OSError('shutdown did not wake recv')
+        remaining = len(prefix)
+
+        def recv(size: int) -> bytes:
+            nonlocal remaining
+            if not remaining:
+                waiting.set()
+            chunk = rx.recv(size)
+            remaining -= len(chunk)
+            return chunk
+
+        video.recv.side_effect = recv
+        ctrl._video_socket = video
+        tx.sendall(prefix)
+        ctrl._start_decode_thread()
+        reader = ctrl._decode_thread
+        assert reader is not None
+        try:
+            assert waiting.wait(timeout=3)
+            assert reader.is_alive()
+        finally:
+            ctrl.disconnect()
+        assert not reader.is_alive()
+        video.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ('idle_timeout', 'error'),
+    [(600.0, TimeoutError()), (None, TimeoutError(errno.ETIMEDOUT, 'connection timed out'))],
+)
+def test_idle_and_transport_timeouts_still_retire_stream(
+    idle_timeout: float | None, error: TimeoutError
+) -> None:
+    ctrl = ScrcpyController(serial='test')
+    ctrl._alive = True
+    video = MagicMock()
+    video.gettimeout.return_value = idle_timeout
+    video.recv.side_effect = [error, b'']
+    ctrl._video_socket = video
+    with patch.object(scrcpy, 'time') as clock:
+        clock.monotonic.side_effect = [0.0, 600.0]
+        ctrl._stream_loop(ctrl._stream_id)
+    video.recv.assert_called_once_with(12)
+    assert not ctrl._alive
+    assert ctrl._frame_ready.is_set()
 
 
 def test_first_frame_and_resize_decode_without_next_packet_or_eof() -> None:
@@ -155,12 +212,22 @@ def test_fragmented_packets_refresh_config_and_prepend_it_only_to_key_frames() -
     ctrl = ScrcpyController(serial='test')
     ctrl._alive = True
     video = MagicMock()
-    video.recv.side_effect = lambda size: data.read(min(2, size))
+    video.gettimeout.return_value = 600
+    pauses = {2, 14}  # 分别在帧头和配置包中间触发一次短超时。
+
+    def recv(size: int) -> bytes:
+        if data.tell() in pauses:
+            pauses.remove(data.tell())
+            raise TimeoutError
+        return data.read(min(2, size))
+
+    video.recv.side_effect = recv
     ctrl._video_socket = video
     codec = MagicMock()
     codec.decode.return_value = []
     with patch.object(av, 'CodecContext', SimpleNamespace(create=lambda *_: codec)):
         ctrl._stream_loop(ctrl._stream_id)
+    assert not pauses
     assert [bytes(c.args[0]) for c in codec.decode.call_args_list] == [
         b'oldkey1',
         b'delta',
@@ -182,6 +249,7 @@ def test_reject_invalid_header_before_reading_payload(header: bytes) -> None:
     ctrl = ScrcpyController(serial='test')
     ctrl._alive = True
     video = MagicMock()
+    video.gettimeout.return_value = None
     video.recv.side_effect = [header, b'']
     ctrl._video_socket = video
     ctrl._stream_loop(ctrl._stream_id)
@@ -194,6 +262,7 @@ def test_truncation_or_decode_failure_retires_stream(raw: bytes) -> None:
     ctrl = ScrcpyController(serial='test')
     ctrl._alive = True
     video = MagicMock()
+    video.gettimeout.return_value = None
     video.recv.side_effect = BytesIO(raw).read
     ctrl._video_socket = video
     ctrl._stream_loop(ctrl._stream_id)
@@ -233,7 +302,8 @@ def test_failure_before_first_frame_wakes_waiter_and_closes_both_channels() -> N
         pytest.raises(EmulatorConnectionError, match='等待首帧时中断'),
     ):
         ctrl._open_video_channel()
-    video.settimeout.assert_called_with(None)
+    video.settimeout.assert_any_call(None)
+    video.settimeout.assert_called_with(scrcpy._VIDEO_READ_INTERVAL)
     control.recv.assert_not_called()
     video.close.assert_called_once()
     control.close.assert_called_once()
@@ -246,6 +316,7 @@ def test_retired_reader_cannot_mark_new_stream_as_dead_or_ready() -> None:
     ctrl = ScrcpyController(serial='test')
     ctrl._alive = True
     video = MagicMock()
+    video.gettimeout.return_value = None
     ctrl._video_socket = video
 
     def disconnect_old_socket(_size: int) -> bytes:
