@@ -111,6 +111,12 @@ daily:
 
 weekly:
   # ── 自动刷新 ──
+  - id: w_win_20
+    name: '大获全胜'
+    description: '舰队出征,获得20场战斗胜利(任意关卡)'
+    chain_parent: null
+    rewards: {oil: 300, ammo: 300, instant_repair: 1}
+
   - id: w_win_50
     name: '50场战斗胜利'
     description: '舰队出征,获得50次战斗胜利'

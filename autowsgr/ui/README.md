@@ -337,11 +337,24 @@ class FriendPage:
 
 ### MissionPage
 
+「全部」「主线」「日常」「周常」「限时」五种选中状态都可以直接识别为任务页，
+返回母港前无需切换到「全部」。任务页模板位于 `autowsgr/data/images/ui/mission.png`，
+更新时需验证每个标签选中时的截图。
+
+`recognize_missions` 使用通用 EasyOCR 读取可见任务，不滚动或领取奖励。
+`ocr.enhanced_ship_ocr` 只影响舰船识别。日常和周常分别用对应任务库校对名称，
+「全部」使用两者的合集。主线、限时、无法确定标签或没有唯一近似匹配时保留 OCR
+原文。进度取自标题同行的百分比，取值为 0–100，无法识别时为 -1。
+
 ```python
 class MissionPage:
     @staticmethod
-    def is_current_page(screen) -> bool: ...
+    def is_current_page(screen) -> PageMatch: ...
 
+    def switch_panel(self, panel: MissionPanel) -> None:
+        """切换任务标签。"""
+    def recognize_missions(self, screen) -> list[MissionInfo]:
+        """从上到下读取可见任务的名称、进度和可领取状态。"""
     def collect_rewards(self) -> bool:
         """收取任务奖励 (尝试一键领取 → 单个领取)，返回是否成功。"""
     def go_back(self) -> None:
