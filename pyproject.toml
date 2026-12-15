@@ -23,6 +23,9 @@ urls.Documentation = "https://github.com/OpenWSGR/AutoWSGR/tree/main/docs/usage"
 urls.Repository = "https://github.com/OpenWSGR/AutoWSGR"
 dependencies = [
     "opencv-python-headless",
+    "numpy",
+    "pillow",
+    "pyyaml",
     "loguru",
     "easyocr>=1.7.1",
     "maafw>=6,<6.1",
