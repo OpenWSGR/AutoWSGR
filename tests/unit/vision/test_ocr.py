@@ -70,7 +70,7 @@ def test_easyocr_batch_uses_one_api_call_with_bounded_internal_batch() -> None:
     images = [np.zeros((63, 352, 3), dtype=np.uint8) for _ in range(20)]
 
     raw = [(((0, 0),), f'name-{index}', 0.9) for index in range(20)]
-    with patch('autowsgr.vision.ocr.easyocr_get_text', return_value=raw) as get_text:
+    with patch('easyocr.recognition.get_text', return_value=raw) as get_text:
         results = engine.recognize_batch(images)
 
     assert [result[0].text for result in results] == [f'name-{index}' for index in range(20)]
@@ -90,7 +90,7 @@ class TestLevelOCREngines:
     def test_easyocr_disables_cpu_quantization(self):
         with (
             patch('autowsgr.vision.easyocr_models_checker.ensure_models'),
-            patch('autowsgr.vision.ocr.easyocr.Reader') as reader,
+            patch('easyocr.Reader') as reader,
         ):
             EasyOCREngine(gpu=False)
 
@@ -171,10 +171,25 @@ class TestLevelOCREngines:
         engine._threshold = 0.3
 
         assert engine.recognize(_dummy_image()) == []
+        tasker.clear_cache.assert_called_once_with()
         options.assert_called_once_with(
             only_rec=False,
             threshold=0.3,
         )
+
+    @pytest.mark.parametrize('succeeded', [True, False])
+    def test_fastocr_invalid_job_clears_history(self, succeeded: bool):
+        engine = FastOCREngine.__new__(FastOCREngine)
+        engine._tasker = MagicMock()
+        engine._recognition_type = MagicMock()
+        engine._ocr_options_type = MagicMock()
+        engine._threshold = 0.3
+        job = engine._tasker.post_recognition.return_value.wait.return_value
+        job.succeeded = succeeded
+        job.get.return_value = None
+        with pytest.raises(RuntimeError, match='FastOCR'):
+            engine.recognize(_dummy_image())
+        engine._tasker.clear_cache.assert_called_once_with()
 
     def test_fastocr_line_uses_profile_allowlist(self):
         raw_result = SimpleNamespace(

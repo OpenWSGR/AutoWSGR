@@ -49,20 +49,37 @@ uv run --locked python examples/auto_daily.py --help
 - Windows 连接云手机时，把 `emulator.type` 设为 `云手机`，显式填写服务商提供的 ADB 序列号。设备需已在线并允许运行 scrcpy 服务，脚本不会代为开关机。
 - 在 WSL 下，模拟器仍在 Windows 运行，须同时填写可访问的 `emulator.serial` 和 `emulator.path`。当前不支持原生 Linux。
 
+### 通用 OCR
+
+默认用 EasyOCR 读取任务、章节和阵型。要试用随包提供的 PP-OCRv6-small，在 `local.yaml`
+的同一个 `ocr` 段加入下列设置，保存后重启。
+
+```yaml
+ocr:
+  engine: fastocr
+```
+
+FastOCR 使用 CPU，不加载 EasyOCR 或 Torch，也不下载模型。`mirror` 和 EasyOCR 的 GPU
+设置对它无效。首次创建时校验模型，显式选择 FastOCR 后若初始化失败会停止启动。
+先检查是否设置了 `AUTOWSGR_FASTOCR_MODEL_DIR`，取消自定义路径后重试。
+将 `engine` 改回 `easyocr` 或删除该项并重启即可回退。
+
+在源码目录运行 `uv run --extra dev --frozen python -m tools.benchmark_ocr` 可离线复测
+3 张截图的 18 个标注区域。加 `--compare` 可对照已缓存模型的 EasyOCR。
+默认重复 3 轮，分别报告单行识别和带检测识别的完全匹配次数、P50 和 P95 耗时，不含模型预热。
+
 ### 可选的 OCR 加速
 
-通用文字识别使用 EasyOCR，默认在 CPU 上运行。使用 NVIDIA 显卡时，先运行 `uv run python -c "import torch; print(torch.cuda.is_available())"`。
+EasyOCR 默认在 CPU 上运行。使用 NVIDIA 显卡时，先运行 `uv run python -c "import torch; print(torch.cuda.is_available())"`。
 输出 `True` 后，在下面的 `local.yaml` 顶层加上 `ocr: {gpu: true}`。若输出 `False`，可继续使用 CPU，
 或参考 [PyTorch 安装指南](https://pytorch.org/get-started/locally/) 核对驱动、当前虚拟环境和 PyTorch 版本。
 已设置的环境变量 `AUTOWSGR_OCR_GPU_MODE`（`cpu` 或 `cuda`）优先于配置文件。
 
 ### 舰船识别
 
-准备页和选船页默认优先用内置的 FastOCR（CPU）识别舰名、等级和舰种。旧配置未指定
-`ocr.enhanced_ship_ocr` 时也会启用。任务页等通用识别仍使用 EasyOCR。
-
-内置模型校验或 FastOCR 初始化失败时，启动日志会记录原因，本次运行自动改用 EasyOCR，配置保持不变。
-如果希望一直使用 EasyOCR，在 `local.yaml` 的 `ocr` 段中加入 `enhanced_ship_ocr: false`。
+准备页和选船页默认启用 `ocr.enhanced_ship_ocr`，优先用 FastOCR 识别舰名、等级和舰种。
+通用引擎为 EasyOCR 时，增强识别初始化失败会记录原因并沿用 EasyOCR。
+关闭增强识别后舰船使用通用引擎。若已选 `engine: fastocr`，两种设置都复用同一个 FastOCR 实例。
 
 ## 第一次运行
 

@@ -341,7 +341,7 @@ class FriendPage:
 返回母港前无需切换到「全部」。任务页模板位于 `autowsgr/data/images/ui/mission.png`，
 更新时需验证每个标签选中时的截图。
 
-`recognize_missions` 使用通用 EasyOCR 读取可见任务，不滚动或领取奖励。
+`recognize_missions` 使用通用引擎 `ctx.ocr` 读取可见任务，不滚动或领取奖励。
 `ocr.enhanced_ship_ocr` 只影响舰船识别。日常和周常分别用对应任务库校对名称，
 「全部」使用两者的合集。主线、限时、无法确定标签或没有唯一近似匹配时保留 OCR
 原文。进度取自标题同行的百分比，取值为 0–100，无法识别时为 -1。

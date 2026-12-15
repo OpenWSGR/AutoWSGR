@@ -7,8 +7,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from autowsgr.infra import OCRConfig
+from autowsgr.infra import EmulatorConfig, OCRConfig, UserConfig
 from autowsgr.scheduler.launcher import Launcher
+from autowsgr.vision import OCREngine
 
 
 def test_launcher_init_with_path() -> None:
@@ -176,3 +177,63 @@ def test_fastocr_init_does_not_swallow_interrupts() -> None:
         pytest.raises(KeyboardInterrupt),
     ):
         launcher.create_ship_ocr()
+
+
+@pytest.mark.parametrize('enhanced', [True, False])
+def test_general_fastocr_does_not_create_easyocr(enhanced: bool):
+    launcher = Launcher()
+    launcher.set_config(
+        UserConfig(
+            emulator=EmulatorConfig(serial='test', path='test'),
+            ocr=OCRConfig(engine='fastocr', enhanced_ship_ocr=enhanced, gpu=True),
+        )
+    )
+    with (
+        patch('autowsgr.scheduler.launcher.ScrcpyController') as controller,
+        patch.dict(OCREngine._instances, clear=True),
+        patch('autowsgr.scheduler.launcher.EasyOCREngine.create') as easy,
+        patch('autowsgr.vision.ocr.FastOCREngine') as fast,
+    ):
+        assert launcher.connect() is controller.return_value
+        ctx = launcher.build_context()
+        assert ctx.ocr is fast.return_value
+        assert ctx.ship_ocr is (ctx.ocr if enhanced else None)
+        assert list(OCREngine._instances) == ['fastocr:False']
+        fast.assert_called_once()
+        easy.assert_not_called()
+
+
+def test_explicit_fastocr_failure_releases_device_without_loading_easyocr():
+    launcher = Launcher()
+    launcher.set_config(MagicMock(ocr=OCRConfig(engine='fastocr')))
+    with (
+        patch.object(launcher, 'load_config'),
+        patch('autowsgr.scheduler.launcher.ScrcpyController') as controller,
+        patch('autowsgr.scheduler.launcher.EasyOCREngine.create') as easy,
+        patch.object(OCREngine, 'create', side_effect=RuntimeError('模型不可用')),
+        pytest.raises(RuntimeError, match='模型不可用'),
+    ):
+        launcher.launch(ensure_game=False)
+    controller.return_value.disconnect.assert_called_once()
+    easy.assert_not_called()
+    with pytest.raises(RuntimeError, match='设备未连接'):
+        _ = launcher.ctrl
+
+
+def test_switching_config_reloads_general_ocr_and_preserves_legacy_settings(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    launcher = Launcher()
+    launcher._ctrl = MagicMock()
+    launcher.set_config(MagicMock(ocr=OCRConfig(engine='fastocr')))
+    monkeypatch.setenv('AUTOWSGR_OCR_GPU_MODE', 'cuda')
+    with (
+        patch('autowsgr.scheduler.launcher.EasyOCREngine.create') as easy,
+        patch('autowsgr.scheduler.launcher.OCREngine.create') as fast,
+    ):
+        assert launcher.build_context().ocr is fast.return_value
+        launcher.set_config(MagicMock(ocr=OCRConfig(enhanced_ship_ocr=False)))
+        ctx = launcher.build_context()
+        assert ctx.ocr is easy.return_value
+        assert ctx.ship_ocr is None
+        easy.assert_called_once_with(gpu=True, mirror=ctx.config.ocr.mirror)

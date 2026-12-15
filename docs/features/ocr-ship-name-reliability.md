@@ -38,7 +38,7 @@ OCR 误识别修正规则集中在 `autowsgr/vision/ocr_rules.py`。舰名文本
 
 ## 配置优化
 
-- 删除 `ocr.backend`：当前只会创建 EasyOCR，该字段不能切换引擎。
+- 删除旧字段 `ocr.backend`。通用引擎用 [`ocr.engine`](../usage/usage_quickstart.md#通用-ocr) 选择。
 - 删除 `bathroom_feature_count`：后端和 GUI 均无消费者。
 - 保留 `bathroom_count`：浴室修理流程仍在使用。
 - 将 `operation_delay_min/max` 放入 YAML 的“脚本行为”，供用户设置全局

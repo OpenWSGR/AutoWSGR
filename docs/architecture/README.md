@@ -56,7 +56,7 @@ usersettings.yaml
   Launcher
     ├─ setup_logger()           # 日志初始化 (通道过滤)
     ├─ ScrcpyController.connect()  # ADB + scrcpy 连接
-    ├─ EasyOCREngine.create()   # OCR 引擎初始化
+    ├─ Launcher.create_ocr()    # 按配置初始化通用 OCR
     └─ GameContext(ctrl, config, ocr)
        │
        ▼
@@ -136,7 +136,7 @@ autowsgr/
 │   ├── pixel.py             #   像素特征数据模型
 │   ├── matcher.py           #   PixelChecker 引擎
 │   ├── image_matcher.py     #   ImageChecker 模板匹配引擎
-│   ├── ocr.py               #   OCREngine 抽象 + EasyOCR
+│   ├── ocr.py               #   OCREngine 抽象 + EasyOCR / FastOCR
 │   ├── roi.py               #   ROI 区域定义
 │   └── image_template.py    #   ImageTemplate 数据模型
 ├── image_resources/         # 图像模板资源

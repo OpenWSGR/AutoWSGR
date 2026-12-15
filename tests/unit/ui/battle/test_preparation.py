@@ -21,7 +21,7 @@ from autowsgr.ui.battle.constants import (
     SHIP_LEVEL_CROP,
 )
 from autowsgr.ui.battle.preparation import CLICK_PANEL, PANEL_PROBE, BattlePreparationPage, Panel
-from autowsgr.vision import OCRResult
+from autowsgr.vision import FastOCREngine, OCRResult
 from autowsgr.vision.ocr_rules import EasyOCRProfile
 
 from tests.unit.ui.battle._helpers import _make_ctx
@@ -174,6 +174,14 @@ class TestLevelOCRRouting:
         }
         assert fastocr.recognize_line.call_args.args[0].shape == (15, 56, 3)
         easyocr.recognize_line.assert_not_called()
+
+    def test_general_fastocr_without_enhancement_keeps_the_original_roi(self):
+        ocr = MagicMock(spec=FastOCREngine)
+        ocr.recognize_line.return_value = [OCRResult(text='LV.103', confidence=0.99)]
+        page = BattlePreparationPage(_make_ctx(MagicMock(spec=AndroidController), ocr))
+        screen = np.zeros((720, 1280, 3), dtype=np.uint8)
+        assert page._recognize_fleet_levels(screen, [0]) == {0: 103}
+        assert ocr.recognize_line.call_args.args[0].shape == (15, 56, 3)
 
     def test_requested_level_slots_skip_damage_detection(self):
         ctrl = MagicMock(spec=AndroidController)

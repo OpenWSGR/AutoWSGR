@@ -16,7 +16,7 @@ from autowsgr.infra.logger import get_logger
 from autowsgr.types import ShipDamageState, ShipType
 from autowsgr.ui.battle.base import BaseBattlePreparation
 from autowsgr.ui.utils.ship_list import extract_ship_type_from_text
-from autowsgr.vision import PixelChecker
+from autowsgr.vision import FastOCREngine, PixelChecker
 from autowsgr.vision.ocr_rules import (
     LEVEL_NOISY_PATTERN,
     LEVEL_PATTERN,
@@ -172,7 +172,7 @@ class DetectionMixin(BaseBattlePreparation):
                 continue
 
             prepared = PixelChecker.crop(screen, *crop_region)
-            if self._ship_ocr is None:
+            if self._ship_ocr is None and not isinstance(ocr, FastOCREngine):
                 prepared = cv2.resize(
                     prepared,
                     None,
