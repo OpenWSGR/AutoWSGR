@@ -11,10 +11,9 @@ from dataclasses import dataclass, replace
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any
 
-from autowsgr_native.vessel_type import VesselType
-
 from autowsgr.combat.node_fusion.map import SHIP_TYPES
 from autowsgr.combat.plan import CombatMode
+from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
 
 
 if TYPE_CHECKING:
@@ -25,12 +24,7 @@ if TYPE_CHECKING:
 
 REFERENCE_THRESHOLD = 0.95
 NATIVE_VERSION = version('autowsgr-native')
-_NATIVE_SHIPS = {
-    value.as_english(): value.as_chinese()
-    for name in dir(VesselType)
-    if isinstance(value := getattr(VesselType, name), VesselType) and value.as_english() != 'NO'
-}
-_AP_SHIP = VesselType.AP.as_chinese()
+_AP_SHIP = ENEMY_VESSEL_LABELS['AP']
 
 
 @dataclass(frozen=True)
@@ -103,7 +97,7 @@ def _slot_mismatches(
             continue
         code = raw_slots[index]
         # NO、未知码等无效读数没有"错成了什么"，不构成反馈内容。
-        value = _NATIVE_SHIPS.get(code) if isinstance(code, str) else None
+        value = ENEMY_VESSEL_LABELS.get(code) if isinstance(code, str) else None
         if value is None:
             continue
         if value == true_ship:

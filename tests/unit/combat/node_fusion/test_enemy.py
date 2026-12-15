@@ -21,30 +21,13 @@ def screen() -> np.ndarray:
 
 
 @pytest.fixture(autouse=True)
-def native_types(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """模拟实际安装 native 的舰类语义，包括旧版 BG 与 NotDef。"""
-    names = {'BB': '战列', 'DD': '驱逐', 'BG': '大巡', 'NotDef': '调谐', 'NO': '无'}
-
-    def from_english(code: str) -> SimpleNamespace | None:
-        name = names.get(code)
-        return None if name is None else SimpleNamespace(as_chinese=lambda: name)
-
-    native = MagicMock()
-    native.from_english.side_effect = from_english
-    monkeypatch.setattr(observation_mod, 'VesselType', native)
-    return native
-
-
-@pytest.fixture(autouse=True)
 def detour_match(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     matcher = MagicMock(return_value=None)
     monkeypatch.setattr(observation_mod.ImageChecker, 'find_any', matcher)
     return matcher
 
 
-def test_slots_keep_order_unknowns_and_actual_native_semantics(
-    screen: np.ndarray, native_types: MagicMock
-) -> None:
+def test_slots_keep_order_unknowns_and_reviewed_semantics(screen: np.ndarray) -> None:
     dll = MagicMock()
     dll.recognize_enemy.return_value = 'BG DD NO NotDef BB unknown'
 
@@ -54,19 +37,12 @@ def test_slots_keep_order_unknowns_and_actual_native_semantics(
     assert observation.ships == ('大巡', '驱逐', None, '调谐', '战列', None)
     assert observation.valid_slots
     assert observation.counts == {'BG': 1, 'DD': 1, 'NotDef': 1, 'BB': 1, 'unknown': 1, 'ALL': 5}
-    assert [call.args[0] for call in native_types.from_english.call_args_list] == [
-        'BG',
-        'DD',
-        'NotDef',
-        'BB',
-        'unknown',
-    ]
     assert observation.counts == recognize_enemy_ships(screen, dll=dll)
 
 
 @pytest.mark.parametrize('raw', ['', 'BB DD NO', 'BB BB BB BB BB BB BB'])
 def test_invalid_slot_count_is_missing_evidence_without_padding(
-    screen: np.ndarray, native_types: MagicMock, raw: str
+    screen: np.ndarray, raw: str
 ) -> None:
     dll = MagicMock()
     dll.recognize_enemy.return_value = raw
@@ -79,7 +55,6 @@ def test_invalid_slot_count_is_missing_evidence_without_padding(
     assert observation.ships == (None,) * 6
     assert not observation.valid_slots
     assert observation.formation == 1
-    native_types.from_english.assert_not_called()
     assert observation.counts == recognize_enemy_ships(screen, dll=dll)
 
 

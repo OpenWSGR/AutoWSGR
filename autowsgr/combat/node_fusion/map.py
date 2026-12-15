@@ -14,21 +14,15 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from autowsgr_native.vessel_type import VesselType
-
 from autowsgr.combat.node_fusion.coordinates import _resolve_event_map_path, read_coordinate_map
+from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
 
 
 _MAP_ROOT = Path(__file__).resolve().parents[2] / 'data' / 'map' / 'normal'
 _EVENT_MAP_ROOT = _MAP_ROOT.parent / 'event'
 _SILENT_TYPES = frozenset({'NULL', 'REWARD', 'LOSS'})
 _NODE_TYPES = _SILENT_TYPES | {'FIGHT', 'BOSS', 'LITTLE_BOSS', 'AIR_ATTACK', 'SPECIAL_POINT'}
-# 从实际安装的 native 枚举取得中文舰类，空槽哨兵不属于敌舰类别。
-SHIP_TYPES = frozenset(
-    value.as_chinese()
-    for name in dir(VesselType)
-    if isinstance(value := getattr(VesselType, name), VesselType) and value.as_english() != 'NO'
-)
+SHIP_TYPES = frozenset(ENEMY_VESSEL_LABELS.values())
 
 
 @dataclass(frozen=True, slots=True)

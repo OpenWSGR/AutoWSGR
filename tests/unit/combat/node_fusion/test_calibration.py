@@ -6,13 +6,13 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from autowsgr_native.vessel_type import VesselType
 
 from autowsgr.combat.node_fusion.calibration import recognition_mismatches
 from autowsgr.combat.node_fusion.enemy import EnemyObservation
 from autowsgr.combat.node_fusion.map import TrackingMap
 from autowsgr.combat.node_fusion.model import FusionObservation, FusionProfile, FusionTracker
 from autowsgr.combat.plan import CombatMode
+from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
 from autowsgr.ops.decisive.config import MapData
 
 
@@ -40,11 +40,7 @@ def _tracker(raw: dict[str, Any] | None = None) -> FusionTracker:
 
 
 def _enemy(ship: str = '驱逐', formation: int | None = 1) -> EnemyObservation:
-    code = next(
-        value.as_english()
-        for name in dir(VesselType)
-        if isinstance(value := getattr(VesselType, name), VesselType) and value.as_chinese() == ship
-    )
+    code = next(code for code, label in ENEMY_VESSEL_LABELS.items() if label == ship)
     return EnemyObservation(
         raw_slots=(code,) * 6,
         ships=(ship,) * 6,
@@ -234,13 +230,9 @@ def test_all_supply_signature_exemption_preserves_empty_slots() -> None:
     assert recognition_mismatches(tracker, combat_mode=CombatMode.DECISIVE) == []
 
 
-def test_all_native_types_recognized_correctly_stay_silent() -> None:
-    for name in dir(VesselType):
-        value = getattr(VesselType, name)
-        if not isinstance(value, VesselType) or value.as_english() == 'NO':
-            continue
-        chinese, code = value.as_chinese(), value.as_english()
-        if chinese == VesselType.AP.as_chinese():
+def test_all_supported_types_recognized_correctly_stay_silent() -> None:
+    for code, chinese in ENEMY_VESSEL_LABELS.items():
+        if code == 'AP':
             continue
         tracker = _tracker({'0': _node(('A',), silent=True), 'A': _node((), ship=chinese)})
         _spot(tracker, 1.0, replace(_enemy(), raw_slots=(code,) * 6))
@@ -334,5 +326,5 @@ def test_airfield_code_and_supply_code_remain_distinct() -> None:
         '补给',
     )
     matching = FusionTracker(MapData.tracking_map(6, 1), dynamics='decisive', initial={'J': 1.0})
-    _decisive_spot(matching, 1.0, 'airport', (VesselType.Airfield.as_english(), *slots[1:]))
+    _decisive_spot(matching, 1.0, 'airport', ('Airfield', *slots[1:]))
     assert recognition_mismatches(matching, combat_mode=CombatMode.DECISIVE) == []

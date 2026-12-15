@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
-from autowsgr_native.vessel_type import VesselType
-
 from autowsgr import __version__
 from autowsgr.combat.node_fusion.calibration import (
     NATIVE_VERSION,
@@ -34,6 +32,7 @@ from autowsgr.combat.node_fusion.model import (
 from autowsgr.combat.node_fusion.position import ShipPositionDetector
 from autowsgr.combat.plan import CombatMode
 from autowsgr.combat.state import CombatPhase
+from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
 from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.infra.logger import get_logger
 
@@ -226,11 +225,7 @@ class TrackingSession:
                 'capabilities': metadata.capabilities,
                 'degradation_reasons': metadata.degradation_reasons,
                 'native_version': version('autowsgr-native'),
-                'native_ship_types': {
-                    name: value.as_chinese()
-                    for name in dir(VesselType)
-                    if isinstance(value := getattr(VesselType, name), VesselType)
-                },
+                'native_ship_types': {**ENEMY_VESSEL_LABELS, 'NO': '无'},
             }
         )
         self._record({'kind': 'profile', 'profile': asdict(profile)})

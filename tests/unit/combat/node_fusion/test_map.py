@@ -9,11 +9,11 @@ from dataclasses import FrozenInstanceError
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from autowsgr_native.vessel_type import VesselType
 
 from autowsgr.combat.node_fusion import map as tracking_map
 from autowsgr.combat.node_fusion.coordinates import read_coordinate_map
 from autowsgr.combat.node_fusion.map import TrackingMap
+from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
 
 
 if TYPE_CHECKING:
@@ -53,13 +53,11 @@ def test_all_packaged_normal_maps_are_complete() -> None:
                 assert routes == ()
 
 
-def test_ship_types_follow_installed_native_enum() -> None:
-    names = {
-        item.as_chinese()
-        for name in dir(VesselType)
-        if isinstance(item := getattr(VesselType, name), VesselType) and item.as_english() != 'NO'
-    }
+def test_ship_types_follow_reviewed_contract() -> None:
+    names = set(ENEMY_VESSEL_LABELS.values())
     assert names == tracking_map.SHIP_TYPES
+    assert {'大巡', '导战', '旗舰', '机场', '调谐'} <= names
+    assert names.isdisjoint({'无', '防战'})
     raw = _simple()
     for name in names:
         raw['A']['enemy_formations'] = [{'formation': 1, 'ships': [name]}]
