@@ -17,8 +17,7 @@
 
 ## 安装使用
 
-- 注意事项：本项目现在只支持 Python3.12 以上，如果要使用最新版请升级 Python 版本。
-- 不想碰代码可以直接用 GUI-->[传送门](https://github.com/yltx/AutoWSGR-GUI)
+请从 [用户文档](docs/usage/README.md) 开始，按 [快速入门](docs/usage/usage_quickstart.md) 安装并运行第一个任务。
 
 ## 参与开发
 
@@ -28,7 +27,7 @@
 
 如果您有好的想法，也可以提出 Issue 或加社群讨论。一些经过讨论确定需要实现的任务在 [Projects](https://github.com/orgs/OpenWSGR/projects/2) 中有列出，你可以从中选择能力之内的项目着手贡献。
 
-开发前请仔细阅读 [贡献指南](.github/CONTRIBUTING.md) 和 [用户文档](https://docs-autowsgr.notique.site)。特别注意： 开发者请**不要从 PyPI 安装 autowsgr**，改为 [本地模式](https://docs-autowsgr.notion.site/2-AutoWSGR-efeb69811b544604b944d5b5727317a4) 安装。
+开发前请阅读 [贡献指南](.github/CONTRIBUTING.md)，使用仓库源码和 `uv sync` 配置开发环境。
 
 本项目使用 [Lunar](https://github.com/0xWelt/Lunar) 进行代码自动审查，所有 PR 都有概率触发 AI 的评论。
 

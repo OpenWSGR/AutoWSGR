@@ -83,7 +83,7 @@
 
 ## 文档 Documentation
 
-如果你对代码库进行了更改，请更新 [用户文档](https://docs-autowsgr.notion.site)。同样鼓励在代码中编写注释和文档字符串。
+如果你对代码库进行了更改，请更新 [用户文档](../docs/usage/README.md)。同样鼓励在代码中编写注释和文档字符串。
 
 ------
 

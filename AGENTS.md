@@ -81,7 +81,7 @@ uv build
 
 ## 文档
 
-- 用户文档地址：https://docs-autowsgr.notion.site
+- 用户文档地址：[docs/usage](docs/usage/README.md)
 - 代码变更后同步更新文档，并鼓励在代码中编写注释和文档字符串。
 
 ## ShiinaKuroko Fork 分支管理
