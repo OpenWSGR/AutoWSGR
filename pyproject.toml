@@ -4,7 +4,13 @@ dynamic = ["version"]
 description = "Auto Warship Girls Framework."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
-license = { text = "MIT" }
+# AutoWSGR, the bundled PP-OCRv6-small models and scrcpy-server, respectively.
+license = "LicenseRef-OpenWSGR-Strict-Non-Commercial AND MIT AND Apache-2.0"
+license-files = [
+    "LICENSE",
+    "autowsgr/data/ocr/ppocr_v6_small/LICENSE",
+    "licenses/scrcpy-server.LICENSE",
+]
 classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -25,7 +31,8 @@ dependencies = [
     "adbutils>=2.0,<3.0",
     "autowsgr_native==0.3.0",
     "av>=12.0",
-    "pydantic>=2.0,<3.0",
+    # RuleSpec uses a Python 3.12 type alias (pydantic/pydantic#10713).
+    "pydantic>=2.10,<3.0",
     # HTTP Server
     "fastapi>=0.100.0",
     "uvicorn[standard]>=0.23.0",
@@ -48,7 +55,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
