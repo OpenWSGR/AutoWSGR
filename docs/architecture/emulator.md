@@ -68,7 +68,8 @@ class AndroidController(Protocol):
 
 **文件**: `autowsgr/emulator/controller/scrcpy.py`
 
-基于 scrcpy 协议的 `AndroidController` 实现。通过 ADB 推送 `scrcpy-server.jar` 到设备，建立视频流获取截图，通过 ADB 控制输入。
+基于 scrcpy 协议的 `AndroidController` 实现。通过 ADB 推送随包分发的 `scrcpy-server.jar` 到设备，
+再分别建立视频和控制连接，用于获取截图和发送输入。用户无需另装 scrcpy 桌面客户端。
 
 ### 构造
 
@@ -91,9 +92,24 @@ ScrcpyController(serial, config)
     ├─ adb connect {serial}
     ├─ 推送 scrcpy-server.jar (从 data/bin/ 加载)
     ├─ 启动 scrcpy server 进程
-    ├─ 建立视频流连接
-    └─ 返回 DeviceInfo
+    ├─ 建立视频连接，读取一个握手字节，再建立控制连接
+    └─ 解码首帧后返回 DeviceInfo
 ```
+
+### 视频与控制协议
+
+控制器与 [scrcpy-server 5.1](https://github.com/Genymobile/scrcpy/releases/tag/v5.1)
+配套使用。[上游协议](https://github.com/Genymobile/scrcpy/blob/v5.1/doc/develop.md#protocol)
+可能随版本变化。升级时同步核对 JAR、`_SCRCPY_SERVER_VERSION`、启动参数和控制消息编码。
+
+- 视频采用 H.264。保留 `send_dummy_byte=true`，关闭 `send_device_meta` 和 `send_stream_meta`，
+  开启 `send_frame_meta`。每包的 12 字节大端帧头包含 8 字节的标志与时间戳和 4 字节的载荷长度。
+  解码线程把最新的 SPS/PPS 配置加在每个关键帧前。收到完整视频包即可送给 PyAV，无需等待下一帧。
+- 截图仍返回最近一次解码的 RGB 图像，分辨率随解码结果更新。断流、包长无效或解码失败后，
+  下次截图或输入时控制器会尝试重连。触控和滚轮消息在重连后按首帧更新的尺寸编码，
+  避免服务端丢弃携带旧尺寸的输入。
+- `scroll()` 的两个轴仍限制在 `[-1, 1]`。5.1 服务端使用 `[-16, 16]` 的量程，
+  发送前先除以 16 再编码为有符号定点数，确保库存扫描等操作的滚动幅度不变。
 
 ---
 
