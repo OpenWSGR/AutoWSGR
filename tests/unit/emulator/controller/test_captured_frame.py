@@ -115,6 +115,7 @@ def test_decode_loop_publishes_every_decoded_frame(monkeypatch: pytest.MonkeyPat
     # av 的扩展类型不可修改，因此替换模块中暴露的类。
     monkeypatch.setattr(av, 'CodecContext', SimpleNamespace(create=lambda *_: codec))
     ctrl._video_socket = MagicMock()
+    ctrl._video_socket.gettimeout.return_value = None
     ctrl._video_socket.recv.side_effect = [struct.pack('>QI', 0, 6), b'packet', b'']
     captured = []
     publish = ctrl._publish_frame

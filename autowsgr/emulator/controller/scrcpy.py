@@ -58,6 +58,7 @@ _SESSION_FLAG = 1 << 63
 _CONFIG_FLAG = 1 << 62
 _KEY_FRAME_FLAG = 1 << 61
 _MAX_PACKET_SIZE = 64 * 1024 * 1024
+_VIDEO_READ_INTERVAL = 0.25  # 秒，阻塞读取时检查视频流是否已停用
 
 # 控制消息类型和布局见同版本 app/src/control_msg.h 和 control_msg.c。
 _TYPE_INJECT_KEYCODE = 0
@@ -102,12 +103,12 @@ def _next_frame_id() -> int:
         return next(_FRAME_IDS)
 
 
-def _recv_exact(sock: socket.socket, size: int) -> bytes:
+def _recv_exact(recv: Callable[[int], bytes], size: int) -> bytes:
     """读满一段帧头或载荷，短读和暂不可读时保留已收字节。"""
     data = bytearray()
     while len(data) < size:
         try:
-            chunk = sock.recv(min(size - len(data), 0x10000))
+            chunk = recv(min(size - len(data), 0x10000))
         except BlockingIOError:
             time.sleep(0.01)
             continue
@@ -408,15 +409,33 @@ class ScrcpyController(AndroidController):
             video_sock = self._video_socket
             if video_sock is None:
                 return
+            # Windows 上 shutdown 不一定能唤醒等待可读的 recv。短超时只用于
+            # 检查停用信号，正常读取仍遵守 ADB 连接原有的空闲超时。
+            idle_timeout = video_sock.gettimeout()
+            if idle_timeout is None or idle_timeout > _VIDEO_READ_INTERVAL:
+                video_sock.settimeout(_VIDEO_READ_INTERVAL)
+
+            def recv(size: int) -> bytes:
+                start = time.monotonic()
+                while self._alive and stream_id == self._stream_id:
+                    try:
+                        return video_sock.recv(size)
+                    except TimeoutError as exc:
+                        if exc.errno is not None or (
+                            idle_timeout is not None and time.monotonic() - start >= idle_timeout
+                        ):
+                            raise
+                return b''
+
             codec = av.CodecContext.create('h264', 'r')
             config = b''
             while self._alive and stream_id == self._stream_id:
-                flags, size = _VIDEO_HEADER.unpack(_recv_exact(video_sock, _VIDEO_HEADER.size))
+                flags, size = _VIDEO_HEADER.unpack(_recv_exact(recv, _VIDEO_HEADER.size))
                 if flags & _SESSION_FLAG:
                     raise ValueError('禁用流元数据后仍收到 scrcpy 会话头')
                 if not 0 < size <= _MAX_PACKET_SIZE:
                     raise ValueError(f'scrcpy 视频包长度无效：{size}')
-                payload = _recv_exact(video_sock, size)
+                payload = _recv_exact(recv, size)
                 if flags & _CONFIG_FLAG:
                     # 编码器重启或尺寸变化时会重新发送 SPS/PPS。
                     config = payload
