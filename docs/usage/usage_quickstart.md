@@ -21,7 +21,7 @@ Windows 10/11 x64 用户可从独立项目的 [稳定版发布页](https://githu
 
 ## 准备环境
 
-1. 在 Windows 或 macOS 上安装安卓模拟器和战舰少女 R。建议将安卓画面设为横屏 16:9（如 1280×720），开启 ADB 调试，手动登录并停在游戏主界面。
+1. 在 Windows 或 macOS 上安装安卓模拟器和战舰少女 R。Apple 芯片 Mac 新建虚拟机前先看 [AVD 配置清单](../../.agents/skills/autowsgr-setup/references/platforms.md#mac-上的-android-emulator)。建议使用 16:9 横屏（如 1280×720），开启 ADB 调试，手动登录并停在游戏主界面。
 2. 安装 [Git](https://git-scm.com/downloads) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。源码支持 Python 3.12、3.13 和 3.14，uv 默认准备 3.12，无需手动升级 Python。
 3. 打开 PowerShell 或终端。进入仓库后，后续命令都在仓库根目录（能看到 `pyproject.toml` 和 `examples`）运行。
 
@@ -43,8 +43,9 @@ uv run --locked python examples/auto_daily.py --help
 
 ### 连接模拟器
 
-- Windows x64 可用雷电、MuMu 或蓝叠 5，Apple Silicon Mac 可用 MuMu 或蓝叠 Air。各平台的下载地址和端口查询方法见[模拟器设置](../../.agents/skills/autowsgr-setup/references/platforms.md#模拟器)。
-- 多开或使用非默认端口时，用 [ADB](https://developer.android.com/tools/releases/platform-tools) 执行 `adb connect 127.0.0.1:实际端口`，再用 `adb devices -l` 找到状态为 `device` 的目标实例。把对应序列号填入下方的 `emulator.serial`。
+- Apple 芯片 Mac 首选 Google **Android Emulator**，也可用 MuMu 或蓝叠 Air。游戏专用 AVD 建议用 Android 14 ARM64 普通手机、1280×720 横屏、240 DPI、4 核、3 GB 内存、16 GB 内部存储，保留硬件加速，关闭 Freeform 和 Vulkan。
+- 启动 AVD 后按 [AVD 配置清单](../../.agents/skills/autowsgr-setup/references/platforms.md#mac-上的-android-emulator)验收。用 `adb devices -l` 查序列号，在 `local.yaml` 中设置 `type: 其他` 和实际 `serial`（如 `emulator-5554`），无需 `adb connect`。
+- Windows x64 可用雷电、MuMu 或蓝叠 5。对于通过本地 TCP 端口连接的模拟器，按[模拟器设置](../../.agents/skills/autowsgr-setup/references/platforms.md#模拟器)查端口，用 [ADB](https://developer.android.com/tools/releases/platform-tools) 执行 `adb connect 127.0.0.1:实际端口`，再用 `adb devices -l` 核对状态为 `device` 的目标实例。
 - Windows 连接云手机时，把 `emulator.type` 设为 `云手机`，显式填写服务商提供的 ADB 序列号。设备需已在线并允许运行 scrcpy 服务，脚本不会代为开关机。
 - 在 WSL 下，模拟器仍在 Windows 运行，须同时填写可访问的 `emulator.serial` 和 `emulator.path`。当前不支持原生 Linux。
 
@@ -76,7 +77,7 @@ daily_automation:
   auto_normal_fight: false
 ```
 
-- 把 `type` 改为实际模拟器，如 `雷电`、`蓝叠` 或 `MuMu`。多开时去掉 `serial` 前的注释符，填目标实例的 ADB 地址或设备名。`game_app` 可选 `官服`、`小米` 或 `应用宝`。
+- 把 `type` 改为实际模拟器，如 `雷电`、`蓝叠`、`MuMu` 或 `其他`（AVD）。使用 AVD、多开或非默认端口时，去掉 `serial` 前的注释符，填目标实例的 ADB 序列号或地址。`game_app` 可选 `官服`、`小米` 或 `应用宝`。
 - 用空格缩进，同级字段对齐，冒号后留空格。未写的字段使用默认值，**多个日常任务默认开启**。首次试跑请保留上面的关闭项。
 - `dock_full_mode: 0` 关闭常规战满仓自动处理。省略该项时旧字段 `dock_full_destroy` 默认开启，可能自动解装。出击前请锁好要保留的舰船。
 
@@ -113,6 +114,7 @@ uv run python tools/migrate_config.py --usersettings old/usersettings.yaml --pla
 
 | 现象 | 优先检查 |
 | --- | --- |
+| Mac AVD 竖屏、窗口过小、登录闪退或更新空间不足 | 按 [Mac AVD 配置清单](../../.agents/skills/autowsgr-setup/references/platforms.md#mac-上的-android-emulator)逐项核对实际值，保留已有游戏数据。 |
 | 找不到文件或出现 WinError 2 | 核对报错中的路径、当前目录和文件扩展名，排除 `local.yaml.txt`。若缺少可执行文件，检查安装位置和系统隔离记录。 |
 | 连错设备或连接失败 | 检查 ADB 调试和[实例端口](#连接模拟器)。若自动查找模拟器失败，可在 `emulator.path` 指定安装路径。 |
 | 配置没有生效 | 日常脚本未传 `--config` 时依次查找 `user_settings.yaml`、`usersettings.yaml`。其他示例可能直接写死文件名，见 [任务与策略](tasks.md)。 |

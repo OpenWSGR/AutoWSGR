@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import io
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -27,6 +28,22 @@ if TYPE_CHECKING:
     from adbutils import AdbDevice
 
 
+def _android_emulator_path() -> Path | None:
+    """只检查 SDK 模拟器程序，实例名称和在线序列号需要另外确认。"""
+    for root in (
+        os.getenv('ANDROID_HOME'),
+        os.getenv('ANDROID_SDK_ROOT'),
+        Path.home() / 'Library/Android/sdk',
+    ):
+        if not root:
+            continue
+        binary = Path(root).expanduser() / 'emulator/emulator'
+        if binary.is_file() and os.access(binary, os.X_OK):
+            return binary
+    executable = shutil.which('emulator')
+    return Path(executable) if executable else None
+
+
 def emulator_options(os_type: OSType) -> list[tuple[EmulatorType, Path | None]]:
     """按平台推荐顺序探测常见安装位置，已确认存在的排在前面。"""
     if os_type == OSType.linux:
@@ -34,7 +51,10 @@ def emulator_options(os_type: OSType) -> list[tuple[EmulatorType, Path | None]]:
     order = [EmulatorType.mumu, EmulatorType.bluestacks]
     if os_type == OSType.windows:
         order.insert(0, EmulatorType.leidian)
-    options = []
+    options: list[tuple[EmulatorType, Path | None]] = []
+    if os_type == OSType.macos and platform.machine() == 'arm64':
+        # 复用已启动实例的通用 ADB 连接，不为 AVD 猜测端口或启动参数。
+        options.append((EmulatorType.others, _android_emulator_path()))
     for emulator in order:
         try:
             path = Path(emulator.auto_emulator_path(os_type))
@@ -197,7 +217,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.list_emulators:
         for emulator, path in emulator_options(OSType.auto()):
             status = f'已安装 {path}' if path else '未检测到'
-            print(f'{emulator.value}（{status}）')
+            name = (
+                'Android Emulator (AVD, --emulator 其他)'
+                if emulator == EmulatorType.others
+                else emulator.value
+            )
+            print(f'{name}（{status}）')
         return
     if not (args.serial or '').strip():
         parser.error('请指定 --serial')
