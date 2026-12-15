@@ -1,5 +1,4 @@
-# Release & Publish — 版本号变更时自动触发，也可手动触发
-# 创建 GitHub Release + 发布到 PyPI，不依赖 lint
+# 版本变更时发布，也可从 main 手动补发历史提交。
 name: Release & Publish
 
 on:
@@ -7,54 +6,107 @@ on:
     branches: [main]
     paths: [autowsgr/__init__.py]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Full SHA of a commit on main to retry (defaults to the workflow commit)'
+        type: string
+        required: false
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  TARGET_SHA: ${{ inputs.commit || github.sha }}
 
 jobs:
-  release:
+  build:
     if: github.repository == 'OpenWSGR/AutoWSGR'
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      hashes: ${{ steps.build.outputs.hashes }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version-file: .python-version
+          persist-credentials: false
+          fetch-depth: ${{ inputs.commit && '0' || '1' }}
 
-      - name: Extract version
-        id: version
+      - name: Select source from main
+        shell: bash
         run: |
-          VERSION=$(uv run --frozen python -c "exec(open('autowsgr/__init__.py').read()); print(__version__)")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Check if tag exists
-        id: check_tag
-        run: |
-          if git ls-remote --tags origin "refs/tags/${{ steps.version.outputs.tag }}" | grep -q .; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" != refs/heads/main || ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+             [[ "$(git cat-file -t "$TARGET_SHA")" != commit ]] ||
+             ! git merge-base --is-ancestor "$TARGET_SHA" "$GITHUB_SHA"; then
+            echo "::error::Run on main and use a full commit SHA from its history."
+            exit 1
           fi
+          mkdir "$RUNNER_TEMP/source"
+          git archive "$TARGET_SHA" | tar -x -C "$RUNNER_TEMP/source"
 
-      - name: Create tag and release
-        if: steps.check_tag.outputs.exists == 'false'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+
+      - name: Build, check metadata and test the installed wheel
+        id: build
+        run: uv run --no-project python -I tools/release_backend.py build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: autowsgr-${{ steps.build.outputs.version }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    if: github.repository == 'OpenWSGR/AutoWSGR' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: autowsgr-release-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      HASHES: ${{ needs.build.outputs.hashes }}
+    steps:
+      # 只运行工作流提交中的发布脚本，不在有写权限的 job 中安装、导入或构建待发布代码。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.python-version
+            /tools/release_backend.py
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/dist
+          digest-mismatch: error
+
+      - name: Check GitHub state before publishing
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          VERSION="${{ steps.version.outputs.version }}"
-          git tag "$TAG"
-          git push origin "$TAG"
-          gh release create "$TAG" \
-            --title "AutoWSGR $VERSION" \
-            --generate-notes \
-            --latest
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project python -I tools/release_backend.py check
 
-      - name: Build package
-        run: uv build
+      - name: Publish missing files to PyPI
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: uv run --no-project python -I tools/release_backend.py publish
 
-      - name: Publish to PyPI
-        if: steps.check_tag.outputs.exists == 'false'
-        run: uv publish --token '${{ secrets.PYPI_API_TOKEN }}'
+      - name: Verify PyPI, create missing tag and GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project python -I tools/release_backend.py finalize
