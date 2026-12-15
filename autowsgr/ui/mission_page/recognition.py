@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
+
+import cv2
+import numpy as np
 
 from autowsgr.ui.mission_page.data import (
     BUTTON_SCAN_ROI,
@@ -22,8 +26,6 @@ from autowsgr.ui.mission_page.data import (
     PROGRESS_RE,
     PROGRESS_ROI_X1,
     PROGRESS_ROI_X2,
-    PROGRESS_ROI_Y_PAD,
-    PROGRESS_Y_OFFSET,
     SCAN_X,
     SCAN_Y_STEP,
     WIDE_BTN_CHECK_X,
@@ -35,8 +37,6 @@ from autowsgr.vision.roi import ROI
 
 
 if TYPE_CHECKING:
-    import numpy as np
-
     from autowsgr.vision import OCREngine
     from autowsgr.vision.pixel import Color
 
@@ -119,6 +119,45 @@ def find_button_rows(screen: np.ndarray) -> list[tuple[float, ButtonType]]:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
+def _progress_digits(image: np.ndarray) -> np.ndarray | None:
+    """在浅灰底上定位彩色百分号，单独提取它左侧的数字。"""
+    # 直接 OCR 时，百分号的两个小圈常被读作 0 或 9。用色差排除灰色背景和分隔线。
+    color = np.ptp(image, axis=2)
+    _, _, stats, _ = cv2.connectedComponentsWithStats((color >= 120).astype(np.uint8))
+    parts = sorted((x, y, h) for x, y, _, h, _ in stats[1:] if h >= image.shape[0] * 0.15)
+    if len(parts) < 4:
+        return None
+
+    # 从左到右应为数字、左上小圈、斜线、右下小圈。
+    upper, slash, lower = parts[-3:]
+    if upper[1] >= lower[1] or max(upper[2], lower[2]) >= slash[2] * 0.8:
+        return None
+    digits = parts[:-3]
+    top = min(y for _, y, _ in digits)
+    bottom = max(y + h for _, y, h in digits)
+    glyph = color[top:bottom, digits[0][0] : upper[0]]
+    if not glyph.size:
+        return None
+    # 540p 下数字仅约 16px 高。放大到约 40px 并留出白边，便于检测单个数字。
+    scale = 2.5 if glyph.shape[0] < 20 else 2.0
+    scaled = cv2.resize(glyph, None, fx=scale, fy=scale)
+    return 255 - np.pad(scaled, max(14, round(image.shape[0] * 0.28)))
+
+
+def _read_progress(image: np.ndarray, ocr: OCREngine) -> int:
+    if not image.size:
+        return -1
+    digits = _progress_digits(image)
+    if digits is not None:
+        text = ocr.recognize_single(digits, allowlist='0123456789').text.strip()
+        if text.isdecimal() and (len(text) <= 2 or text == '100'):
+            return int(text)
+    # 字形粘连或颜色不同的布局必须识别出完整百分比，不能将任意数字当成进度。
+    result = ocr.recognize_single(image, allowlist='0123456789%')
+    match = PROGRESS_RE.fullmatch(result.text.strip())
+    return int(match[1]) if match else -1
+
+
 def recognize_row(
     screen: np.ndarray,
     anchor_y: float,
@@ -128,7 +167,6 @@ def recognize_row(
 ) -> MissionInfo | None:
     """识别单行任务。返回 None 表示无效行 (部分可见/垃圾 OCR)。"""
     name_y = anchor_y + NAME_Y_OFFSET
-    prog_y = anchor_y + PROGRESS_Y_OFFSET
 
     # -- 裁切名称区域并 OCR --
     name_roi = ROI(
@@ -138,12 +176,18 @@ def recognize_row(
         min(1.0, name_y + NAME_ROI_Y_PAD),
     )
     name_img = name_roi.crop(screen)
+    if not name_img.size:
+        return None
+    # 低分辨率下长标题容易被 OCR 切成多段，只保留置信度最高的几个字。
+    if screen.shape[0] < 720:
+        scale = 720 / screen.shape[0]
+        name_img = cv2.resize(name_img, None, fx=scale, fy=scale)
     name_result = ocr.recognize_single(name_img)
     raw_text = name_result.text.strip()
     confidence = name_result.confidence
 
     # -- OCR 置信度过滤: 拒绝垃圾识别 (部分可见任务行) --
-    if confidence < OCR_CONFIDENCE_MIN:
+    if not raw_text or confidence < OCR_CONFIDENCE_MIN:
         return None
 
     # -- 模糊匹配数据库 --
@@ -151,17 +195,8 @@ def recognize_row(
     final_name = matched_name or raw_text
 
     # -- 裁切进度区域并 OCR --
-    prog_roi = ROI(
-        PROGRESS_ROI_X1,
-        max(0.0, prog_y - PROGRESS_ROI_Y_PAD),
-        PROGRESS_ROI_X2,
-        min(1.0, prog_y + PROGRESS_ROI_Y_PAD),
-    )
-    prog_img = prog_roi.crop(screen)
-    prog_result = ocr.recognize_single(prog_img, allowlist='0123456789%:')
-    prog_text = prog_result.text.strip()
-    m = PROGRESS_RE.search(prog_text)
-    progress = int(m.group(1)) if m else -1
+    prog_roi = ROI(PROGRESS_ROI_X1, name_roi.y1, PROGRESS_ROI_X2, name_roi.y2)
+    progress = _read_progress(prog_roi.crop(screen), ocr)
 
     claimable = btn_type == ButtonType.CLAIM
 
@@ -179,39 +214,26 @@ def match_mission_name(
     candidates: list[str],
     threshold: int = 5,
 ) -> str | None:
-    """在任务数据库中模糊匹配任务名。
-
-    策略:
-    1. 精确匹配
-    2. 子串包含
-    3. Levenshtein 距离 <= threshold
-    """
-    if not ocr_text:
-        return None
-
-    # 精确匹配
-    for name in candidates:
-        if ocr_text == name:
-            return name
-
-    # 子串包含: 仅当长度比 >= 70% 时视为有效匹配, 优先最长候选
-    substring_hits = [
-        name
-        for name in candidates
-        if (name in ocr_text or ocr_text in name)
-        and min(len(name), len(ocr_text)) >= 0.7 * max(len(name), len(ocr_text))
-    ]
-    if substring_hits:
-        return max(substring_hits, key=len)
-
-    # Levenshtein 模糊匹配
+    """只接受唯一且足够接近的候选，避免将未知短名称改成无关任务。"""
     from autowsgr.vision.ocr import _edit_distance
 
+    if not ocr_text or not candidates:
+        return None
+    if ocr_text in candidates:
+        return ocr_text
+
+    # 每四个字最多容许一处误读。关卡编号、次数等数字必须一致。
+    limit = min(threshold, len(ocr_text) // 4)
+    numbers = re.findall(r'\d+', ocr_text)
     best_name: str | None = None
-    best_dist = threshold + 1
+    best_dist = limit + 1
     for name in candidates:
+        if re.findall(r'\d+', name) != numbers:
+            continue
         dist = _edit_distance(ocr_text, name)
         if dist < best_dist:
             best_dist = dist
             best_name = name
-    return best_name if best_dist <= threshold else None
+        elif dist == best_dist:
+            best_name = None
+    return best_name

@@ -28,11 +28,13 @@ from autowsgr.ui.mission_page.data import (
     CLICK_BACK,
     CLICK_CONFIRM_CENTER,
     CLICK_PANEL,
+    PANEL_LIST,
     PANEL_SWITCH_DELAY,
     MissionPanel,
+    get_all_mission_names,
 )
 from autowsgr.ui.mission_page.recognition import find_button_rows, recognize_row
-from autowsgr.ui.tabbed_page import TabbedPageType, check_tabbed_page
+from autowsgr.ui.tabbed_page import TabbedPageType, check_tabbed_page, get_active_tab_index
 from autowsgr.ui.utils import click_and_wait_for_page
 from autowsgr.vision import ImageChecker, PageMatch
 
@@ -169,14 +171,13 @@ class MissionPage:
         list[MissionInfo]
             可见任务列表, 按从上到下排列。
         """
-        from autowsgr.ui.mission_page.data import get_all_mission_names
-
         rows = find_button_rows(screen)
         if not rows:
             _log.debug('[UI] 任务页面: 未检测到按钮行')
             return []
 
-        candidates = get_all_mission_names()
+        index = get_active_tab_index(screen)
+        candidates = get_all_mission_names(PANEL_LIST[index]) if index is not None else []
         missions: list[MissionInfo] = []
         for anchor_y, btn_type in rows:
             assert self._ctx.ocr is not None

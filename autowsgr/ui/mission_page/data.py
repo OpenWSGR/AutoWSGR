@@ -123,14 +123,12 @@ NAME_ROI_X2: float = 0.60
 NAME_Y_OFFSET: float = -0.145  # 名称中心在按钮中心上方 (负值)
 NAME_ROI_Y_PAD: float = 0.035  # 名称区域上下半高
 
-# 进度裁切
-PROGRESS_ROI_X1: float = 0.75
-PROGRESS_ROI_X2: float = 0.87
-PROGRESS_Y_OFFSET: float = 0.105
-PROGRESS_ROI_Y_PAD: float = 0.035
+# 百分比和名称在同一行，左侧的「任务完成度」文字不参与识别。
+PROGRESS_ROI_X1: float = 0.852
+PROGRESS_ROI_X2: float = 0.935
 
 # 进度正则: 匹配 "XX%"
-PROGRESS_RE = re.compile(r'(\d{1,3})\s*%')
+PROGRESS_RE = re.compile(r'(100|[0-9]{1,2})\s*[%\uff05]')
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -158,11 +156,16 @@ def _load_mission_db() -> dict:
         return yaml.safe_load(f)
 
 
-def get_all_mission_names() -> list[str]:
-    """获取数据库中所有任务名称 (用于模糊匹配)。"""
+def get_all_mission_names(panel: MissionPanel = MissionPanel.ALL) -> list[str]:
+    """按当前标签选取候选名。任务库未收录主线和限时任务，直接保留原文。"""
+    categories = {
+        MissionPanel.ALL: ('daily', 'weekly'),
+        MissionPanel.DAILY: ('daily',),
+        MissionPanel.WEEKLY: ('weekly',),
+    }
     db = _load_mission_db()
     names: list[str] = []
-    for category in ('daily', 'weekly'):
+    for category in categories.get(panel, ()):
         for mission in db.get(category, []):
             name = mission['name']
             if name not in names:
