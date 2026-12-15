@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
+from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPE_BY_CODE, validate_ship_library_types
+
 
 if TYPE_CHECKING:
     from autowsgr.types import ShipType
@@ -41,34 +43,6 @@ class ShipCardRecognizer(Protocol):
     def recognize(self, images: list[np.ndarray]) -> list[ShipCardIdentity | None]: ...
 
 
-_SHIP_TYPE_CODES = {
-    'aabg': '防战',
-    'aadg': '防驱',
-    'ap': '补给',
-    'asdg': '导驱',
-    'av': '装母',
-    'bb': '战列',
-    'bbg': '导战',
-    'bbv': '航战',
-    'bc': '战巡',
-    'bg': '大巡',
-    'bm': '重炮',
-    'ca': '重巡',
-    'cav': '航巡',
-    'cg': '防巡',
-    'cl': '轻巡',
-    'clt': '雷巡',
-    'cv': '航母',
-    'cvl': '轻母',
-    'dd': '驱逐',
-    'kp': '导巡',
-    'nap': '补给',
-    'sc': '炮潜',
-    'ss': '潜艇',
-    'ssg': '导潜',
-}
-
-
 def _read_json(source: Path, member: str | None = None) -> object:
     if member is None:
         return json.loads(source.read_text(encoding='utf-8'))
@@ -77,11 +51,13 @@ def _read_json(source: Path, member: str | None = None) -> object:
 
 
 def _canonical_ships(manifest_path: Path) -> dict[int, tuple[str, str, ShipType]]:
-    from autowsgr.types import ShipType
-
     raw = _read_json(manifest_path)
     if not isinstance(raw, dict) or not isinstance(raw.get('ships'), list):
         raise ShipCardRecognitionError('规范舰船 manifest 缺少 ships 列表')
+    try:
+        validate_ship_library_types(raw)
+    except ValueError as exc:
+        raise ShipCardRecognitionError(str(exc)) from exc
     result: dict[int, tuple[str, str, ShipType]] = {}
     for index, ship in enumerate(raw['ships']):
         if not isinstance(ship, dict):
@@ -90,7 +66,7 @@ def _canonical_ships(manifest_path: Path) -> dict[int, tuple[str, str, ShipType]
         name = ship.get('name')
         search_name = ship.get('search_name', name)
         type_code = ship.get('ship_type')
-        type_value = _SHIP_TYPE_CODES.get(str(type_code).lower())
+        ship_type = FLEET_VESSEL_TYPE_BY_CODE.get(str(type_code).lower())
         if (
             isinstance(ship_id, bool)
             or not isinstance(ship_id, int)
@@ -99,12 +75,12 @@ def _canonical_ships(manifest_path: Path) -> dict[int, tuple[str, str, ShipType]
             or not name.strip()
             or not isinstance(search_name, str)
             or not search_name.strip()
-            or type_value is None
+            or ship_type is None
         ):
             raise ShipCardRecognitionError(f'规范舰船 manifest 条目无效: {index}')
         if ship_id in result:
             raise ShipCardRecognitionError(f'规范舰船 manifest ID 重复: {ship_id}')
-        result[ship_id] = (name.strip(), search_name.strip(), ShipType(type_value))
+        result[ship_id] = (name.strip(), search_name.strip(), ship_type)
     if not result:
         raise ShipCardRecognitionError('规范舰船 manifest 没有有效舰船')
     return result

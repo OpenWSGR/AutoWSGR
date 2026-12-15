@@ -95,20 +95,35 @@ def test_keep_only_computes_complement(recorded: list[dict]):
     assert destroy_ships_auto(ctx) is True
 
     call = recorded[0]
-    expected = {
-        t for t in ShipType if t not in (ShipType.Other, ShipType.AABG) and t not in set(protected)
-    }
+    expected = set(ShipType) - {ShipType.OTHER, *protected}
     assert set(call['ship_types']) == expected
     assert ShipType.CV not in call['ship_types']
-    assert ShipType.Other not in call['ship_types']
+    assert ShipType.BG in call['ship_types']
+    assert ShipType.OTHER not in call['ship_types']
     assert call['remove_equipment'] is True
+
+
+def test_keep_only_protects_bg_without_excluding_cbg_or_bbg(recorded: list[dict]):
+    ctx = _FakeCtx(_FakeConfig(DestroyShipWorkMode.keep_only, types=[ShipType.BG]))
+    assert destroy_module.destroy_ships_auto(ctx) is True
+    selected = recorded[0]['ship_types']
+    assert ShipType.BG not in selected
+    assert {ShipType.CBG, ShipType.BBG} <= set(selected)
+
+
+@pytest.mark.parametrize('mode', [DestroyShipWorkMode.keep_only, DestroyShipWorkMode.destroy_only])
+def test_other_rejected_before_dialog(mode: DestroyShipWorkMode, recorded: list[dict]):
+    ctx = _FakeCtx(_FakeConfig(mode, types=[ShipType.DD, ShipType.OTHER]))
+    with pytest.raises(ValueError, match='其他没有对应的解装筛选按钮'):
+        destroy_module.destroy_ships_auto(ctx, from_dialog=True)
+    assert recorded == []
 
 
 def test_keep_only_all_types_returns_false(recorded: list[dict]):
     """保留舰种覆盖全部非 Other 舰种 → 无可解装对象 → 返回 False。"""
     from autowsgr.ops.destroy import destroy_ships_auto
 
-    all_real = [t for t in ShipType if t is not ShipType.Other]
+    all_real = [t for t in ShipType if t is not ShipType.OTHER]
     ctx = _FakeCtx(_FakeConfig(DestroyShipWorkMode.keep_only, types=all_real))
     assert destroy_ships_auto(ctx) is False
     assert recorded == []
@@ -188,7 +203,7 @@ class TestFromDialogDispatch:
             lambda *_a, **_k: calls.append(('destroy',)),
         )
 
-        all_real = [t for t in ShipType if t is not ShipType.Other]
+        all_real = [t for t in ShipType if t is not ShipType.OTHER]
         ctx = _FakeCtx(_FakeConfig(DestroyShipWorkMode.keep_only, types=all_real))
         assert destroy_ships_auto(ctx, from_dialog=True) is False
         assert calls == []

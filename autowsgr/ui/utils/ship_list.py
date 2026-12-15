@@ -63,7 +63,7 @@ def extract_ship_type_from_text(text: str) -> ShipType | None:
         return None
     normalized = re.sub(r'[（(][^（()）]*[)）]', '', text).replace(' ', '')
     for ship_type in ShipType:
-        if ship_type is not ShipType.Other and ship_type.value in normalized:
+        if ship_type is not ShipType.OTHER and ship_type.value in normalized:
             return ship_type
     return None
 

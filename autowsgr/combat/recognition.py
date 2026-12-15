@@ -105,7 +105,7 @@ def recognize_enemy_slots(
     *,
     dll: ApiDll | None = None,
 ) -> tuple[str, ...]:
-    """返回 native 原始舰类槽位，保留顺序以及 ``NO`` 占位。
+    """返回主仓编码后的舰类槽位，保留顺序以及 ``NO`` 占位。
 
     返回长度不在这里修正，调用者可识别不完整结果，避免补位掩盖接口异常。
     """
@@ -132,7 +132,7 @@ def recognize_enemy_ships(
 ) -> dict[str, int]:
     """识别敌方舰船类型，返回舰类计数字典。
 
-    复用旧代码稳定的 C++ DLL 方案:
+    按主仓模板匹配舰种:
 
     1. 将截图缩放到 960x540 并转灰度
     2. 按 ``TYPE_SCAN_AREA`` 裁切 6 张舰类图标缩略图

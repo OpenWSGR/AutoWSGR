@@ -12,60 +12,23 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from autowsgr.contracts.vessel_types import (
-    FLEET_VESSEL_TYPE_BY_CODE,
-    FLEET_VESSEL_TYPES,
-    LEGACY_SHIP_TYPE_ALIASES,
-)
+from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPE_BY_CODE
 from autowsgr.types import ShipType
 
 
 if TYPE_CHECKING:
-    from autowsgr_native.vessel_type import VesselType
-
     from autowsgr.combat.plan import CombatPlan
-
-
-NATIVE_FLEET_VESSEL_TYPES = tuple(vessel_type.native for vessel_type in FLEET_VESSEL_TYPES)
-"""公共契约中可用于编队的普通舰种。"""
-
-VESSEL_TYPE_TO_SHIP_TYPE: tuple[tuple[VesselType, ShipType], ...] = tuple(
-    (vessel_type.native, ShipType(vessel_type.label)) for vessel_type in FLEET_VESSEL_TYPES
-)
-
-
-def ship_type_from_native(vessel_type: VesselType) -> ShipType:
-    """把 native 普通舰种转换为 AutoWSGR 领域枚举。"""
-    for native_type, ship_type in VESSEL_TYPE_TO_SHIP_TYPE:
-        if vessel_type == native_type:
-            return ship_type
-    message = f'不支持的 native 舰种: {vessel_type!r}'
-    raise ValueError(message)
-
-
-NATIVE_VESSEL_TYPE_BY_CODE: Mapping[str, VesselType] = MappingProxyType(
-    {code: vessel_type.native for code, vessel_type in FLEET_VESSEL_TYPE_BY_CODE.items()},
-)
-"""API 使用的 native 0.3 canonical 舰种代码。"""
 
 
 SHIP_TYPE_BY_CODE: Mapping[str, tuple[ShipType, ...]] = MappingProxyType(
     {
-        **{
-            code: (ship_type_from_native(vessel_type),)
-            for code, vessel_type in NATIVE_VESSEL_TYPE_BY_CODE.items()
-        },
+        **{code: (ship,) for code, ship in FLEET_VESSEL_TYPE_BY_CODE.items()},
         'ss_or_ssg': (ShipType.SS, ShipType.SSG),
     },
 )
 """API 舰种代码到后端领域枚举的唯一映射。"""
 
-_ALL_SHIP_TYPE_CODES = {
-    *SHIP_TYPE_BY_CODE,
-    *LEGACY_SHIP_TYPE_ALIASES,
-}
-
-ALLOWED_SHIP_TYPE_CODES = frozenset(_ALL_SHIP_TYPE_CODES)
+ALLOWED_SHIP_TYPE_CODES = frozenset(SHIP_TYPE_BY_CODE)
 
 
 def parse_ship_type_codes(raw: object) -> tuple[ShipType, ...]:
@@ -81,8 +44,7 @@ def parse_ship_type_codes(raw: object) -> tuple[ShipType, ...]:
         if not isinstance(value, str) or not value.strip():
             raise ValueError('ship_type 必须是非空字符串列表')
         code = value.strip().lower()
-        canonical_code = LEGACY_SHIP_TYPE_ALIASES.get(code, code)
-        ship_types = SHIP_TYPE_BY_CODE.get(canonical_code)
+        ship_types = SHIP_TYPE_BY_CODE.get(code)
         if ship_types is None:
             allowed = ', '.join(sorted(ALLOWED_SHIP_TYPE_CODES))
             raise ValueError(f'ship_type 不合法: {value!r}, 可选值: {allowed}')

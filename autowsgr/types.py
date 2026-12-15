@@ -313,65 +313,121 @@ class SearchEnemyAction(StrEnum):
     refresh = 'refresh'
 
 
-class ShipType(StrEnum):
-    """舰船类型。"""
+class _VesselLabel(StrEnum):
+    """中文简称用作枚举值。玩家舰种直接使用成员名作为百科缩写。"""
 
-    CV = '航母'
-    CVL = '轻母'
-    AV = '装母'
-    BB = '战列'
-    BBV = '航战'
-    BC = '战巡'
-    CA = '重巡'
-    CAV = '航巡'
-    CLT = '雷巡'
-    CL = '轻巡'
-    BM = '重炮'
-    DD = '驱逐'
-    SSG = '导潜'
-    SS = '潜艇'
-    SC = '炮潜'
-    NAP = '补给'
-    ASDG = '导驱'
-    AADG = '防驱'
-    KP = '导巡'
-    CG = '防巡'
-    CBG = '大巡'
-    BG = '导战'
-    AABG = '防战'  # Python OCR 类型，尚未启用敌舰识别和舰队规则。
-    Other = '其他'
+    full_name: str
+    _code: str | None
+
+    def __new__(cls, label: str, full_name: str, code: str | None = None):
+        member = str.__new__(cls, label)
+        member._value_ = label
+        member.full_name = full_name
+        member._code = code
+        return member
+
+    @property
+    def code(self) -> str:
+        """百科缩写，保留敌方专属项的大小写和标点。"""
+        return self._code or self.name
+
+
+@enum.unique
+class EnemyOnlyType(_VesselLabel):
+    """只出现在敌方的舰种和设施，不可用于玩家编队。
+
+    名称和缩写以[舰 R 百科的舰船类型表](https://www.zjsnrwiki.com/wiki/舰船类型)为准。
+    """
+
+    ELITE = '旗舰', '旗舰', 'Elite'
+    """旗舰。"""
+    FORTRESS = '要塞', '岸防要塞', 'Fortress'
+    """要塞（岸防要塞）。"""
+    PORT = '港口', '海军基地', 'Port'
+    """港口（海军基地）。"""
+    AIRFIELD = '机场', '空军基地', 'Airfield'
+    """机场（空军基地）。"""
+    TUNER = '调谐', '调谐舰', '?'
+    """调谐（调谐舰）。"""
+
+
+@enum.unique
+class ShipType(_VesselLabel):
+    """玩家舰种使用百科缩写作成员名，中文简称作值。OTHER 表示未分类。
+
+    名称和缩写以[舰 R 百科的舰船类型表](https://www.zjsnrwiki.com/wiki/舰船类型)为准。
+    """
+
+    CV = '航母', '航空母舰'
+    """航母（航空母舰）。"""
+    AV = '装母', '装甲航母'
+    """装母（装甲航母）。"""
+    CVL = '轻母', '轻型航母'
+    """轻母（轻型航母）。"""
+    BB = '战列', '战列舰'
+    """战列（战列舰）。"""
+    BC = '战巡', '战列巡洋舰'
+    """战巡（战列巡洋舰）。"""
+    BBV = '航战', '航空战列舰'
+    """航战（航空战列舰）。"""
+    BBG = '导战', '反舰导弹战列舰'
+    """导战（反舰导弹战列舰）。"""
+    BG = '防战', '防空导弹战列舰'
+    """防战（防空导弹战列舰）。"""
+    CBG = '大巡', '导弹大型巡洋舰'
+    """大巡（导弹大型巡洋舰）。"""
+    CA = '重巡', '重巡洋舰'
+    """重巡（重巡洋舰）。"""
+    CL = '轻巡', '轻巡洋舰'
+    """轻巡（轻巡洋舰）。"""
+    CAV = '航巡', '航空巡洋舰'
+    """航巡（航空巡洋舰）。"""
+    CLT = '雷巡', '重雷装巡洋舰'
+    """雷巡（重雷装巡洋舰）。"""
+    KP = '导巡', '反舰导弹巡洋舰'
+    """导巡（反舰导弹巡洋舰）。"""
+    CG = '防巡', '防空导弹巡洋舰'
+    """防巡（防空导弹巡洋舰）。"""
+    DD = '驱逐', '驱逐舰'
+    """驱逐（驱逐舰）。"""
+    ASDG = '导驱', '反舰导弹驱逐舰'
+    """导驱（反舰导弹驱逐舰）。"""
+    AADG = '防驱', '防空导弹驱逐舰'
+    """防驱（防空导弹驱逐舰）。"""
+    BM = '重炮', '浅水重炮舰'
+    """重炮（浅水重炮舰）。"""
+    SS = '潜艇', '潜水艇'
+    """潜艇（潜水艇）。"""
+    SC = '炮潜', '重炮潜艇'
+    """炮潜（重炮潜艇）。"""
+    SSG = '导潜', '导弹潜艇'
+    """导潜（导弹潜艇）。"""
+    AP = '补给', '补给舰'
+    """补给（补给舰）。"""
+    OTHER = '其他', '其他'
+    """其他或未知舰种，不属于玩家可编队舰种。"""
 
     @property
     def relative_position_in_destroy(self) -> tuple[float, float]:
         """拆解界面中该舰种按钮的相对坐标。"""
-        _map: dict[ShipType, tuple[float, float]] = {
-            ShipType.CV: (0.555, 0.197),
-            ShipType.CVL: (0.646, 0.197),
-            ShipType.AV: (0.738, 0.197),
-            ShipType.BB: (0.830, 0.197),
-            ShipType.BBV: (0.922, 0.197),
-            ShipType.BC: (0.556, 0.288),
-            ShipType.CA: (0.646, 0.288),
-            ShipType.CAV: (0.738, 0.288),
-            ShipType.CLT: (0.830, 0.288),
-            ShipType.CL: (0.922, 0.288),
-            ShipType.BM: (0.556, 0.379),
-            ShipType.DD: (0.646, 0.379),
-            ShipType.SSG: (0.738, 0.379),
-            ShipType.SS: (0.830, 0.379),
-            ShipType.SC: (0.922, 0.379),
-            ShipType.NAP: (0.555, 0.470),
-            ShipType.ASDG: (0.646, 0.470),
-            ShipType.AADG: (0.738, 0.470),
-            ShipType.KP: (0.830, 0.470),
-            ShipType.CG: (0.922, 0.470),
-            ShipType.CBG: (0.555, 0.561),
-            ShipType.BG: (0.646, 0.561),
-            ShipType.Other: (0.738, 0.561),
-        }
-        if self not in _map:
-            raise ValueError(f'{self.value}的解装筛选坐标尚未校准')
-        return _map[self]
+        if self not in _DESTROY_FILTER_POSITIONS:
+            raise ValueError(f'{self.value}没有对应的解装筛选按钮')
+        return _DESTROY_FILTER_POSITIONS[self]
+
+
+# 建造 → 解装 → 添加 → 类型。按 1280x720 实测按钮中心逐行记录。
+# 最后一排只有大巡、导战、防战。左侧的「其他」是国籍筛选项。
+_DESTROY_FILTER_POSITIONS = {
+    ship: (x / 1280, y / 720)
+    for y, row in (
+        (141, (ShipType.CV, ShipType.CVL, ShipType.AV, ShipType.BB, ShipType.BBV)),
+        (208, (ShipType.BC, ShipType.CA, ShipType.CAV, ShipType.CLT, ShipType.CL)),
+        (274, (ShipType.BM, ShipType.DD, ShipType.SSG, ShipType.SS, ShipType.SC)),
+        (342, (ShipType.AP, ShipType.ASDG, ShipType.AADG, ShipType.KP, ShipType.CG)),
+        (407, (ShipType.CBG, ShipType.BBG, ShipType.BG)),
+    )
+    for x, ship in zip((711, 828, 947, 1066, 1186)[: len(row)], row, strict=True)
+}
 
 
 class DestroyShipWorkMode(IntEnum):

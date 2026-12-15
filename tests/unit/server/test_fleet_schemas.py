@@ -1,15 +1,12 @@
 """后端编队请求契约的定向测试。"""
 
 import pytest
-from autowsgr_native.vessel_type import VesselType
 from pydantic import ValidationError
 
 from autowsgr.combat import CombatPlan
 from autowsgr.combat.fleet import (
-    NATIVE_VESSEL_TYPE_BY_CODE,
     FleetSelectionSource,
     fleet_slot_from_api,
-    ship_type_from_native,
 )
 from autowsgr.server.schemas import (
     CombatPlanRequest,
@@ -166,14 +163,15 @@ def test_invalid_candidate_ship_type_is_rejected():
     ('code', 'expected'),
     [
         ('aadg', (ShipType.AADG,)),
-        ('ap', (ShipType.NAP,)),
+        ('ap', (ShipType.AP,)),
         ('asdg', (ShipType.ASDG,)),
         ('av', (ShipType.AV,)),
         ('bb', (ShipType.BB,)),
-        ('bbg', (ShipType.BG,)),
+        ('bbg', (ShipType.BBG,)),
         ('bbv', (ShipType.BBV,)),
         ('bc', (ShipType.BC,)),
-        ('bg', (ShipType.CBG,)),
+        ('bg', (ShipType.BG,)),
+        ('cbg', (ShipType.CBG,)),
         ('bm', (ShipType.BM,)),
         ('ca', (ShipType.CA,)),
         ('cav', (ShipType.CAV,)),
@@ -201,88 +199,10 @@ def test_api_ship_type_code_maps_to_domain_enum(
     assert slot.primary.ship_types == expected
 
 
-@pytest.mark.parametrize(
-    ('native_type', 'expected'),
-    [
-        (VesselType.AADG, ShipType.AADG),
-        (VesselType.AP, ShipType.NAP),
-        (VesselType.ASDG, ShipType.ASDG),
-        (VesselType.AV, ShipType.AV),
-        (VesselType.BB, ShipType.BB),
-        (VesselType.BBG, ShipType.BG),
-        (VesselType.BG, ShipType.CBG),
-        (VesselType.BBV, ShipType.BBV),
-        (VesselType.BC, ShipType.BC),
-        (VesselType.BM, ShipType.BM),
-        (VesselType.CA, ShipType.CA),
-        (VesselType.CAV, ShipType.CAV),
-        (VesselType.CG, ShipType.CG),
-        (VesselType.CL, ShipType.CL),
-        (VesselType.CLT, ShipType.CLT),
-        (VesselType.CV, ShipType.CV),
-        (VesselType.CVL, ShipType.CVL),
-        (VesselType.DD, ShipType.DD),
-        (VesselType.KP, ShipType.KP),
-        (VesselType.SC, ShipType.SC),
-        (VesselType.SS, ShipType.SS),
-        (VesselType.SSG, ShipType.SSG),
-    ],
-)
-def test_native_vessel_type_maps_to_domain_enum(
-    native_type: VesselType,
-    expected: ShipType,
-):
-    assert ship_type_from_native(native_type) is expected
-    assert native_type.as_chinese() == expected.value
-
-
-def test_native_fleet_codes_are_complete():
-    assert set(NATIVE_VESSEL_TYPE_BY_CODE) == {
-        'cv',
-        'cvl',
-        'av',
-        'bb',
-        'bbv',
-        'bc',
-        'ca',
-        'cav',
-        'clt',
-        'cl',
-        'bm',
-        'dd',
-        'ssg',
-        'ss',
-        'sc',
-        'ap',
-        'asdg',
-        'aadg',
-        'kp',
-        'cg',
-        'bbg',
-        'bg',
-    }
-
-
-def test_non_fleet_native_type_is_rejected():
-    with pytest.raises(ValueError, match='不支持的 native 舰种'):
-        ship_type_from_native(VesselType.Airfield)
-
-
-@pytest.mark.parametrize(
-    ('code', 'expected'),
-    [
-        ('cf', ShipType.CV),
-        ('cgaa', ShipType.CG),
-        ('cbg', ShipType.CBG),
-        ('ddg', ShipType.ASDG),
-        ('ddgaa', ShipType.AADG),
-    ],
-)
-def test_legacy_ship_type_aliases_are_accepted(code: str, expected: ShipType):
-    rule = FleetRuleRequest.model_validate({'name': '测试舰船', 'ship_type': [code]})
-    slot = fleet_slot_from_api(rule.model_dump(exclude_none=True))
-    assert slot.primary is not None
-    assert slot.primary.ship_types == (expected,)
+@pytest.mark.parametrize('code', ['cf', 'cgaa', 'ddg', 'ddgaa', 'aabg', 'nap', 'airfield', '?'])
+def test_unknown_and_enemy_only_codes_are_rejected(code: str) -> None:
+    with pytest.raises(ValidationError, match='ship_type 不合法'):
+        FleetRuleRequest.model_validate({'name': '测试舰船', 'ship_type': [code]})
 
 
 @pytest.mark.parametrize('action', [0, 6, True])

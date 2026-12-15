@@ -15,6 +15,7 @@ from autowsgr.types import ShipType
 from autowsgr.vision.ship_card_recognizer import (
     ShipCardRecognitionError,
     WsgNccShipCardRecognizer,
+    _canonical_ships,
     load_default_ship_card_recognizer,
 )
 
@@ -566,3 +567,34 @@ def test_wsg_ncc_real_cpu_engine_rejects_low_confidence_rgb_numpy_card(
     identity = recognizer.recognize([first])[0]
 
     assert identity is None
+
+
+def test_ship_library_uses_fleet_codes(tmp_path: Path) -> None:
+    ships = [
+        {'id': i, 'name': f'样本{i}', 'ship_type': code}
+        for i, code in enumerate(['cbg', 'bbg', 'bg', 'ap'])
+    ]
+    manifest = tmp_path / 'manifest.json'
+    manifest.write_text(json.dumps({'ships': ships}), encoding='utf-8')
+    assert [row[2] for row in _canonical_ships(manifest).values()] == [
+        ShipType.CBG,
+        ShipType.BBG,
+        ShipType.BG,
+        ShipType.AP,
+    ]
+
+
+def test_ship_library_rejects_conflicting_type_labels(tmp_path: Path) -> None:
+    from autowsgr.vision.named_portrait_matcher import NamedPortraitMatcher
+
+    manifest = tmp_path / 'manifest.json'
+    data = {
+        'schema_version': 4,
+        'labels': {'ship_types': {'bg': '大巡'}},
+        'ships': [{'id': 1020, 'name': '阿拉斯加·改', 'ship_type': 'bg'}],
+    }
+    manifest.write_text(json.dumps(data), encoding='utf-8')
+    with pytest.raises(ShipCardRecognitionError, match=r'bg / 大巡.*请更新资料库'):
+        _canonical_ships(manifest)
+    with pytest.raises(ValueError, match=r'bg / 大巡.*请更新资料库'):
+        NamedPortraitMatcher(tmp_path)

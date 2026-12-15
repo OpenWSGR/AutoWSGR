@@ -2,7 +2,9 @@ from functools import lru_cache
 
 import cv2
 import numpy as np
-from autowsgr_native.recognition import locate, recognize_enemy, recognize_map
+from autowsgr_native.recognition import locate, recognize_map
+
+from autowsgr.vision.enemy_glyphs import recognize_enemy
 
 
 _TARGET_H = 720
@@ -30,14 +32,7 @@ class ApiDll:
                 interpolation=cv2.INTER_AREA,
             )
         image = image.astype(np.uint8, copy=False)
-        try:
-            return recognize_map(image)
-        except BaseException as exc:
-            # Native 0.3 在找不到连通块时可能抛出 PyO3 的 PanicException。
-            # 该类型不能直接导入，且不继承 Exception。只把它转为控制器可记录的错误。
-            if type(exc).__module__ != 'pyo3_runtime' or type(exc).__name__ != 'PanicException':
-                raise
-            raise RuntimeError(f'Native 地图识别失败，{exc}') from exc
+        return recognize_map(image)
 
 
 @lru_cache(maxsize=1)

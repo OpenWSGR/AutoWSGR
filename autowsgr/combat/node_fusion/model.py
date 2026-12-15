@@ -33,7 +33,8 @@ if TYPE_CHECKING:
     from autowsgr.combat.node_fusion.enemy import EnemyObservation
 
 
-MODEL_VERSION = 'history-fusion-4'
+# 防战加入舰类集合后，误识别概率的分母和 BG 的含义都改变了。
+MODEL_VERSION = 'history-fusion-5'
 
 
 @dataclass(frozen=True, slots=True)

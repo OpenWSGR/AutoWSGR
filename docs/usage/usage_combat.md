@@ -87,7 +87,7 @@ enemy_rules:
   - ["SS > 0", 5]
 ```
 
-- 条件支持 `==`、`!=`、`>`、`>=`、`<`、`<=`，可用 `+` 求和、`and` 同时判断。要表达“或”，请分为多条规则。补给舰用 `AP`，大巡用 `CBG`，导战用 `BBG`。单写 `BG` 会因歧义报错。
+- 条件支持 `==`、`!=`、`>`、`>=`、`<`、`<=`，可用 `+` 求和、`and` 同时判断。要表达“或”，请分为多条规则。补给舰用 `AP`，大巡用 `CBG`，导战用 `BBG`，防战用 `BG`。防战尚无敌舰图像模板，不能依赖它触发战斗规则。升级旧计划前请查阅[舰种迁移表](../developer/vessel-types.md#迁移现有配置)。
 - 动作可填 `retreat`（撤退）、`detour`（迂回）或阵型编号。规则要求迂回但该点不能迂回时会报错。只想在有按钮时尝试迂回，可用 `detour: true`。
 - 索敌失败可指定 `formation_when_spot_enemy_fails`。若启用 `SL_when_spot_enemy_fails`，索敌失败时优先中断本场。`SL_when_detour_fails` 默认为 `true`，`SL_when_enter_fight` 默认为 `false`。
 - 规则触发 SL 时，[战斗引擎](../../autowsgr/combat/engine.py)会尝试重启游戏。此处[重启](../../autowsgr/ops/startup.py)默认使用官服包名，小米和应用宝用户请留意重启目标。

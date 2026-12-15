@@ -9,12 +9,13 @@ from typing import TYPE_CHECKING
 
 import cv2
 
-from autowsgr.types import ShipType
-from autowsgr.vision.ship_card_recognizer import _SHIP_TYPE_CODES
+from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPE_BY_CODE, validate_ship_library_types
 
 
 if TYPE_CHECKING:
     import numpy as np
+
+    from autowsgr.types import ShipType
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,13 +53,14 @@ class NamedPortraitMatcher:
         entries = manifest.get('ships') if isinstance(manifest, dict) else None
         if not isinstance(entries, list) or not entries:
             raise ValueError('舰船资源 manifest 缺少非空 ships 列表')
+        validate_ship_library_types(manifest)
         records: list[NamedPortraitRecord] = []
         seen_ids: set[int] = set()
         for index, entry in enumerate(entries):
             if not isinstance(entry, dict):
                 raise TypeError(f'舰船资源 manifest 条目格式错误: {index}')
             portrait = entry.get('portrait')
-            type_value = _SHIP_TYPE_CODES.get(str(entry.get('ship_type', '')).lower())
+            ship_type = FLEET_VESSEL_TYPE_BY_CODE.get(str(entry.get('ship_type', '')).lower())
             ship_id = entry.get('id')
             name = entry.get('name')
             if (
@@ -68,7 +70,7 @@ class NamedPortraitMatcher:
                 or not name.strip()
                 or not isinstance(portrait, str)
                 or not portrait.strip()
-                or type_value is None
+                or ship_type is None
             ):
                 raise ValueError(f'舰船资源 manifest 条目无效: {index}')
             portrait_path = self._root / portrait
@@ -82,7 +84,7 @@ class NamedPortraitMatcher:
                     ship_id=ship_id,
                     name=name.strip(),
                     search_name=str(entry.get('search_name') or name).strip(),
-                    ship_type=ShipType(type_value),
+                    ship_type=ship_type,
                     portrait_path=portrait_path,
                 )
             )

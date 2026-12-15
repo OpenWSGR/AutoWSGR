@@ -56,8 +56,8 @@ def test_all_packaged_normal_maps_are_complete() -> None:
 def test_ship_types_follow_reviewed_contract() -> None:
     names = set(ENEMY_VESSEL_LABELS.values())
     assert names == tracking_map.SHIP_TYPES
-    assert {'大巡', '导战', '旗舰', '机场', '调谐'} <= names
-    assert names.isdisjoint({'无', '防战'})
+    assert {'大巡', '导战', '防战', '旗舰', '机场', '调谐'} <= names
+    assert '无' not in names
     raw = _simple()
     for name in names:
         raw['A']['enemy_formations'] = [{'formation': 1, 'ships': [name]}]

@@ -202,20 +202,22 @@ class TestParseLegacyCondition:
         with pytest.raises(ValueError, match='无法解析'):
             _parse_legacy_condition(condition)
 
-    @pytest.mark.parametrize(
-        ('condition', 'canonical_field'),
-        [('NAP > 0', 'AP'), ('CBG > 0', 'BG')],
-    )
-    def test_unambiguous_legacy_ship_codes_are_normalized(
-        self,
-        condition: str,
-        canonical_field: str,
-    ):
-        assert _parse_legacy_condition(condition)[0].field == canonical_field
+    @pytest.mark.parametrize('code', ['CBG', 'BBG', 'BG', 'AP'])
+    def test_wiki_codes_are_independent(self, code: str) -> None:
+        rule = RuleEngine.from_legacy_rules([[f'{code} > 0', 'retreat']])
+        for other in ('CBG', 'BBG', 'BG', 'AP'):
+            action = RuleResult.RETREAT if code == other else RuleResult.NO_ACTION
+            assert rule.evaluate({other: 1}).result is action
 
-    def test_ambiguous_bg_rule_requires_explicit_migration(self):
-        with pytest.raises(ValueError, match=r'CBG.*BBG'):
-            _parse_legacy_condition('BG > 0')
+    def test_sum_keeps_distinct_codes(self) -> None:
+        rule = RuleEngine.from_legacy_rules([['CBG + BG + BBG >= 3', 'retreat']])
+        assert rule.evaluate({'CBG': 1, 'BG': 1, 'BBG': 1}).result is RuleResult.RETREAT
+        assert rule.evaluate({'BG': 2}).result is RuleResult.NO_ACTION
+
+    @pytest.mark.parametrize('code', ['NAP', 'AABG'])
+    def test_unknown_codes_are_rejected(self, code: str) -> None:
+        with pytest.raises(ValueError, match='未知舰种代码'):
+            _parse_legacy_condition(f'{code} > 0')
 
     def test_rejects_boolean_formation_action(self):
         with pytest.raises(ValueError, match='无法识别的动作值'):

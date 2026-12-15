@@ -297,7 +297,7 @@ class TestIndependentShipRules:
             patch.object(
                 page,
                 '_detect_hit_ship_type',
-                side_effect=[ShipType.BB, ShipType.BG],
+                side_effect=[ShipType.BB, ShipType.BBG],
             ) as detect_ship_type,
             patch(
                 'autowsgr.ui.choose_ship_page.read_ship_level_at_card',
@@ -307,7 +307,7 @@ class TestIndependentShipRules:
         ):
             matched = page._click_ship_in_list(
                 '密苏里',
-                ship_type=(ShipType.BG,),
+                ship_type=(ShipType.BBG,),
                 min_level=100,
             )
 

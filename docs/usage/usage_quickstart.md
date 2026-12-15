@@ -97,6 +97,11 @@ uv run python examples/auto_daily.py --config local.yaml
 
 ## 更新
 
+使用 Native 0.4 的版本按[舰种迁移表](../developer/vessel-types.md#迁移现有配置)解释舰种。
+**先检查旧计划和船卡资源**。原来表示大巡的舰队代码 `bg` 要改成 `cbg`，新版 `bg` 表示防战。
+已生成的 GUI 配置也要同步检查。预编译包覆盖 Windows x64、Apple 芯片 macOS、
+Linux glibc x86_64 和 ARM64，使用常规 CPython 3.12–3.14。其他平台可能需要从源码编译。
+
 使用上述 Git 安装方式时，先停止脚本，备份个人配置和计划，再在仓库根目录执行以下命令。
 
 ```sh
@@ -104,7 +109,7 @@ git pull --ff-only
 uv sync --locked
 ```
 
-如果项目专用环境曾同时安装 `opencv-python` 和 `opencv-python-headless`，首次升级到 Native 0.3.1 时，改用下面的命令同步并验证。两包共用 `cv2` 文件，移除完整版可能删掉 headless 仍需的文件。若已经同步后遇到 `ModuleNotFoundError: cv2`，同一组命令也能修复。开发环境在同步命令中加上 `--extra dev`。
+如果项目专用环境曾同时安装 `opencv-python` 和 `opencv-python-headless`，首次从 Native 0.3.0 升级时，改用下面的命令同步并验证。两包共用 `cv2` 文件，移除完整版可能删掉 headless 仍需的文件。若已经同步后遇到 `ModuleNotFoundError: cv2`，同一组命令也能修复。开发环境在同步命令中加上 `--extra dev`。
 
 ```sh
 uv sync --locked --reinstall-package opencv-python-headless

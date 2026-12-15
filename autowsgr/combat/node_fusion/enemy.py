@@ -1,6 +1,6 @@
 """从同一索敌截图采集舰类槽位、阵型和迂回按钮证据。
 
-这里只记录识别结果，不推断节点。``None`` 表示没有可用证据；尤其 native 的
+这里只记录识别结果，不推断节点。``None`` 表示没有可用证据；尤其主仓的
 ``NO`` 同时可能表示空槽或识别失败，不能据此确定该槽没有舰船。
 """
 
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from autowsgr.combat.recognition import (
     normalize_enemy_formation,
@@ -53,9 +53,23 @@ class EnemyObservation:
     detour_score: float | None
     valid_slots: bool = True
 
+    @classmethod
+    def from_record(cls, raw: dict[str, Any]) -> EnemyObservation:
+        """重放时核对代号和已记录的中文解释，防止相同代号被解释为另一种舰。"""
+        values = dict(raw)
+        values['raw_slots'] = tuple(raw['raw_slots'])
+        values['ships'] = tuple(raw['ships'])
+        observation = cls(**values)
+        # 仅有中文真值的标注记录没有原始识别代号。
+        if observation.valid_slots and observation.raw_slots:
+            for code, label in zip(observation.raw_slots, observation.ships, strict=True):
+                if ENEMY_VESSEL_LABELS.get(code) != label:
+                    raise ValueError(f'舰种记录 {code} 与 {label} 不一致，请使用采集时的后端版本')
+        return observation
+
     @property
     def counts(self) -> dict[str, int]:
-        """保留旧敌舰规则语义：统计原始代号，忽略 NO，包含 ALL。"""
+        """按主仓代号统计，忽略 NO，包含 ALL。"""
         counts = dict(Counter(code for code in self.raw_slots if code != 'NO'))
         counts['ALL'] = sum(counts.values())
         return counts
