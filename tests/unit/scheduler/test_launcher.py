@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from autowsgr.infra import OCRConfig
 from autowsgr.scheduler.launcher import Launcher
 
 
@@ -71,19 +71,23 @@ def test_ctrl_not_connected_raises() -> None:
 
 
 def test_build_context_creates_game_context() -> None:
-    """build_context 应构造 GameContext 并注入依赖。"""
+    """默认同时注入通用 OCR 和增强船只 OCR。"""
     launcher = Launcher()
-    cfg = MagicMock()
+    cfg = MagicMock(ocr=OCRConfig())
     ctrl = MagicMock()
     ocr = MagicMock()
     launcher.set_config(cfg)
     launcher._ctrl = ctrl
     launcher._ocr = ocr
 
-    ctx = launcher.build_context()
+    with patch('autowsgr.scheduler.launcher.OCREngine.create') as create:
+        ctx = launcher.build_context()
+
+    create.assert_called_once_with(engine='fastocr', gpu=False)
     assert ctx.ctrl is ctrl
     assert ctx.config is cfg
     assert ctx.ocr is ocr
+    assert ctx.ship_ocr is create.return_value
 
 
 def test_launch_sequence() -> None:
@@ -104,11 +108,7 @@ def test_launch_sequence() -> None:
 
 def _launcher_with_enhanced_ship_ocr(enabled: bool) -> Launcher:
     launcher = Launcher()
-    launcher.set_config(
-        MagicMock(
-            ocr=SimpleNamespace(enhanced_ship_ocr=enabled),
-        ),
-    )
+    launcher.set_config(MagicMock(ocr=OCRConfig(enhanced_ship_ocr=enabled)))
     return launcher
 
 
@@ -132,3 +132,47 @@ def test_create_ship_ocr_enabled_uses_fastocr():
         assert launcher.create_ship_ocr() is fastocr
 
     create.assert_called_once_with(engine='fastocr', gpu=False)
+
+
+@pytest.mark.parametrize('error_type', [ImportError, OSError, RuntimeError])
+def test_fastocr_init_failure_keeps_easyocr(error_type: type[Exception]) -> None:
+    launcher = _launcher_with_enhanced_ship_ocr(True)
+    launcher._ctrl = MagicMock()
+    easyocr = MagicMock()
+    launcher._ocr = easyocr
+    error = error_type('模型加载失败')
+    with (
+        patch('autowsgr.scheduler.launcher.OCREngine.create', side_effect=error),
+        patch('autowsgr.scheduler.launcher._log') as log,
+    ):
+        ctx = launcher.build_context()
+
+    assert ctx.ocr is easyocr
+    assert ctx.ship_ocr is None
+    assert ctx.config.ocr.enhanced_ship_ocr is True
+    log.warning.assert_called_once()
+    message, *args = log.warning.call_args.args
+    warning = message.format(*args)
+    assert 'EasyOCR' in warning
+    assert str(error) in warning
+
+
+def test_easyocr_init_failure_still_stops_startup() -> None:
+    launcher = _launcher_with_enhanced_ship_ocr(True)
+    launcher._ctrl = MagicMock()
+    with (
+        patch(
+            'autowsgr.scheduler.launcher.EasyOCREngine.create', side_effect=RuntimeError('EasyOCR')
+        ),
+        pytest.raises(RuntimeError, match='EasyOCR'),
+    ):
+        launcher.build_context()
+
+
+def test_fastocr_init_does_not_swallow_interrupts() -> None:
+    launcher = _launcher_with_enhanced_ship_ocr(True)
+    with (
+        patch('autowsgr.scheduler.launcher.OCREngine.create', side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        launcher.create_ship_ocr()

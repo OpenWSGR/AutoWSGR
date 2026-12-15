@@ -141,6 +141,22 @@ class TestIntensifyConfig:
 
 
 class TestUserConfig:
+    @pytest.mark.parametrize(
+        ('ocr_yaml', 'expected'),
+        [
+            ('', True),
+            ('ocr: {gpu: false}', True),
+            ('ocr: {enhanced_ship_ocr: false}', False),
+        ],
+    )
+    def test_enhanced_ship_ocr_yaml_default(
+        self, tmp_yaml: Callable[[str, str], Path], ocr_yaml: str, expected: bool
+    ) -> None:
+        content = 'emulator: {serial: emulator-5554, path: /tmp/emulator}\n' + ocr_yaml
+        config = UserConfig.from_yaml(tmp_yaml('settings.yaml', content))
+
+        assert config.ocr.enhanced_ship_ocr is expected
+
     def test_unused_bathroom_feature_count_is_removed(self):
         config = UserConfig(
             emulator=EmulatorConfig(
