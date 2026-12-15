@@ -30,7 +30,7 @@ dependencies = [
     "easyocr>=1.7.1",
     "maafw>=6,<6.1",
     "adbutils>=2.0,<3.0",
-    "autowsgr_native==0.3.0",
+    "autowsgr_native==0.3.1",
     "av>=12.0",
     # RuleSpec uses a Python 3.12 type alias (pydantic/pydantic#10713).
     "pydantic>=2.10,<3.0",

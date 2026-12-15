@@ -85,7 +85,7 @@ emulator:
 |---|---|---|
 | `device 'emulator-5554' not found` | Instance offline or serial changed | Check `adb devices -l` and verify the intended instance before updating `emulator.serial` |
 | `device '127.0.0.1:16384' not found` | ADB server not connected to TCP device | Code auto-connects now; if still failing, manually `adb connect 127.0.0.1:16384` |
-| `ModuleNotFoundError: cv2` | opencv-python + opencv-python-headless conflict | `uv pip uninstall opencv-python` then `uv sync` (project uses headless) |
+| `ModuleNotFoundError: cv2` | Removing opencv-python can delete files shared with opencv-python-headless | In the updated project's dedicated environment, run `uv sync --locked --reinstall-package opencv-python-headless` (add `--extra dev` for development). For inexact sync, follow [the installation steps](../autowsgr-setup/SKILL.md#1-安装并验证环境). |
 | `ModuleNotFoundError: retry` | Missing files in `retry2`, which provides `adbutils` with the `retry` module | `uv sync --locked --inexact --reinstall-package retry2` |
 | `scrcpy video stream no first frame` | JAR not pushed, device too slow, or port conflict | Check `autowsgr/data/bin/scrcpy-server.jar` exists; increase screenshot_timeout |
 | `未发现已连接的 ADB 设备` | No emulator process running or ADB server down | Start emulator; run `adb start-server` |

@@ -28,6 +28,18 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python }}
+      # Reproduce the old shared cv2 installation on one runner. Other jobs start clean.
+      - name: Upgrade from Native 0.3.0 with both OpenCV distributions
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          uv venv
+          uv pip install --only-binary :all: autowsgr-native==0.3.0 opencv-python==5.1.0.95 opencv-python-headless==5.1.0.95
+          uv sync --locked --extra dev --reinstall-package opencv-python-headless
+          uv pip check
+          uv run --no-sync python - <<'PYTHON'
+          from importlib.metadata import distributions
+          assert {d.name for d in distributions() if d.name.startswith('opencv-')} == {'opencv-python-headless'}
+          PYTHON
       # pytest and its plugins are in the dev extra. A fresh `uv run` only
       # installs the default dependencies, then fails with `Failed to spawn: pytest`.
       - name: Run tests with coverage
