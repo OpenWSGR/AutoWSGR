@@ -2,6 +2,8 @@
 
 ## 开发环境
 
+用户要求一键安装 AutoWSGR、配置模拟器或安装战舰少女 R 时，请按 [安装技能](.agents/skills/autowsgr-setup/SKILL.md) 执行。
+
 ```bash
 git clone git@github.com:OpenWSGR/AutoWSGR.git
 cd AutoWSGR

@@ -4,11 +4,9 @@
 
 ## 让 Agent 一键配置
 
-在支持仓库技能的 Agent 中打开本项目，发送下面这句话：
+把下面的指令发给能在本机执行命令的 Agent。即使它不会自动发现技能，也能按 [SKILL.md](../../.agents/skills/autowsgr-setup/SKILL.md) 操作。
 
-> 用 $autowsgr-setup 帮我装好 AutoWSGR 环境，配置模拟器并安装战舰少女 R，登录我自己来。
-
-还没下载项目时，可让 Agent 先获取 [仓库源码](https://github.com/OpenWSGR/AutoWSGR)，再按 [SKILL.md](../../.agents/skills/autowsgr-setup/SKILL.md) 执行。
+> 请使用本地 AutoWSGR 仓库，如果还没有就从 https://github.com/OpenWSGR/AutoWSGR 获取。阅读 `.agents/skills/autowsgr-setup/SKILL.md`，帮我配好环境和模拟器，装好战舰少女 R。登录我自己来。
 
 Agent 会检查并补齐 uv、Python、AutoWSGR 和依赖。你可以先选模拟器，再按原账号选择游戏渠道，两次都会优先列出已安装的选项。官服支持自动下载，小米或应用宝可能需要提供对应渠道的 APK。
 

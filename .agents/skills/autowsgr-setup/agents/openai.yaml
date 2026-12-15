@@ -1,4 +1,0 @@
-interface:
-  display_name: "AutoWSGR 一键配置"
-  short_description: "安装并验证 AutoWSGR 环境、安卓模拟器和战舰少女 R"
-  default_prompt: "用 $autowsgr-setup 帮我装好 AutoWSGR 环境，配置模拟器并安装战舰少女 R，登录我自己来。"
