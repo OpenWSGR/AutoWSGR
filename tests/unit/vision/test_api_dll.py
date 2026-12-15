@@ -58,6 +58,7 @@ def test_recognize_map_tall_image(
 ) -> None:
     """recognize_map resizes tall images before delegating."""
     image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    image[0, 0] = 225
     resized = np.zeros((720, 1280, 3), dtype=np.uint8)
     mock_cv2_resize.return_value = resized
     mock_native.recognize_map.return_value = 'map_result'
@@ -83,6 +84,7 @@ def test_recognize_map_short_image(
 ) -> None:
     """recognize_map does not resize short images."""
     image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    image[0, 0] = 225
     mock_native.recognize_map.return_value = 'map_result'
 
     dll = ApiDll()
@@ -118,3 +120,46 @@ def test_recognize_enemy_delegates(mock_native: MagicMock) -> None:
 
     mock_native.recognize_enemy.assert_called_once_with(images)
     assert result == 'enemy_name'
+
+
+@pytest.mark.parametrize('shape', [(0, 12, 3), (60, 0, 3), (100, 48, 3)])
+def test_blank_map_does_not_reach_legacy_native(
+    mock_native: MagicMock, shape: tuple[int, int, int]
+) -> None:
+    assert ApiDll().recognize_map(np.full(shape, 50, dtype=np.uint8)) == '\x00'
+    mock_native.recognize_map.assert_not_called()
+
+
+def test_legacy_map_panic_becomes_recoverable_error(mock_native: MagicMock) -> None:
+    panic = type('PanicException', (BaseException,), {'__module__': 'pyo3_runtime'})
+    error = panic('index out of bounds')
+    mock_native.recognize_map.side_effect = error
+    image = np.zeros((20, 40, 3), dtype=np.uint8)
+    image[0, 0] = 20
+    with pytest.raises(RuntimeError, match='Native 地图识别失败') as caught:
+        ApiDll().recognize_map(image)
+    assert caught.value.__cause__ is error
+
+
+@pytest.mark.parametrize('error', [KeyboardInterrupt, SystemExit, ValueError])
+def test_map_recognition_propagates_other_errors(
+    mock_native: MagicMock, error: type[BaseException]
+) -> None:
+    mock_native.recognize_map.side_effect = error
+    image = np.zeros((20, 40, 3), dtype=np.uint8)
+    image[0, 0] = 225
+    with pytest.raises(error):
+        ApiDll().recognize_map(image)
+
+
+def test_map_rejects_non_color_images(mock_native: MagicMock) -> None:
+    with pytest.raises(ValueError, match='颜色通道'):
+        ApiDll().recognize_map(np.zeros((20, 40), dtype=np.uint8))
+    mock_native.recognize_map.assert_not_called()
+
+
+def test_tall_narrow_map_keeps_positive_resize_width(mock_native: MagicMock) -> None:
+    image = np.zeros((1440, 1, 3), dtype=np.uint8)
+    image[20:50] = 225
+    ApiDll().recognize_map(image)
+    assert mock_native.recognize_map.call_args.args[0].shape == (720, 1, 3)

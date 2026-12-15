@@ -25,3 +25,11 @@ def test_resize_and_recognize_with_installed_wheels() -> None:
     api = get_api_dll()
     assert api.recognize_enemy([slot]) == 'NO'
     assert api.locate(image) == [[8, 25]]
+
+
+def test_blank_and_visible_map_node_with_installed_wheel() -> None:
+    crop = np.zeros((540, 40, 3), dtype=np.uint8)
+    api = get_api_dll()
+    assert api.recognize_map(crop) == '\x00'
+    crop[20:50, 10:16] = 225
+    assert api.recognize_map(crop) == 'I'
