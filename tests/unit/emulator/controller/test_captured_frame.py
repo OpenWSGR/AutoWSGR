@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
@@ -108,14 +109,13 @@ def test_decode_loop_publishes_every_decoded_frame(monkeypatch: pytest.MonkeyPat
     ctrl = _controller()
     images = [np.zeros((2, 2, 3), dtype=np.uint8), np.ones((2, 2, 3), dtype=np.uint8)]
     codec = MagicMock()
-    codec.parse.return_value = ['packet']
     codec.decode.return_value = [
         SimpleNamespace(to_ndarray=lambda image=x, **_: image) for x in images
     ]
     # av 的扩展类型不可修改，因此替换模块中暴露的类。
     monkeypatch.setattr(av, 'CodecContext', SimpleNamespace(create=lambda *_: codec))
     ctrl._video_socket = MagicMock()
-    ctrl._video_socket.recv.side_effect = [b'packet', b'']
+    ctrl._video_socket.recv.side_effect = [struct.pack('>QI', 0, 6), b'packet', b'']
     captured = []
     publish = ctrl._publish_frame
 
@@ -125,6 +125,9 @@ def test_decode_loop_publishes_every_decoded_frame(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(ctrl, '_publish_frame', record)
     ctrl._stream_loop(ctrl._stream_id)
+    codec.parse.assert_not_called()
+    codec.decode.assert_called_once()
+    assert bytes(codec.decode.call_args.args[0]) == b'packet'
     assert len(captured) == 2
     assert captured[0].image is images[0]
     assert captured[1].image is images[1]

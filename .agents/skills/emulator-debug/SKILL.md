@@ -23,7 +23,7 @@ usersettings.yaml (emulator.type / serial)
   -> deploy scrcpy-server.jar  # push to /data/local/tmp/
   -> start scrcpy server       # app_process on device
   -> connect video socket      # LOCAL_ABSTRACT 'scrcpy'
-  -> wait first frame (10s)    # H264 decode via av
+  -> wait first frame (10s)    # PyAV decodes length-prefixed H.264 packets
 ```
 
 ## Diagnostic Procedure
@@ -87,7 +87,7 @@ emulator:
 | `device '127.0.0.1:16384' not found` | ADB server not connected to TCP device | Code auto-connects now; if still failing, manually `adb connect 127.0.0.1:16384` |
 | `ModuleNotFoundError: cv2` | Removing opencv-python can delete files shared with opencv-python-headless | In the updated project's dedicated environment, run `uv sync --locked --reinstall-package opencv-python-headless` (add `--extra dev` for development). For inexact sync, follow [the installation steps](../autowsgr-setup/SKILL.md#1-安装并验证环境). |
 | `ModuleNotFoundError: retry` | Missing files in `retry2`, which provides `adbutils` with the `retry` module | `uv sync --locked --inexact --reinstall-package retry2` |
-| `scrcpy video stream no first frame` | JAR not pushed, device too slow, or port conflict | Check `autowsgr/data/bin/scrcpy-server.jar` exists; increase screenshot_timeout |
+| No first frame or invalid video packet length | Missing JAR, protocol mismatch, slow device, or port conflict | Verify the [server version and framing options](../../../docs/architecture/emulator.md#视频与控制协议) before increasing `screenshot_timeout` |
 | `未发现已连接的 ADB 设备` | No emulator process running or ADB server down | Start emulator; run `adb start-server` |
 | `EmulatorConnectionError` after 3 retries | Persistent ADB issue | Kill all adb processes, restart emulator, then retry |
 
@@ -119,4 +119,4 @@ Serial-to-type matching patterns:
 | `autowsgr/infra/config.py` | EmulatorConfig model, YAML loading |
 | `autowsgr/types.py` | EmulatorType enum |
 | `autowsgr/scheduler/launcher.py` | Launcher.connect() entry point |
-| `autowsgr/data/bin/scrcpy-server.jar` | Bundled scrcpy server (v2.7) |
+| `autowsgr/data/bin/scrcpy-server.jar` | Bundled server matching `_SCRCPY_SERVER_VERSION` in `scrcpy.py` |

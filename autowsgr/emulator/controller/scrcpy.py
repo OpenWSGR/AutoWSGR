@@ -40,6 +40,8 @@ from autowsgr.infra.logger import caller_info, get_logger
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import numpy as np
     from adbutils import AdbConnection, AdbDevice
 
@@ -47,13 +49,17 @@ _log = get_logger('emulator')
 
 # scrcpy-server.jar 打包在 autowsgr/data/bin/ 下
 _SCRCPY_SERVER_JAR = Path(__file__).resolve().parents[2] / 'data' / 'bin' / 'scrcpy-server.jar'
-_SCRCPY_SERVER_VERSION = '2.7'
+_SCRCPY_SERVER_VERSION = '5.1'
 _DEVICE_JAR_PATH = '/data/local/tmp/scrcpy-server.jar'
 
-# ── scrcpy 2.7 控制流协议常量 ──
-# 参考：scrcpy app/src/control_msg.h / control_msg.c (v2.7)
+# scrcpy 5.1 app/src/demuxer.c：高三位依次为会话头、配置包、关键帧。
+_VIDEO_HEADER = struct.Struct('>QI')
+_SESSION_FLAG = 1 << 63
+_CONFIG_FLAG = 1 << 62
+_KEY_FRAME_FLAG = 1 << 61
+_MAX_PACKET_SIZE = 64 * 1024 * 1024
 
-# 控制消息类型
+# 控制消息类型和布局见同版本 app/src/control_msg.h 和 control_msg.c。
 _TYPE_INJECT_KEYCODE = 0
 _TYPE_INJECT_TEXT = 1
 _TYPE_INJECT_TOUCH_EVENT = 2
@@ -94,6 +100,23 @@ def _next_stream_id() -> int:
 def _next_frame_id() -> int:
     with _STREAM_ID_LOCK:
         return next(_FRAME_IDS)
+
+
+def _recv_exact(sock: socket.socket, size: int) -> bytes:
+    """读满一段帧头或载荷，短读和暂不可读时保留已收字节。"""
+    data = bytearray()
+    while len(data) < size:
+        try:
+            chunk = sock.recv(min(size - len(data), 0x10000))
+        except BlockingIOError:
+            time.sleep(0.01)
+            continue
+        if not chunk:
+            raise EOFError(f'视频流已断开，收到 {len(data)}/{size} 字节')
+        if len(chunk) == size:
+            return chunk
+        data.extend(chunk)
+    return bytes(data)
 
 
 class ScrcpyController(AndroidController):
@@ -149,7 +172,7 @@ class ScrcpyController(AndroidController):
         self._video_socket: socket.socket | None = None
         self._control_socket: socket.socket | None = None
         self._decode_thread: threading.Thread | None = None
-        self._frame_ready = threading.Event()  # 首帧就绪信号
+        self._frame_ready = threading.Event()  # 首帧就绪或解码线程已退出
         self._frame_lock = threading.Lock()
         self._reconnect_lock = threading.Lock()
         self._control_lock = threading.Lock()  # 控制流写串行化
@@ -186,17 +209,7 @@ class ScrcpyController(AndroidController):
             _log.warning('[Emulator] 无法获取设备分辨率，使用默认值 960x540')
 
         # ── 部署并启动 scrcpy-server ──
-        self._deploy_server()
-        self._start_server()
-        self._connect_video_socket()
-        self._connect_control_socket()
-        self._start_decode_thread()
-
-        # ── 等待首帧 ──
-        if not self._frame_ready.wait(timeout=self._screenshot_timeout):
-            raise EmulatorConnectionError(
-                f'scrcpy 视频流未能在 {self._screenshot_timeout}s 内产生首帧'
-            )
+        self._open_video_channel()
 
         _log.info(
             '[Emulator] 已连接设备 (scrcpy): {} ({}x{})',
@@ -285,8 +298,8 @@ class ScrcpyController(AndroidController):
             f'max_fps={self._max_fps}',
             'video_codec=h264',
             'send_device_meta=false',
-            'send_frame_meta=false',
-            'send_codec_meta=false',
+            'send_frame_meta=true',
+            'send_stream_meta=false',
             'send_dummy_byte=true',
         ]
         _log.debug('[Emulator] 启动 scrcpy-server: {}', ' '.join(cmd))
@@ -312,16 +325,24 @@ class ScrcpyController(AndroidController):
         else:
             raise EmulatorConnectionError('无法连接 scrcpy-server 视频通道（3s 超时）')
 
-        # 读取 dummy byte
-        dummy = self._video_socket.recv(1)
-        if not dummy:
-            raise EmulatorConnectionError('未收到 scrcpy dummy byte，连接可能已断开')
+        # server 发送握手字节后才等待控制连接，协议不匹配时不能让双端互等。
+        video_socket = self._video_socket
+        previous_timeout = video_socket.gettimeout()
+        try:
+            video_socket.settimeout(self._screenshot_timeout)
+            dummy = video_socket.recv(1)
+        except OSError as exc:
+            raise EmulatorConnectionError(f'scrcpy 视频握手失败：{exc}') from exc
+        finally:
+            video_socket.settimeout(previous_timeout)
+        if dummy != b'\x00':
+            raise EmulatorConnectionError('未收到有效的 scrcpy 握手字节')
         _log.debug('[Emulator] scrcpy 视频通道已连接')
 
     def _connect_control_socket(self) -> None:
         """连接 scrcpy 控制通道（video 之后建立的第二个 socket）。
 
-        scrcpy 2.7 中 ``send_dummy_byte=true`` 时 dummy byte 仅由第一个 socket
+        ``send_dummy_byte=true`` 时 dummy byte 仅由第一个 socket
         （video）发送，控制 socket 无需读取 dummy byte。
         """
         import adbutils
@@ -346,6 +367,22 @@ class ScrcpyController(AndroidController):
             pass
         _log.debug('[Emulator] scrcpy 控制通道已连接')
 
+    def _open_video_channel(self) -> None:
+        """初连和重连共用同一握手流程，只有成功解码首帧才返回。"""
+        self._deploy_server()
+        try:
+            self._start_server()
+            self._connect_video_socket()
+            self._connect_control_socket()
+            self._start_decode_thread()
+            if not self._frame_ready.wait(timeout=self._screenshot_timeout):
+                raise EmulatorConnectionError(f'scrcpy 视频流 {self._screenshot_timeout}s 内无首帧')
+            if not self._alive:
+                raise EmulatorConnectionError('scrcpy 视频流在等待首帧时中断')
+        except Exception:
+            self._close_video_channel()
+            raise
+
     def _start_decode_thread(self) -> None:
         """启动后台 H264 解码线程。"""
         with self._frame_lock:
@@ -364,33 +401,40 @@ class ScrcpyController(AndroidController):
         self._decode_thread.start()
 
     def _stream_loop(self, stream_id: int) -> None:
-        """后台解码循环：接收 H264 流并解码为 numpy 帧。"""
-        import av
+        """按 scrcpy 帧头解码完整 H.264 包，避免裸流解析器等待下一帧。"""
+        try:
+            import av
 
-        codec = av.CodecContext.create('h264', 'r')
-        video_sock = self._video_socket
-        assert video_sock is not None
-        while self._alive and stream_id == self._stream_id:
-            try:
-                raw = video_sock.recv(0x10000)
-                if not raw:
-                    if self._alive and stream_id == self._stream_id:
-                        _log.warning('[Emulator] scrcpy 视频流已断开')
-                        self._alive = False
-                    break
+            video_sock = self._video_socket
+            if video_sock is None:
+                return
+            codec = av.CodecContext.create('h264', 'r')
+            config = b''
+            while self._alive and stream_id == self._stream_id:
+                flags, size = _VIDEO_HEADER.unpack(_recv_exact(video_sock, _VIDEO_HEADER.size))
+                if flags & _SESSION_FLAG:
+                    raise ValueError('禁用流元数据后仍收到 scrcpy 会话头')
+                if not 0 < size <= _MAX_PACKET_SIZE:
+                    raise ValueError(f'scrcpy 视频包长度无效：{size}')
+                payload = _recv_exact(video_sock, size)
+                if flags & _CONFIG_FLAG:
+                    # 编码器重启或尺寸变化时会重新发送 SPS/PPS。
+                    config = payload
+                    continue
+                if flags & _KEY_FRAME_FLAG:
+                    payload = config + payload
+                for frame in codec.decode(av.Packet(payload)):
+                    self._publish_frame(frame.to_ndarray(format='rgb24'), stream_id)
 
-                for packet in codec.parse(raw):
-                    for frame in codec.decode(packet):
-                        rgb = frame.to_ndarray(format='rgb24')
-                        self._publish_frame(rgb, stream_id)
-
-            except BlockingIOError:
-                time.sleep(0.01)
-            except (ConnectionError, OSError) as exc:
-                if self._alive and stream_id == self._stream_id:
-                    _log.warning('[Emulator] scrcpy 视频流异常: {}', exc)
+        except Exception as exc:
+            if self._alive and stream_id == self._stream_id:
+                _log.warning('[Emulator] scrcpy 视频流异常: {}', exc)
+        finally:
+            # 解析或解码失败也必须触发重连，旧线程退出时不能停用新连接。
+            with self._frame_lock:
+                if stream_id == self._stream_id:
                     self._alive = False
-                break
+                    self._frame_ready.set()
 
     def _publish_frame(self, image: np.ndarray, stream_id: int) -> None:
         """原子发布图像与解码元数据，丢弃已停用视频流的帧。"""
@@ -413,10 +457,6 @@ class ScrcpyController(AndroidController):
 
         self._device = None
         self._resolution = (0, 0)
-        with self._frame_lock:
-            self._last_frame = None
-            self._last_frame_sequence = None
-            self._last_frame_captured_at = None
         _log.info('[Emulator] 已断开设备连接: {}', serial)
 
     @property
@@ -436,6 +476,9 @@ class ScrcpyController(AndroidController):
             self._alive = False
             self._stream_id = _next_stream_id()
             self._frame_ready.clear()
+            self._last_frame = None
+            self._last_frame_sequence = None
+            self._last_frame_captured_at = None
 
         if self._control_socket is not None:
             try:
@@ -443,6 +486,19 @@ class ScrcpyController(AndroidController):
             except Exception as exc:
                 _log.debug('[Scrcpy] 关闭 control socket 失败: {}', exc)
             self._control_socket = None
+
+        # 先唤醒读线程，等它退出再关闭描述符。macOS 上过早 close 会使带
+        # 超时的 recv 继续等待，即使已经 shutdown。
+        if self._video_socket is not None:
+            try:
+                self._video_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        if self._decode_thread is not None:
+            if self._decode_thread.is_alive():
+                self._decode_thread.join(timeout=3.0)
+            self._decode_thread = None
 
         if self._video_socket is not None:
             try:
@@ -458,36 +514,16 @@ class ScrcpyController(AndroidController):
                 _log.debug('[Scrcpy] 关闭 server stream 失败: {}', exc)
             self._server_stream = None
 
-        if self._decode_thread is not None:
-            self._decode_thread.join(timeout=3.0)
-            self._decode_thread = None
-
-        self._alive = False
-        self._frame_ready.clear()
-
     def _reopen_stream(self) -> None:
         """在保持 ADB 设备连接的前提下重建 scrcpy 视频流与控制流。"""
         self._close_video_channel()
-        with self._frame_lock:
-            self._last_frame = None
-            self._last_frame_sequence = None
-            self._last_frame_captured_at = None
-        self._deploy_server()
-        self._start_server()
-        self._connect_video_socket()
-        self._connect_control_socket()
-        self._start_decode_thread()
-
-        if not self._frame_ready.wait(timeout=self._screenshot_timeout):
-            raise EmulatorConnectionError(
-                f'scrcpy 视频流重连失败：{self._screenshot_timeout}s 内无首帧'
-            )
-
+        self._open_video_channel()
         _log.info('[Emulator] scrcpy 视频流已重连')
 
     def _ensure_stream_alive(self) -> None:
         """确保视频流可用，不可用时尝试一次重连。"""
-        if self._alive:
+        # 另一个调用者可能已启动重连的解码线程，仍在等首帧更新分辨率。
+        if self._alive and self._frame_ready.is_set():
             return
 
         with self._reconnect_lock:
@@ -506,18 +542,21 @@ class ScrcpyController(AndroidController):
             raise EmulatorConnectionError('scrcpy 控制通道未连接')
         return self._control_socket
 
-    def _send_control(self, data: bytes) -> None:
-        """向控制 socket 串行写入一帧消息（线程安全）。"""
-        sock = self._require_control_socket()
+    def _send_control(self, data: bytes | Callable[[], bytes]) -> None:
+        """串行写入控制消息。带坐标的消息要在重连完成后按最新尺寸编码。"""
+
+        def message() -> bytes:
+            return data if isinstance(data, bytes) else data()
+
         with self._control_lock:
+            sock = self._require_control_socket()
             try:
-                sock.sendall(data)
+                sock.sendall(message())
             except (ConnectionError, OSError) as exc:
                 _log.warning('[Emulator] 控制流发送失败，触发重连: {}', exc)
                 self._alive = False
-                self._ensure_stream_alive()
                 sock = self._require_control_socket()
-                sock.sendall(data)
+                sock.sendall(message())
 
     @staticmethod
     def _float_to_u16fp(value: float) -> int:
@@ -527,14 +566,18 @@ class ScrcpyController(AndroidController):
 
     @staticmethod
     def _float_to_i16fp(value: float) -> int:
-        """将 [-1.0, 1.0] 滚动量编码为 scrcpy i16 定点数。"""
+        """保留控制器的 ±1 限幅，按 scrcpy 的 ±16 量程编码有符号定点数。"""
         clamped = max(-1.0, min(1.0, value))
-        return round(clamped * 0x7FFF)
+        return int(clamped / 16 * (1 << 15))
 
     def _to_absolute(self, x: float, y: float) -> tuple[int, int]:
         """将相对坐标 [0.0, 1.0] 转换为设备像素坐标。"""
+        return self._event_position(x, y)[:2]
+
+    def _event_position(self, x: float, y: float) -> tuple[int, int, int, int]:
+        """从同一次读取取得像素坐标和对应的视频尺寸。"""
         w, h = self._resolution
-        return int(x * w), int(y * h)
+        return int(x * w), int(y * h), w, h
 
     def _inject_touch(
         self,
@@ -544,32 +587,28 @@ class ScrcpyController(AndroidController):
         pressure: float = 1.0,
         pointer_id: int = _POINTER_ID_FINGER,
     ) -> None:
-        """发送 INJECT_TOUCH_EVENT 控制消息（scrcpy 2.7，32 字节）。
+        """发送 INJECT_TOUCH_EVENT 控制消息（32 字节）。
 
         布局：type(1) | action(1) | pointer_id(8) | x(4) | y(4)
               | width(2) | height(2) | pressure(2) | action_button(4) | buttons(4)
         """
-        w, h = self._resolution
-        px, py = self._to_absolute(x, y)
-        u16_pressure = self._float_to_u16fp(pressure)
-        data = struct.pack(
-            '>BBqIIHHHII',
-            _TYPE_INJECT_TOUCH_EVENT,
-            action,
-            pointer_id,
-            px,
-            py,
-            w,
-            h,
-            u16_pressure,
-            0,  # action_button（触摸事件为 0）
-            0,  # buttons（触摸事件为 0）
-        )
-        # struct '>BBqIIHHHII' = 1+1+8+4+4+2+2+2+4+4 = 32 字节
-        self._send_control(data)
+
+        def encode() -> bytes:
+            return struct.pack(
+                '>BBqIIHHHII',
+                _TYPE_INJECT_TOUCH_EVENT,
+                action,
+                pointer_id,
+                *self._event_position(x, y),
+                self._float_to_u16fp(pressure),
+                0,  # action_button（触摸事件为 0）
+                0,  # buttons（触摸事件为 0）
+            )
+
+        self._send_control(encode)
 
     def _inject_keycode(self, key_code: int, action: int = _KEY_ACTION_UP) -> None:
-        """发送 INJECT_KEYCODE 控制消息（scrcpy 2.7，14 字节）。
+        """发送 INJECT_KEYCODE 控制消息（14 字节）。
 
         布局：type(1) | action(1) | keycode(4) | repeat(4) | metastate(4)
         """
@@ -591,24 +630,22 @@ class ScrcpyController(AndroidController):
         horizontal: float,
         vertical: float,
     ) -> None:
-        """发送 INJECT_SCROLL_EVENT 控制消息（scrcpy 2.7，21 字节）。"""
-        width, height = self._resolution
-        px, py = self._to_absolute(x, y)
-        data = struct.pack(
-            '>BIIHHhhI',
-            _TYPE_INJECT_SCROLL_EVENT,
-            px,
-            py,
-            width,
-            height,
-            self._float_to_i16fp(horizontal),
-            self._float_to_i16fp(vertical),
-            0,
-        )
-        self._send_control(data)
+        """发送 INJECT_SCROLL_EVENT 控制消息（21 字节）。"""
+
+        def encode() -> bytes:
+            return struct.pack(
+                '>BIIHHhhI',
+                _TYPE_INJECT_SCROLL_EVENT,
+                *self._event_position(x, y),
+                self._float_to_i16fp(horizontal),
+                self._float_to_i16fp(vertical),
+                0,
+            )
+
+        self._send_control(encode)
 
     def _inject_text(self, content: str) -> None:
-        """发送 INJECT_TEXT 控制消息（scrcpy 2.7）。
+        """发送 INJECT_TEXT 控制消息。
 
         布局：type(1) | length(4) | utf8_bytes
         最大长度 300 字节。
@@ -621,7 +658,7 @@ class ScrcpyController(AndroidController):
         self._send_control(data)
 
     def _set_clipboard(self, content: str, paste: bool = True) -> None:
-        """发送 SET_CLIPBOARD 控制消息（scrcpy 2.7）。
+        """发送 SET_CLIPBOARD 控制消息。
 
         布局：type(1) | sequence(8) | paste(1) | length(4) | utf8_bytes
 
