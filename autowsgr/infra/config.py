@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import os
 import random
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,10 +16,12 @@ from pydantic import (
     BaseModel,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
 
+from autowsgr.contracts.vessel_types import validate_destroy_filter
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import (
     DestroyShipWorkMode,
@@ -491,6 +494,24 @@ class UserConfig(BaseModel):
     remove_equipment_mode: bool = True
     """默认卸下装备"""
 
+    @model_validator(mode='before')
+    @classmethod
+    def _check_destroy_keys(cls, data: object) -> object:
+        """只检查解装字段。误拼被忽略会使模式或舰种列表回退到全选。"""
+        if not isinstance(data, Mapping):
+            return data
+        for key in data:
+            if not isinstance(key, str) or key in cls.model_fields:
+                continue
+            if key.startswith('destroy_ship_'):
+                raise ValueError(
+                    f'未知解装字段 {key!r}，请用 destroy_ship_work_mode 指定模式，'
+                    '用 destroy_ship_types 指定舰种'
+                )
+            if key == 'remove_equipment':
+                raise ValueError('配置中的 remove_equipment 应写为 remove_equipment_mode')
+        return data
+
     @field_validator('destroy_ship_work_mode', mode='before')
     @classmethod
     def _coerce_destroy_mode(cls, v: object) -> object:
@@ -517,6 +538,15 @@ class UserConfig(BaseModel):
             if key.isdigit():
                 return int(key)
         return v
+
+    @field_validator('destroy_ship_types')
+    @classmethod
+    def _validate_destroy_ship_types(
+        cls, value: list[ShipType], info: ValidationInfo
+    ) -> list[ShipType]:
+        if info.data.get('destroy_ship_work_mode') != DestroyShipWorkMode.all:
+            validate_destroy_filter(value)
+        return value
 
     # 数据路径
     plan_root: Path | None = None

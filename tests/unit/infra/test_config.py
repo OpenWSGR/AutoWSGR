@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from autowsgr.infra import (
     BattleConfig,
@@ -22,6 +23,7 @@ from autowsgr.types import (
     EmulatorType,
     OSType,
     RepairMode,
+    ShipType,
 )
 
 
@@ -294,6 +296,38 @@ destroy_ship_work_mode: 白名单
 """
         cfg = UserConfig.from_yaml(tmp_yaml('destroy_legacy.yaml', content))
         assert cfg.destroy_ship_work_mode == DestroyShipWorkMode.keep_only
+
+    def test_destroy_settings_require_a_root_mapping(
+        self, tmp_yaml: Callable[[str, str], Path]
+    ) -> None:
+        path = tmp_yaml('destroy.yaml', '- destroy_ship_types: [驱逐]\n')
+        with pytest.raises(ValidationError) as error:
+            UserConfig.from_yaml(path)
+        assert error.value.errors()[0]['type'] == 'model_type'
+
+    @pytest.mark.parametrize('types', ['', 'destroy_ship_types: []'])
+    def test_destroy_only_allows_empty_filter(
+        self, tmp_yaml: Callable[[str, str], Path], types: str
+    ) -> None:
+        content = (
+            'emulator: {serial: offline, path: /offline}\n'
+            'destroy_ship_work_mode: include\n'
+            'custom_unknown: true\n'
+            'ocr: {engine: easyocr}\n' + types
+        )
+        cfg = UserConfig.from_yaml(tmp_yaml('destroy.yaml', content))
+        assert cfg.destroy_ship_work_mode == DestroyShipWorkMode.destroy_only
+        assert cfg.destroy_ship_types == []
+
+    def test_default_destroy_mode_ignores_inactive_filter(self) -> None:
+        cfg = UserConfig.model_validate(
+            {
+                'emulator': {'serial': 'offline', 'path': '/offline'},
+                'destroy_ship_types': ['其他'],
+            }
+        )
+        assert cfg.destroy_ship_work_mode == DestroyShipWorkMode.all
+        assert cfg.destroy_ship_types == [ShipType.OTHER]
 
 
 # ── FightConfig ──

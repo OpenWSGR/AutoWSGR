@@ -6,8 +6,9 @@ import asyncio
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
+from autowsgr.contracts.vessel_types import validate_destroy_filter
 from autowsgr.infra.logger import get_logger
 from autowsgr.server.device_lease import exclusive_device_operation
 from autowsgr.server.intensify_preview_dependencies import (
@@ -35,6 +36,7 @@ from autowsgr.server.serializers import (
     serialize_intensify_material_inventory,
     serialize_intensify_target_inventory,
 )
+from autowsgr.types import ShipType
 from autowsgr.ui.intensify_workflow import IntensifyPolicy, SelectionRef
 
 
@@ -466,10 +468,18 @@ async def repair_ship(request: RepairShipRequest) -> ApiResponse:
 
 
 class DestroyRequest(BaseModel):
-    """解装请求。"""
+    """解装请求。省略 ship_types、传 null 或空列表均表示不筛选。"""
 
-    ship_types: list[str] | None = None
+    model_config = {'extra': 'forbid'}
+
+    ship_types: list[ShipType] | None = None
     remove_equipment: bool = True
+
+    @field_validator('ship_types')
+    @classmethod
+    def _validate_ship_types(cls, value: list[ShipType] | None) -> list[ShipType] | None:
+        validate_destroy_filter(value)
+        return value
 
 
 @router.post('/api/destroy', response_model=ApiResponse)
@@ -482,17 +492,12 @@ async def destroy_action(request: DestroyRequest) -> ApiResponse:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
     from autowsgr.ops import destroy_ships
-    from autowsgr.types import ShipType
-
-    ship_types = None
-    if request.ship_types:
-        ship_types = [ShipType(t) for t in request.ship_types]
 
     try:
         await asyncio.to_thread(
             destroy_ships,
             ctx,
-            ship_types=ship_types,
+            ship_types=request.ship_types or None,
             remove_equipment=request.remove_equipment,
         )
         return ApiResponse(success=True, message='解装完成')
