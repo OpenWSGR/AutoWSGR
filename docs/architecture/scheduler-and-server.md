@@ -181,6 +181,16 @@ WS   /ws/task              → 任务状态更新
 | `routes/ops.py`    | `/api/expedition/*` | 操作类接口     |
 | `routes/health.py` | `/api/health`       | 健康检查       |
 
+### 设备操作互斥
+
+系统启动、远征收取等直接操作设备的接口与后台战斗任务共用一个设备令牌。
+设备被占用时，新的设备操作返回 HTTP 409。
+
+取消请求时，调用方仍会收到 `CancelledError`。由于 `asyncio.to_thread` 中已运行的线程会继续执行，
+`exclusive_device_operation` 让已开始的路由处理函数执行完毕，在清理结束后释放令牌。
+例如，远征收取期间调用 `/api/system/stop` 会返回 HTTP 409 并保留当前上下文。
+系统启动期间，停止请求会等待启动流程退出，再处理启动结果。
+
 ### 全局上下文管理
 
 ```python
