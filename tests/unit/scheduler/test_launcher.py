@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from autowsgr.infra import EmulatorConfig, OCRConfig, UserConfig
 from autowsgr.scheduler.launcher import Launcher
@@ -62,6 +63,47 @@ def test_load_config_patches() -> None:
             save_images=False,
             channels=None,
         )
+
+
+@pytest.mark.parametrize(
+    ('settings', 'error'),
+    [
+        (
+            'destroy_ship_work_mode: 拆解舰种\ndestroy_ship_type: [驱逐]',
+            'destroy_ship_type.*destroy_ship_types',
+        ),
+        (
+            'destroy_ship_work_mod: 保留舰种\ndestroy_ship_types: [航母]',
+            'destroy_ship_work_mod.*destroy_ship_work_mode',
+        ),
+        (
+            'destroy_ship_work_mode: destroy_only\ndestroy_ship_types: [驱逐, 其他]',
+            '其他没有对应的解装筛选按钮',
+        ),
+        (
+            'destroy_ship_work_mode: keep_only\ndestroy_ship_types: [其他]',
+            '其他没有对应的解装筛选按钮',
+        ),
+        ('destroy_ship_types: [无效]', 'destroy_ship_types'),
+        ('remove_equipment: false', 'remove_equipment_mode'),
+    ],
+)
+def test_invalid_destroy_config_fails_before_connect(
+    tmp_path: Path, settings: str, error: str
+) -> None:
+    path = tmp_path / 'settings.yaml'
+    path.write_text(
+        'emulator: {serial: offline, path: /offline}\ndock_full_mode: 1\n' + settings,
+        encoding='utf-8',
+    )
+    launcher = Launcher(path)
+    with (
+        patch('autowsgr.scheduler.launcher.setup_logger'),
+        patch.object(launcher, 'connect', side_effect=AssertionError('不应连接设备')) as connect,
+        pytest.raises(ValidationError, match=error),
+    ):
+        launcher.launch()
+    connect.assert_not_called()
 
 
 def test_ctrl_not_connected_raises() -> None:

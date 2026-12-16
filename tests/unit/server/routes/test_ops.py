@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from autowsgr.server.device_lease import device_operation_lease
+from autowsgr.types import ShipType
 
 
 if TYPE_CHECKING:
@@ -319,26 +320,19 @@ class TestRepairShip:
 class TestDestroy:
     """POST /api/destroy 测试。"""
 
-    @patch('autowsgr.types.ShipType')
     @patch('autowsgr.ops.destroy_ships')
     @patch('autowsgr.server.routes.ops.get_context')
     def test_ship_type_conversion(
         self,
         mock_get_context: MagicMock,
         mock_destroy: MagicMock,
-        mock_ship_type: MagicMock,
         client: TestClient,
     ) -> None:
         """ship_types 被正确转换为 ShipType 枚举。"""
-        mock_get_context.return_value = MagicMock()
-        mock_dd = MagicMock()
-        mock_cl = MagicMock()
-        mock_ship_type.side_effect = [mock_dd, mock_cl]
-
         response = client.post(
             '/api/destroy',
             json={
-                'ship_types': ['DD', 'CL'],
+                'ship_types': ['驱逐', '轻巡'],
                 'remove_equipment': False,
             },
         )
@@ -346,13 +340,14 @@ class TestDestroy:
 
         assert response.status_code == 200
         assert data['success'] is True
-        mock_ship_type.assert_any_call('DD')
-        mock_ship_type.assert_any_call('CL')
-        mock_destroy.assert_called_once()
-        call_kwargs = mock_destroy.call_args.kwargs
-        assert call_kwargs['ship_types'] == [mock_dd, mock_cl]
-        assert call_kwargs['remove_equipment'] is False
+        mock_destroy.assert_called_once_with(
+            mock_get_context.return_value,
+            ship_types=[ShipType.DD, ShipType.CL],
+            remove_equipment=False,
+        )
+        assert mock_destroy.call_args.kwargs['ship_types'][0] is ShipType.DD
 
+    @pytest.mark.parametrize('body', [{}, {'ship_types': None}, {'ship_types': []}])
     @patch('autowsgr.ops.destroy_ships')
     @patch('autowsgr.server.routes.ops.get_context')
     def test_success_no_ship_types(
@@ -360,16 +355,42 @@ class TestDestroy:
         mock_get_context: MagicMock,
         mock_destroy: MagicMock,
         client: TestClient,
+        body: dict,
     ) -> None:
-        """未传入 ship_types 时正常解装。"""
-        mock_get_context.return_value = MagicMock()
-
-        response = client.post('/api/destroy', json={'remove_equipment': True})
+        """省略、GUI 的 null 和显式空列表都保留不筛选的语义。"""
+        response = client.post('/api/destroy', json=body)
         data: dict[str, Any] = response.json()
 
         assert response.status_code == 200
         assert data['success'] is True
-        mock_destroy.assert_called_once()
-        call_kwargs = mock_destroy.call_args.kwargs
-        assert call_kwargs['ship_types'] is None
-        assert call_kwargs['remove_equipment'] is True
+        mock_destroy.assert_called_once_with(
+            mock_get_context.return_value, ship_types=None, remove_equipment=True
+        )
+
+    @pytest.mark.parametrize(
+        ('body', 'field'),
+        [
+            ({'ship_type': ['驱逐']}, 'ship_type'),
+            ({'ship_types': ['驱逐', '无效']}, 'ship_types'),
+            ({'ship_types': ['DD', 'CL']}, 'ship_types'),
+            ({'ship_types': ['其他']}, 'ship_types'),
+            ({'ship_types': '驱逐'}, 'ship_types'),
+            ({'remove_equipment_mode': False}, 'remove_equipment_mode'),
+            ({'remove_equipment': '无效'}, 'remove_equipment'),
+        ],
+    )
+    def test_invalid_request_never_touches_device(
+        self, client: TestClient, body: dict, field: str
+    ) -> None:
+        with (
+            patch.object(device_operation_lease, 'acquire') as acquire,
+            patch('autowsgr.server.routes.ops.get_context') as get_context,
+            patch('autowsgr.ops.destroy_ships') as destroy,
+        ):
+            response = client.post('/api/destroy', json=body)
+
+        assert response.status_code == 422
+        assert response.json()['detail'][0]['loc'][:2] == ['body', field]
+        acquire.assert_not_called()
+        get_context.assert_not_called()
+        destroy.assert_not_called()

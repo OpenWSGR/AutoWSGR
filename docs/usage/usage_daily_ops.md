@@ -63,8 +63,14 @@ print(ops.collect_rewards(ctx))
 
 常规战、活动和决战一旦触发自动解装，都读取 `local.yaml` 顶层的 `destroy_ship_work_mode`。默认 `all` 不筛选舰种。只想解装指定舰种时，设为 `destroy_only` 并填非空的 `destroy_ship_types`，例如 `[驱逐, 重巡]`。请使用中文舰种名。
 
-**`destroy_only` 配空列表仍会全选。** `keep_only` 则保留列表内的舰种。两种模式含义相反。自动解装前默认卸下装备（`remove_equipment_mode: true`）。要关闭常规战和活动的自动解装，请用 `dock_full_mode: 0`，不要靠清空列表关闭。
+**`destroy_only` 配空列表或省略 `destroy_ship_types` 仍会全选。** `keep_only` 则保留列表内的舰种，解装其余舰种。自动解装前默认卸下装备（`remove_equipment_mode: true`）。要关闭常规战和活动的自动解装，请用 `dock_full_mode: 0`，不要靠清空列表关闭。
 
-**升级后，防战也参与舰种筛选。** 旧版 `keep_only` 总会跳过防战。要继续保留防战，请在启动前把 `防战` 加入 `destroy_ship_types`。游戏没有名为「其他」的舰种筛选按钮，指定 `其他` 会中止按舰种解装。
+**升级后，防战也参与舰种筛选。** 旧版 `keep_only` 总会跳过防战。要继续保留防战，请在启动前把 `防战` 加入 `destroy_ship_types`。游戏没有名为「其他」的舰种筛选按钮，`destroy_only` 和 `keep_only` 列表中含有 `其他` 时会在连接设备前报错。
+
+### 解装字段校验
+
+YAML 顶层的 `destroy_ship_*` 字段只有 `destroy_ship_work_mode` 和 `destroy_ship_types`。如果误写成 `destroy_ship_type: [驱逐]`，加载配置时会提示改正。卸下装备的配置键是 `remove_equipment_mode`。
+
+手动调用 `POST /api/destroy` 时，请求体只接受 `ship_types` 和 `remove_equipment`，例如 `{"ship_types": ["驱逐"], "remove_equipment": true}`。误写为 `ship_type`，或传入 `DD`、`其他` 等无法筛选的值，会返回 HTTP 422，且不会操作设备。**省略 `ship_types`、传 `null` 或传 `[]` 都表示全选。**
 
 详见 [日常调度](../../autowsgr/scheduler/daily_plan.py)、[满仓处理](../../autowsgr/ops/normal_fight.py)、[解装](../../autowsgr/ops/destroy.py) 和 [强化](../../autowsgr/ops/intensify.py)。

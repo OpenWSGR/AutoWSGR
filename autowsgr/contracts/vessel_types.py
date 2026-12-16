@@ -11,7 +11,7 @@ from autowsgr.types import EnemyOnlyType, ShipType
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 
 CONTRACT_SCHEMA_VERSION = 2
@@ -37,6 +37,12 @@ ENEMY_VESSEL_CODES: Mapping[str, str] = MappingProxyType(
 
 if len(ENEMY_VESSEL_LABELS) != len(_ALL_VESSELS) or len(ENEMY_VESSEL_CODES) != len(_ALL_VESSELS):
     raise ValueError('玩家舰种和敌方专属项的缩写、简称必须分别唯一')
+
+
+def validate_destroy_filter(ship_types: Sequence[ShipType] | None) -> None:
+    """解装和保留列表都只能指定解装页有筛选按钮的舰种。"""
+    for ship_type in ship_types or ():
+        _ = ship_type.relative_position_in_destroy
 
 
 def validate_ship_library_types(manifest: Mapping[str, object]) -> None:

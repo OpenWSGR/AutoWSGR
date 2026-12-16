@@ -8,6 +8,7 @@ destroy_ships)。通过 monkeypatch 拦截导航 / UI 层, 不触发真实 IO。
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
+from unittest.mock import patch
 
 import pytest
 
@@ -117,6 +118,18 @@ def test_other_rejected_before_dialog(mode: DestroyShipWorkMode, recorded: list[
     with pytest.raises(ValueError, match='其他没有对应的解装筛选按钮'):
         destroy_module.destroy_ships_auto(ctx, from_dialog=True)
     assert recorded == []
+
+
+def test_manual_destroy_rejects_other_before_navigation() -> None:
+    ctx = _FakeCtx(_FakeConfig(DestroyShipWorkMode.all))
+    with (
+        patch.object(destroy_module, 'goto_page') as navigate,
+        patch.object(destroy_module, 'BuildPage') as build_page,
+        pytest.raises(ValueError, match='其他没有对应的解装筛选按钮'),
+    ):
+        destroy_module.destroy_ships(ctx, ship_types=[ShipType.DD, ShipType.OTHER])
+    navigate.assert_not_called()
+    build_page.assert_not_called()
 
 
 def test_keep_only_all_types_returns_false(recorded: list[dict]):
