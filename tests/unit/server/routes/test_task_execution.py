@@ -84,19 +84,16 @@ class _ExecutingTaskManager:
 def test_task_stop_preserves_id_if_task_finishes_during_stop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    manager = MagicMock(is_running=True, current_task=SimpleNamespace(task_id='task_1'))
-
-    def stop() -> bool:
-        manager.current_task = None
-        return True
-
-    manager.stop_task.side_effect = stop
+    """停止确认只引用本次请求命中的任务，不重新读取可能已被替换的当前任务。"""
+    manager = MagicMock()
+    manager.request_stop.return_value = 'task_1'
+    manager.current_task = SimpleNamespace(task_id='task_2')
     monkeypatch.setattr(task, 'task_manager', manager)
 
     result = asyncio.run(task.task_stop())
 
     assert result.success
-    assert result.data == {'task_id': 'task_1', 'status': 'stopped'}
+    assert result.data == {'task_id': 'task_1', 'status': 'stopping'}
 
 
 def test_task_start_rejects_concurrent_task(monkeypatch: pytest.MonkeyPatch) -> None:

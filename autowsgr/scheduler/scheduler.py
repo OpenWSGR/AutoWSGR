@@ -348,7 +348,7 @@ class TaskScheduler:
             while not stop_event:
                 1. 检测跨日 → reset 所有触发器 (战役 _exhausted / 常规战计数清零)
                 2. 询问每个触发器 should_fire → 命中的任务按 priority 入队
-                3. 队首有任务 → 执行;队列空 → idle_sleep 后继续 (挂机等待)
+                3. 队首有任务 → 执行，队列空 → 等待停止信号或 idle_sleep 超时
 
         与 :meth:`run` 的区别:后者顺序执行预提交任务后退出;
         本方法由触发器持续产出任务,适合全天 / 跨日挂机。
@@ -402,7 +402,7 @@ class TaskScheduler:
                 # 队列空:所有触发器暂无任务 (常规战打满 / 只等远征定时) → 挂机等待
                 # 挂机期间顺带做常驻弹窗检查, 保证回到主页面时浮层不残留
                 self._ensure_main_page_clean()
-                time.sleep(self._idle_sleep)
+                self._ctx.stop_event.wait(self._idle_sleep)
 
         _log.info('[Scheduler] 收到停止信号, 调度结束')
         self._print_summary()
