@@ -17,6 +17,7 @@ from autowsgr.vision.ship_card_recognizer import (
     WsgNccShipCardRecognizer,
     _canonical_ships,
     load_default_ship_card_recognizer,
+    wsg_ncc_costume_ship_id,
 )
 
 
@@ -350,10 +351,76 @@ def test_wsg_ncc_adapter_uses_costume_key_when_title_is_legacy_alias(tmp_path: P
     assert identity.name == '天后'
 
 
-def test_wsg_ncc_metadata_rejects_costume_id_mismatching_resource_key(tmp_path: Path) -> None:
+@pytest.mark.parametrize('masked', [False, True])
+def test_wsg_ncc_costume_and_regular_card_can_share_a_gallery_index(
+    tmp_path: Path,
+    masked: bool,
+) -> None:
+    manifest = tmp_path / 'manifest.json'
+    manifest.write_text(
+        json.dumps(
+            {
+                'ships': [
+                    {'id': 65, 'name': '白雪', 'ship_type': 'dd'},
+                    {'id': 652, 'name': '俄亥俄', 'ship_type': 'bb'},
+                ],
+            }
+        ),
+        encoding='utf-8',
+    )
+    cards = {
+        '1/65_2/XM_NORMAL_65_2.png': {'shipIndex': 652, 'title': '白雪'},
+        r'1EB\65_2\XM_BROKEN_65_2.png': {'shipIndex': 652, 'title': '旧称'},
+        '1/652/XM_NORMAL_652.png': {'shipIndex': 652, 'title': '俄亥俄'},
+    }
+    metadata = tmp_path / 'gallery_meta.json'
+    metadata.write_text(json.dumps(cards), encoding='utf-8')
+    engine = MagicMock()
+    matches = [[(None, 0.93, key)] for key in cards]
+    engine.recognize.side_effect = [[[] for _ in cards], matches] if masked else [matches]
+    recognizer = WsgNccShipCardRecognizer('unused', metadata, manifest_path=manifest, engine=engine)
+
+    results = recognizer.recognize([np.zeros((405, 192, 3), dtype=np.uint8)] * len(cards))
+
+    assert [(item.ship_id, item.name, item.ship_type) for item in results if item] == [
+        (65, '白雪', ShipType.DD),
+        (65, '白雪', ShipType.DD),
+        (652, '俄亥俄', ShipType.BB),
+    ]
+    assert all(item is not None and item.masked is masked for item in results)
+
+
+def test_wsg_ncc_unknown_costume_base_never_uses_index_or_title(tmp_path: Path) -> None:
+    # 图鉴中没有 8。换装编码 84 和标题分别指向两艘已知舰，都不能作为替代。
+    key = '1/8_4/XM_NORMAL_8_4.png'
+    metadata = tmp_path / 'gallery_meta.json'
+    metadata.write_text(json.dumps({key: {'shipIndex': 84, 'title': '标枪'}}), encoding='utf-8')
+    engine = MagicMock()
+    engine.recognize.return_value = [[(None, 0.99, key)]]
+    recognizer = WsgNccShipCardRecognizer(
+        'unused', metadata, manifest_path=_manifest(tmp_path), engine=engine
+    )
+
+    assert recognizer.recognize([np.zeros((405, 192, 3), dtype=np.uint8)]) == [None]
+
+
+def test_wsg_ncc_costume_distinguishes_canonical_id_from_gallery_index() -> None:
+    key = '1/65_2/XM_NORMAL_65_2.png'
+    assert wsg_ncc_costume_ship_id(key, {'ship_id': 65, 'shipIndex': 652}) == 65
+    assert wsg_ncc_costume_ship_id('1/652/XM_NORMAL_652.png', {'shipIndex': 652}) is None
+    assert wsg_ncc_costume_ship_id('65_2/652/XM_NORMAL_652.png', {'shipIndex': 652}) is None
+    with pytest.raises(ShipCardRecognitionError, match='换装所属舰'):
+        wsg_ncc_costume_ship_id(key, {'ship_id': 652})
+
+
+@pytest.mark.parametrize('ship_index', [842, 83])
+def test_wsg_ncc_metadata_rejects_costume_id_mismatching_resource_key(
+    tmp_path: Path,
+    ship_index: int,
+) -> None:
     metadata = tmp_path / 'gallery_meta.json'
     metadata.write_text(
-        json.dumps({'1/84_1/XM_NORMAL_84_1.png': {'shipIndex': 842, 'title': '天后'}}),
+        json.dumps({'1/84_1/XM_NORMAL_84_1.png': {'shipIndex': ship_index, 'title': '天后'}}),
         encoding='utf-8',
     )
 

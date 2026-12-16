@@ -18,6 +18,8 @@ from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPE_BY_CODE, validate_
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from autowsgr.types import ShipType
 
 
@@ -86,7 +88,26 @@ def _canonical_ships(manifest_path: Path) -> dict[int, tuple[str, str, ShipType]
     return result
 
 
-def _load_metadata(  # noqa: PLR0912
+def wsg_ncc_costume_ship_id(key: str, metadata: Mapping[str, object]) -> int | None:
+    """从换装目录读取所属舰 ID，普通卡返回 None。shipIndex 是拼接值，ship_id 是规范 ID。"""
+    folder = Path(key.replace('\\', '/')).parent.name
+    costume = re.fullmatch(r'(\d+)_\d+', folder)
+    if costume is None:
+        return None
+    base_id = int(costume[1])
+    # WSG-NCC 的 build_gallery_meta.py 用 int(folder) 生成 shipIndex，int('65_2') == 652。
+    if 'shipIndex' in metadata and metadata['shipIndex'] != int(folder):
+        raise ShipCardRecognitionError(
+            f'WSG-NCC 换装 ID 与资源 key 不一致: {key}/{metadata["shipIndex"]}'
+        )
+    if 'ship_id' in metadata and metadata['ship_id'] != base_id:
+        raise ShipCardRecognitionError(
+            f'WSG-NCC 换装所属舰与资源 key 不一致: {key}/{metadata["ship_id"]}'
+        )
+    return base_id
+
+
+def _load_metadata(
     path: Path,
     *,
     archive_member: str | None = None,
@@ -103,46 +124,28 @@ def _load_metadata(  # noqa: PLR0912
         if not isinstance(key, str) or not isinstance(value, dict):
             raise ShipCardRecognitionError('WSG-NCC metadata 条目格式错误')
         ship_id = value.get('ship_id', value.get('shipIndex'))
-        if not isinstance(ship_id, int):
+        if isinstance(ship_id, bool) or not isinstance(ship_id, int):
             raise ShipCardRecognitionError(f'WSG-NCC metadata 缺少规范身份: {key}')
+        # 白雪的 65_2 和俄亥俄的 652 共享 shipIndex，必须先区分换装再查图鉴。
+        costume_id = wsg_ncc_costume_ship_id(key, value)
+        if costume_id is not None:
+            ship_id = costume_id
         name = value.get('name', value.get('title'))
         ship_type_value = value.get('ship_type', value.get('shipType'))
-        if ship_type_value is None:
+        if ship_type_value is None or (costume_id is not None and manifest_path is not None):
             canonical_identity = canonical.get(ship_id)
+            # 仅非换装的特殊条目保留唯一精确名称匹配。换装缺少所属舰时不能猜测身份。
+            if canonical_identity is None and costume_id is None and isinstance(name, str):
+                exact_name_matches = tuple(
+                    (candidate_id, identity)
+                    for candidate_id, identity in canonical.items()
+                    if identity[0] == name.strip()
+                )
+                if len(exact_name_matches) == 1:
+                    ship_id, canonical_identity = exact_name_matches[0]
             if canonical_identity is None:
-                costume_match = re.search(r'(?:^|/)(\d+)_(\d+)(?:/|$)', key.replace('\\', '/'))
-                canonical_ship_id = int(costume_match.group(1)) if costume_match else None
-                canonical_identity = canonical.get(canonical_ship_id)
-                if canonical_identity is None and isinstance(name, str):
-                    exact_name_matches = tuple(
-                        (candidate_id, identity)
-                        for candidate_id, identity in canonical.items()
-                        if identity[0] == name.strip()
-                    )
-                    if len(exact_name_matches) == 1:
-                        canonical_ship_id, canonical_identity = exact_name_matches[0]
-                if canonical_identity is None or canonical_ship_id is None:
-                    continue
-                encoded_costume_id = (
-                    int(''.join(costume_match.groups())) if costume_match else ship_id
-                )
-                if costume_match and ship_id != encoded_costume_id:
-                    raise ShipCardRecognitionError(
-                        f'WSG-NCC 换装 ID 与资源 key 不一致: {key}/{ship_id}'
-                    )
-                canonical_name, _canonical_search_name, ship_type = canonical_identity
-                ship_id = canonical_ship_id
-                name = canonical_name
-                result[key.replace('\\', '/')] = ShipCardIdentity(
-                    ship_id=ship_id,
-                    name=name,
-                    ship_type=ship_type,
-                    confidence=0.0,
-                    match_key=key,
-                )
                 continue
-            canonical_name, _canonical_search_name, ship_type = canonical_identity
-            name = canonical_name
+            name, _canonical_search_name, ship_type = canonical_identity
         else:
             if not isinstance(name, str) or not name:
                 raise ShipCardRecognitionError(f'WSG-NCC metadata 缺少规范身份: {key}')
