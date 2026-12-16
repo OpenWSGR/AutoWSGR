@@ -38,6 +38,16 @@ from autowsgr.vision import OCREngine
 _log = get_logger('scheduler')
 
 
+def disconnect_controller(ctrl: AndroidController) -> bool:
+    """断开控制器。记录清理错误，让调用方保留启动异常或稍后重试。"""
+    try:
+        ctrl.disconnect()
+    except Exception as exc:
+        _log.opt(exception=True).error('断开模拟器连接失败: {}', exc)
+        return False
+    return True
+
+
 class Launcher:
     """可定制的启动器。
 
@@ -122,12 +132,17 @@ class Launcher:
         """
         cfg = self.config
         _log.info('[Launcher] 连接设备 (serial={})', cfg.emulator.serial or 'auto')
-        self._ctrl = ScrcpyController(
+        ctrl = ScrcpyController(
             serial=cfg.emulator.serial,
             config=cfg.emulator,
         )
-        self._ctrl.connect()
-        return self._ctrl
+        try:
+            ctrl.connect()
+        except BaseException:
+            disconnect_controller(ctrl)
+            raise
+        self._ctrl = ctrl
+        return ctrl
 
     @property
     def ctrl(self) -> AndroidController:
@@ -218,13 +233,12 @@ class Launcher:
         ctrl = self.connect()
         try:
             ctx = self.build_context()
-        except Exception:
-            # OCR 初始化失败时终止启动，释放已建立的视频流。
-            ctrl.disconnect()
+            if ensure_game:
+                self.ensure_ready(ctx)
+        except BaseException:
             self._ctrl = None
+            disconnect_controller(ctrl)
             raise
-        if ensure_game:
-            self.ensure_ready(ctx)
         _log.info('[Launcher] 启动完成，游戏已就绪')
         return ctx
 

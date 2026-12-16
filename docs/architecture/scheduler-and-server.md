@@ -37,12 +37,15 @@ ensure_ready(ctx)   → 确保游戏运行并在主页面
 ```python
 from autowsgr.scheduler.launcher import launch
 
-# 一站式启动: 加载配置 → 连接模拟器 → 启动游戏
+# 只需连接设备时，传入 ensure_game=False。
 ctx = launch('usersettings.yaml')
-
-# 不启动游戏 (仅连接)
-ctx = launch('usersettings.yaml', ensure_game=False)
+try:
+    print(ctx.ctrl.resolution)
+finally:
+    ctx.ctrl.disconnect()
 ```
+
+`Launcher.launch()` 在连接、构造上下文或检查游戏就绪的过程中失败时，会尝试断开本次创建的控制器，清理失败也会保留原始启动异常。启动成功后，调用方负责在使用完毕时断开控制器。
 
 ### Launcher 分步使用
 
@@ -51,9 +54,12 @@ from autowsgr.scheduler.launcher import Launcher
 
 launcher = Launcher(config_path='usersettings.yaml')
 launcher.load_config()
-launcher.connect()
-ctx = launcher.build_context()
-launcher.ensure_ready(ctx)
+ctrl = launcher.connect()
+try:
+    ctx = launcher.build_context()
+    launcher.ensure_ready(ctx)
+finally:
+    ctrl.disconnect()
 ```
 
 分步模式适合单元测试和自定义流程。
@@ -206,17 +212,15 @@ HTTP 服务使用全局 `_ctx` 保存 `GameContext`。通过 `POST /api/system/s
 
 ### 生命周期
 
-```python
-@asynccontextmanager
-async def lifespan(app):
-    loop = asyncio.get_running_loop()
-    task_manager.set_loop(loop)
-    yield
-    # 清理资源
-```
+服务启动时将事件循环交给 `TaskManager`。调用 `POST /api/system/stop` 和退出 FastAPI 的 `lifespan` 时，都会通过 `shutdown_system()` 回收上下文。
 
-- 启动时: 注入事件循环引用到 `TaskManager`
-- 关闭时: 断开模拟器连接
+1. 如有运行中的任务，先请求停止。即使任务已报告终态，仍调用 `wait_for_completion()` 等待执行线程实际退出，最多等待 30 秒。
+2. 在生命周期锁内取得设备独占权后，在线程中调用控制器的 `disconnect()`，回收 scrcpy 解码线程和连接。此时取消停止请求也会等断开操作结束才释放设备。
+3. 断开成功后清空 `_ctx`。重复停止返回成功，不会再次断开。
+
+任务等待超时或断开失败时，停止接口返回 `success=false`。其他操作占用设备时立即返回 HTTP 409。这些情况下均保留上下文，待操作结束或故障排除后可重试停止。
+
+服务退出时，等待生命周期锁、任务线程和设备空闲共用 30 秒期限。其他操作占用设备时会先让出生命周期锁再重试，使已取得设备的启动操作也能完成。超时后记录错误并保留上下文，不强制断开使用中的设备。已开始的断开操作会执行完毕。
 
 ---
 
