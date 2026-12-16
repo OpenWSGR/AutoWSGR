@@ -18,7 +18,7 @@ from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPE_BY_CODE, validate_
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from autowsgr.types import ShipType
 
@@ -37,6 +37,18 @@ class ShipCardIdentity:
     confidence: float
     match_key: str
     masked: bool = False
+
+
+def select_ship_card_identity(candidates: Sequence[ShipCardIdentity]) -> ShipCardIdentity | None:
+    """从有效候选中选出最高分所属的唯一舰船。同舰的不同图片允许并列。"""
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda item: item.confidence)
+    if any(
+        item.confidence == best.confidence and item.ship_id != best.ship_id for item in candidates
+    ):
+        return None
+    return best
 
 
 class ShipCardRecognizer(Protocol):
@@ -225,14 +237,15 @@ class WsgNccShipCardRecognizer:
             return normalized.split(gallery_marker, 1)[1]
         return normalized.lstrip('/')
 
-    def _identity_from_matches(
+    def _candidates_from_matches(
         self,
         matches: object,
         *,
         masked: bool = False,
-    ) -> ShipCardIdentity | None:
+    ) -> list[ShipCardIdentity]:
         if not isinstance(matches, list) or not matches:
-            return None
+            return []
+        candidates = []
         for match in matches:
             if not isinstance(match, (list, tuple)) or len(match) not in (3, 4):
                 raise ShipCardRecognitionError('WSG-NCC 匹配结果格式错误')
@@ -249,15 +262,17 @@ class WsgNccShipCardRecognizer:
             metadata = self._metadata.get(normalized_key)
             if metadata is None:
                 continue
-            return ShipCardIdentity(
-                ship_id=metadata.ship_id,
-                name=metadata.name,
-                ship_type=metadata.ship_type,
-                confidence=confidence,
-                match_key=normalized_key,
-                masked=masked,
+            candidates.append(
+                ShipCardIdentity(
+                    ship_id=metadata.ship_id,
+                    name=metadata.name,
+                    ship_type=metadata.ship_type,
+                    confidence=confidence,
+                    match_key=normalized_key,
+                    masked=masked,
+                )
             )
-        return None
+        return candidates
 
     def recognize(self, images: list[np.ndarray]) -> list[ShipCardIdentity | None]:
         if not images:
@@ -270,8 +285,14 @@ class WsgNccShipCardRecognizer:
         )
         if len(raw_results) != len(arrays):
             raise ShipCardRecognitionError('WSG-NCC 返回数量与船卡数量不一致')
-        identities = [self._identity_from_matches(matches, masked=False) for matches in raw_results]
-        retry_indices = [index for index, identity in enumerate(identities) if identity is None]
+        identities = []
+        retry_indices = []
+        for index, matches in enumerate(raw_results):
+            candidates = self._candidates_from_matches(matches)
+            identities.append(select_ship_card_identity(candidates))
+            # 不同舰船可能共享完全相同的卡面。已有并列结果时不能用遮罩重试猜测身份。
+            if not candidates:
+                retry_indices.append(index)
         if retry_indices:
             masked_results = self._engine.recognize(
                 [arrays[index] for index in retry_indices],
@@ -283,7 +304,8 @@ class WsgNccShipCardRecognizer:
             if len(masked_results) != len(retry_indices):
                 raise ShipCardRecognitionError('WSG-NCC 蒙版重试返回数量与船卡数量不一致')
             for index, matches in zip(retry_indices, masked_results, strict=True):
-                identities[index] = self._identity_from_matches(matches, masked=True)
+                candidates = self._candidates_from_matches(matches, masked=True)
+                identities[index] = select_ship_card_identity(candidates)
         return identities
 
     @classmethod

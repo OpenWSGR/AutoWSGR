@@ -297,6 +297,50 @@ def test_wsg_ncc_adapter_enriches_private_metadata_from_manifest(tmp_path: Path)
     assert identity.ship_type is ShipType.DD
 
 
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('masked', [False, True])
+def test_wsg_ncc_rejects_tied_ships_without_losing_other_cards(
+    tmp_path: Path,
+    reverse: bool,
+    masked: bool,
+) -> None:
+    keys = ['1/84/XM_NORMAL_84.png', '1/83_1/XM_NORMAL_83_1.png']
+    alternate = '1/84_1/XM_NORMAL_84_1.png'
+    metadata = tmp_path / 'gallery_meta.json'
+    metadata.write_text(
+        json.dumps(
+            {keys[0]: {'shipIndex': 84}, keys[1]: {'shipIndex': 831}, alternate: {'shipIndex': 841}}
+        ),
+        encoding='utf-8',
+    )
+    tied = [(None, 0.93, key) for key in keys]
+    if reverse:
+        tied.reverse()
+    ambiguous = [*tied, (None, 0.92, alternate)]
+    certain = [*tied, (None, 0.94, alternate)]
+    engine = MagicMock()
+    # 首轮并列时不让更低分候选或第二次识别覆盖歧义。仅空结果进入遮罩重试。
+    engine.recognize.side_effect = [
+        [[] if masked else ambiguous, certain, []],
+        [ambiguous, certain] if masked else [certain],
+    ]
+    recognizer = WsgNccShipCardRecognizer(
+        'unused', metadata, manifest_path=_manifest(tmp_path), engine=engine
+    )
+
+    results = recognizer.recognize([np.zeros((405, 192, 3), dtype=np.uint8)] * 3)
+
+    assert results[0] is None
+    assert results[1] is not None
+    assert results[1].ship_id == 84
+    assert results[1].match_key == alternate
+    assert not results[1].masked
+    assert results[2] is not None
+    assert results[2].ship_id == 84
+    assert results[2].masked
+    assert len(engine.recognize.call_args.args[0]) == (2 if masked else 1)
+
+
 def test_wsg_ncc_adapter_maps_costume_identity_to_canonical_ship(tmp_path: Path) -> None:
     metadata = tmp_path / 'gallery_meta.json'
     metadata.write_text(
