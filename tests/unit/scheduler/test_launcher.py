@@ -97,13 +97,15 @@ def test_launch_sequence() -> None:
         patch.object(launcher, 'load_config') as mock_load,
         patch.object(launcher, 'connect') as mock_connect,
         patch.object(launcher, 'build_context') as mock_build,
-        patch.object(launcher, 'ensure_ready'),
+        patch.object(launcher, 'ensure_ready') as mock_ready,
     ):
         mock_build.return_value = MagicMock()
-        launcher.launch(ensure_game=True)
+        assert launcher.launch(ensure_game=True) is mock_build.return_value
         mock_load.assert_called_once()
         mock_connect.assert_called_once()
         mock_build.assert_called_once()
+        mock_ready.assert_called_once_with(mock_build.return_value)
+        mock_connect.return_value.disconnect.assert_not_called()
 
 
 def test_setting_new_config_reapplies_ocr_settings():
@@ -133,5 +135,34 @@ def test_ocr_failure_releases_device(error_type: type[Exception]):
     ):
         launcher.launch(ensure_game=False)
     controller.return_value.disconnect.assert_called_once()
+    with pytest.raises(RuntimeError, match='设备未连接'):
+        _ = launcher.ctrl
+
+
+@pytest.mark.parametrize('stage', ['connect', 'ensure_ready'])
+@pytest.mark.parametrize('disconnect_fails', [False, True])
+def test_launch_failure_releases_controller_and_preserves_cause(
+    stage: str, disconnect_fails: bool
+) -> None:
+    launcher = Launcher()
+    launcher.set_config(MagicMock())
+    original = RuntimeError(stage)
+    with (
+        patch.object(launcher, 'load_config'),
+        patch('autowsgr.scheduler.launcher.ScrcpyController') as controller,
+        patch.object(launcher, 'build_context'),
+        patch.object(launcher, 'ensure_ready') as ready,
+    ):
+        ctrl = controller.return_value
+        failing_step = ctrl.connect if stage == 'connect' else ready
+        failing_step.side_effect = original
+        if disconnect_fails:
+            ctrl.disconnect.side_effect = OSError('disconnect failed')
+
+        with pytest.raises(RuntimeError) as error:
+            launcher.launch()
+
+    assert error.value is original
+    ctrl.disconnect.assert_called_once_with()
     with pytest.raises(RuntimeError, match='设备未连接'):
         _ = launcher.ctrl

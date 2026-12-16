@@ -64,12 +64,16 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
     task_manager.set_loop(loop)
     _log.info('[Server] HTTP Server 已启动')
 
-    yield
-
-    # 关闭时: 清理资源
-    if _ctx is not None:
-        _log.info('[Server] 断开模拟器连接')
-    _log.info('[Server] HTTP Server 已关闭')
+    try:
+        yield
+    finally:
+        try:
+            await shutdown_system(wait_for_device=True)
+        except TimeoutError:
+            _log.error('[Server] 关闭时等待设备空闲超时，保留系统上下文')
+        except Exception as exc:
+            _log.error('[Server] 关闭时未能回收系统上下文: {}', exc)
+        _log.info('[Server] HTTP Server 已关闭')
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -97,6 +101,7 @@ from autowsgr.server.routes.game import router as game_router  # noqa: E402
 from autowsgr.server.routes.health import router as health_router  # noqa: E402
 from autowsgr.server.routes.ops import router as ops_router  # noqa: E402
 from autowsgr.server.routes.system import router as system_router  # noqa: E402
+from autowsgr.server.routes.system import shutdown_system  # noqa: E402
 from autowsgr.server.routes.task import router as task_router  # noqa: E402
 
 

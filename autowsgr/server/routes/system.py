@@ -22,6 +22,7 @@ _log = get_logger('server')
 
 router = APIRouter(prefix='/api/system', tags=['system'])
 _TASK_STOP_TIMEOUT_SECONDS = 30.0
+_DEVICE_RETRY_SECONDS = 0.05
 
 
 class SystemStartRequest(BaseModel):
@@ -53,37 +54,89 @@ async def system_start(request: SystemStartRequest) -> ApiResponse:
             return ApiResponse(success=False, error=str(e))
 
 
+async def _disconnect_context() -> None:
+    """在生命周期锁和设备租约内断开，成功后才清空上下文。"""
+    from autowsgr.scheduler.launcher import disconnect_controller
+
+    # disconnect 可能等待解码线程退出。请求取消不能中止线程，也不能提前交还设备。
+    future = asyncio.get_running_loop().run_in_executor(
+        None, disconnect_controller, _main._ctx.ctrl
+    )
+    cancelled = None
+    while not future.done():
+        try:
+            await asyncio.shield(future)
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+
+    disconnected = future.result()
+    if disconnected:
+        _main._ctx = None
+    if cancelled is not None:
+        raise cancelled
+    if not disconnected:
+        raise RuntimeError('断开模拟器连接失败，已保留系统上下文，请重试')
+
+
+async def _stop_worker(deadline: float | None) -> None:
+    if task_manager.is_running:
+        task_manager.stop_task()
+
+    # 任务状态已终结时，执行线程仍可能在收尾。
+    timeout = _TASK_STOP_TIMEOUT_SECONDS
+    if deadline is not None:
+        timeout = max(0.0, deadline - asyncio.get_running_loop().time())
+    if not await asyncio.to_thread(task_manager.wait_for_completion, timeout):
+        raise TimeoutError('任务未在超时前停止，系统上下文仍保持活动状态')
+
+
+async def _shutdown_once(wait: asyncio.Timeout | None = None) -> bool:
+    async with _main.lifecycle_lock:
+        if _main._ctx is not None:
+            await _stop_worker(wait.when() if wait is not None else None)
+        elif wait is None:
+            return False
+
+        # 服务退出时即使尚无上下文，也要检查是否有已取得设备、等待发布上下文的启动操作。
+        lease_token = device_operation_lease.acquire('api:system-stop')
+        try:
+            if _main._ctx is None:
+                return False
+            if wait is not None:
+                # 限时等待的是设备空闲。已开始的断开操作必须执行完毕。
+                wait.reschedule(None)
+            await _disconnect_context()
+        finally:
+            device_operation_lease.release(lease_token)
+        _log.info('[System] 系统已停止')
+        return True
+
+
+async def shutdown_system(*, wait_for_device: bool = False) -> bool:
+    """停止任务并回收上下文。仅服务退出时限时等待其他设备操作。"""
+    if not wait_for_device:
+        return await _shutdown_once()
+
+    async with asyncio.timeout(_TASK_STOP_TIMEOUT_SECONDS) as wait:
+        while True:
+            try:
+                return await _shutdown_once(wait)
+            except DeviceOperationBusyError:
+                # system_start 先取得设备，再取生命周期锁。必须在锁外等它完成。
+                await asyncio.sleep(_DEVICE_RETRY_SECONDS)
+
+
 @router.post('/stop', response_model=ApiResponse)
 async def system_stop() -> ApiResponse:
     """停止系统。"""
-    async with _main.lifecycle_lock:
-        if _main._ctx is None:
-            return ApiResponse(success=True, message='系统未运行')
-
-        if task_manager.is_running:
-            task_manager.stop_task()
-
-        completed = await asyncio.to_thread(
-            task_manager.wait_for_completion,
-            _TASK_STOP_TIMEOUT_SECONDS,
-        )
-        if not completed:
-            _log.error('[System] 任务未在超时前停止, 保留当前系统上下文')
-            return ApiResponse(
-                success=False,
-                error='任务未在超时前停止，系统上下文仍保持活动状态',
-            )
-
-        try:
-            lease_token = device_operation_lease.acquire('api:system-stop')
-        except DeviceOperationBusyError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from error
-        try:
-            _main._ctx = None
-            _log.info('[System] 系统已停止')
-            return ApiResponse(success=True, message='系统已停止')
-        finally:
-            device_operation_lease.release(lease_token)
+    try:
+        stopped = await shutdown_system()
+    except DeviceOperationBusyError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except Exception as error:
+        _log.error('[System] 停止失败: {}', error)
+        return ApiResponse(success=False, error=str(error))
+    return ApiResponse(success=True, message='系统已停止' if stopped else '系统未运行')
 
 
 @router.get('/status', response_model=ApiResponse)
