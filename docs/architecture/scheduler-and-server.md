@@ -102,6 +102,10 @@ print_summary()
 3. 遇到船坞满 (`DOCK_FULL`) 跳过当前任务剩余轮次
 4. 全部完成后打印汇总
 
+`run_daily()` 在触发器队列为空时检查主页面浮层，然后等待
+`ctx.stop_event.wait(idle_sleep)`。超时后继续检查触发器。设置该上下文的
+`stop_event` 可提前唤醒空闲调度器，正在执行的操作仍需到达协作停止点。
+
 ### FightRunnerProtocol
 
 调度器通过协议 (`Protocol`) 定义 Runner 接口：
@@ -165,7 +169,9 @@ uvicorn autowsgr.server.main:app --host 0.0.0.0 --port 8000
 POST /api/system/start    → 启动系统 (加载配置+连接模拟器)
 POST /api/system/stop     → 停止系统
 
-POST /api/task/*           → 任务执行 (战斗/战役/演习/活动)
+POST /api/task/start       → 启动任务
+POST /api/task/stop        → 请求停止当前任务
+GET  /api/task/status      → 查询任务进度或最终结果
 GET  /api/game/*           → 游戏状态查询
 
 POST /api/expedition/*     → 远征操作
@@ -233,12 +239,34 @@ HTTP 服务使用全局 `_ctx` 保存 `GameContext`。通过 `POST /api/system/s
 ### 状态机
 
 ```
-IDLE → RUNNING → COMPLETED
-                → FAILED
-                → STOPPED
+IDLE → RUNNING ─┬→ COMPLETED
+                ├→ FAILED
+                └→ STOPPING ─┬→ STOPPED
+                             └→ FAILED
 ```
 
-`TaskStatus` 枚举定义五种状态。
+### 请求停止与确认结束
+
+| 阶段 | `POST /api/task/stop` | `GET /api/task/status` |
+|------|----------------------|------------------------|
+| 运行中或正在停止 | 成功受理，`data` 包含同一个 `task_id` 和 `status="stopping"` | 受理后返回 `status="running"` 和 `stop_requested=true`，保留进度，`result` 为 `null` |
+| 已退出或空闲 | 成功返回「没有正在运行的任务」，不改变终态 | 已退出时返回 `stopped`、`completed` 或 `failed` 及结果摘要，未启动过任务时返回 `idle` |
+
+GUI v2.1.2 的[手动停止](https://github.com/yltx/AutoWSGR-GUI/blob/v2.1.2/src/model/scheduler/Scheduler.ts#L391-L415)
+和[条件停止](https://github.com/yltx/AutoWSGR-GUI/blob/v2.1.2/src/model/scheduler/Scheduler.ts#L1027-L1058)
+都将查询中的非 `running` 视为任务已退出。因此任务轮询接口默认将 `stopping` 映射为
+`running` 加 `stop_requested=true`。新客户端可用 `GET /api/task/status?include_stopping=true`
+直接获取 `status="stopping"`，与停止响应、系统状态、健康检查中的当前任务以及
+WebSocket 的 `task_update.status` 一致。两种轮询方式都只在停止中返回 `stop_requested` 标志。
+
+- 首次停止请求设置协作停止事件并推送进度。重复请求不重复触发通知。停止期间再次启动返回 HTTP 409。
+- 线程退出后才提交终态并发送一次 `task_completed`。消息中的 `status` 区分三种终态，
+  保留 `task_id`、`success`、`result` 和 `error`。只有 `completed` 的 `success` 为 `true`。
+  如果通知未送达，仍可通过轮询确认同一任务 ID 的终态。
+- 停止请求先被受理时，正常返回、未开始首轮或被中断且无明确错误的轮次归为 `stopped`。
+  执行器抛出的异常、明确报告的任务或轮次错误归为 `failed`。异常没有消息时，`error` 使用异常类型名。
+  已完成的轮次保留在 `result.details`。
+  如果工作线程已经退出，迟到的停止请求不会改写结果。
 
 ### 执行模型
 
@@ -246,7 +274,7 @@ IDLE → RUNNING → COMPLETED
 task_manager.start_task(
     task_type='normal_fight',
     total_rounds=10,
-    executor=my_executor_fn,  # Callable[[TaskInfo], list[dict]]
+    executor=my_executor_fn,  # Callable[[TaskInfo], TaskOutcome]
 )
 ```
 
@@ -274,21 +302,18 @@ class TaskInfo:
 | 方法                  | 调用方      | 说明                        |
 |-----------------------|------------|-----------------------------|
 | `start_task()`        | 路由层      | 创建任务并启动后台线程       |
-| `stop_task()`         | 路由层      | 请求停止 (设置标志)          |
+| `request_stop()`      | 任务路由    | 在锁内受理停止并返回对应的任务 ID，无活动任务时返回 `None` |
+| `stop_task()`         | 系统生命周期 | 请求停止，返回是否有任务在运行或停止中 |
+| `wait_for_completion()` | 系统生命周期 | 在锁外等待工作线程退出，超时返回 `False` |
 | `update_progress()`   | 执行线程    | 更新进度并推送 WebSocket     |
 | `add_result()`        | 执行线程    | 添加一轮结果                 |
 | `should_stop()`       | 执行线程    | 检查是否应停止               |
 
 ### 线程-事件循环桥接
 
-```python
-asyncio.run_coroutine_threadsafe(
-    self._notify_completion(task),
-    self._loop,
-)
-```
-
-后台线程通过 `run_coroutine_threadsafe` 将 WebSocket 通知投递到 FastAPI 事件循环。
+工作线程返回结果并释放设备占用。事件循环在工作线程退出后确认终态，查询和等待方也能
+完成同一次确认。进度和完成通知在任务锁内按顺序通过 `run_coroutine_threadsafe` 投递，
+网络发送由事件循环异步处理。
 
 ---
 
@@ -300,7 +325,7 @@ asyncio.run_coroutine_threadsafe(
 
 - `connect(ws)` / `disconnect(ws)`: 连接生命周期管理
 - `send_task_update()`: 推送任务进度
-- `send_task_completed()`: 推送任务完成/失败通知
+- `send_task_completed()` 推送任务完成、失败或停止通知
 - 心跳: 客户端发送 `{"type": "ping"}`，服务端回复 `{"type": "pong"}`
 
 ---
@@ -314,7 +339,7 @@ asyncio.run_coroutine_threadsafe(
 | 远征检查      | 内置定时检查                 | 手动触发                      |
 | 进度查看      | 日志输出                     | WebSocket 实时推送            |
 | 多任务        | 顺序执行多任务               | 单任务串行                    |
-| 停止控制      | 不支持 (Ctrl+C)             | `stop_task()` 优雅停止        |
+| 停止控制      | `ctx.stop_event.set()`       | `stop_task()` 协作停止        |
 
 ---
 

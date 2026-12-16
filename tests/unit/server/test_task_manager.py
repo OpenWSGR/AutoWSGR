@@ -136,26 +136,47 @@ def test_stop_event_is_exposed_as_read_only_execution_token() -> None:
 
 def test_wait_for_completion_does_not_acknowledge_a_running_worker() -> None:
     """Shutdown callers can distinguish a stop request from actual worker termination."""
-    manager = TaskManager()
+    manager = TaskManager(DeviceOperationLease())
     worker_started = threading.Event()
     release_worker = threading.Event()
 
     def executor(_task: object) -> TaskOutcome:
         worker_started.set()
-        release_worker.wait(timeout=1)
+        assert release_worker.wait(timeout=10)
         return TaskOutcome.from_results([{'round': 1, 'success': True}])
 
-    manager.start_task(task_type='normal_fight', total_rounds=1, executor=executor)
-    assert worker_started.wait(timeout=1)
-    assert manager.stop_task() is True
+    task_id = manager.start_task(task_type='normal_fight', total_rounds=1, executor=executor)
+    try:
+        assert worker_started.wait(timeout=5)
+        assert manager.stop_task() is True
+        assert manager.request_stop() == task_id
+        assert manager.is_running
+        assert manager.should_stop()
+        assert manager.stop_event.is_set()
+        assert manager.wait_for_completion(timeout=0) is False
+        assert manager.current_task is not None
+        assert manager.current_task.status is TaskStatus.STOPPING
+        assert manager.current_task.finished_at is None
+        with pytest.raises(RuntimeError, match='已有任务'):
+            manager.start_task('another', 1, executor)
+    finally:
+        release_worker.set()
+        assert manager.wait_for_completion(timeout=5) is True
 
-    assert manager.wait_for_completion(timeout=0.01) is False
     assert manager.current_task is not None
-    assert manager.current_task.status is TaskStatus.RUNNING
-
-    release_worker.set()
-    assert manager.wait_for_completion(timeout=1) is True
     assert manager.current_task.status is TaskStatus.STOPPED
+    assert manager.current_task.finished_at is not None
+    assert not manager.is_running
+    assert manager.stop_task() is False
+
+    def next_task(_task: object) -> TaskOutcome:
+        assert not manager.stop_event.is_set()
+        assert not manager.should_stop()
+        return TaskOutcome.from_results([{'round': 1, 'success': True}])
+
+    manager.start_task('exercise', 1, next_task)
+    assert manager.wait_for_completion(5)
+    assert manager.get_status()['status'] == 'completed'
 
 
 def test_task_owns_device_until_worker_exits() -> None:
@@ -273,153 +294,192 @@ def test_thread_start_failure_rolls_back_task_and_device(
     assert lease.owner is None
 
 
-def test_stopped_task_exposes_completed_results_in_status_and_notification(
+@pytest.mark.parametrize(
+    ('outcome', 'status', 'error'),
+    [
+        (
+            TaskOutcome.from_results(
+                [{'round': 1, 'success': True}, {'round': 2, 'success': True}]
+            ),
+            'stopped',
+            None,
+        ),
+        (TaskOutcome.from_results([]), 'stopped', None),
+        (TaskOutcome.from_results([{'round': 1, 'success': False}]), 'stopped', None),
+        (
+            TaskOutcome.from_results([{'round': 1, 'success': False, 'error': 'round failed'}]),
+            'failed',
+            'round failed',
+        ),
+        (TaskOutcome.from_results([], error='task failed'), 'failed', 'task failed'),
+        (RuntimeError('crashed'), 'failed', 'crashed'),
+        (TimeoutError(), 'failed', 'TimeoutError'),
+    ],
+)
+def test_stopping_progress_and_final_notification_match_polling(
     monkeypatch: pytest.MonkeyPatch,
+    outcome: TaskOutcome | Exception,
+    status: str,
+    error: str | None,
 ) -> None:
-    """Cancellation preserves completed rounds for polling and WebSocket clients."""
-    completed_results = [
-        {'round': 1, 'success': True},
-        {'round': 2, 'success': True},
-    ]
-    completion_calls: list[dict[str, Any]] = []
-    worker_ready = threading.Event()
-    release_worker = threading.Event()
+    """Only the first stop emits a transition. Late progress and failures keep their meaning."""
+    manager = TaskManager(DeviceOperationLease())
+    ready = threading.Event()
+    release = threading.Event()
+    messages: list[dict[str, Any]] = []
+    partial = {'round': 1, 'success': True}
 
-    async def run_scenario() -> tuple[TaskManager, str]:
-        notification_sent = asyncio.Event()
+    def execute(_task: TaskInfo) -> TaskOutcome:
+        manager.update_progress(current_node='A')
+        if isinstance(outcome, Exception):
+            manager.add_result(partial)
+        ready.set()
+        assert release.wait(10)
+        manager.update_progress(current_node='B')
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
 
-        async def record_completion(
-            task_id: str,
-            success: bool,
-            result: dict[str, Any] | None = None,
-            error: str | None = None,
-        ) -> None:
-            completion_calls.append(
-                {
-                    'task_id': task_id,
-                    'success': success,
-                    'result': result,
-                    'error': error,
-                }
-            )
-            notification_sent.set()
+    async def scenario() -> str:
+        stopping = asyncio.Event()
+        completed = asyncio.Event()
 
-        monkeypatch.setattr(
-            task_manager_module.ws_manager,
-            'send_task_completed',
-            record_completion,
-        )
-        manager = TaskManager()
+        async def record(message: dict[str, Any]) -> None:
+            messages.append(message)
+            if message['type'] == 'task_completed':
+                completed.set()
+            elif message['status'] == 'stopping':
+                stopping.set()
+
+        monkeypatch.setattr(task_manager_module.ws_manager, 'broadcast', record)
         manager.set_loop(asyncio.get_running_loop())
+        task_id = manager.start_task('normal_fight', 3, execute)
+        try:
+            assert await asyncio.to_thread(ready.wait, 5)
+            requests = [asyncio.to_thread(manager.request_stop) for _ in range(4)]
+            assert await asyncio.gather(*requests) == [task_id] * 4
+            await asyncio.wait_for(stopping.wait(), 5)
+            assert not completed.is_set()
+            snapshot = manager.get_status()
+            assert snapshot['status'] == 'stopping'
+            assert snapshot['progress'] == {'current': 0, 'total': 3, 'node': 'A'}
+            assert snapshot['result'] is None
+            release.set()
+            # 无需客户端轮询或主动 join，仍会在真正退出后收到完成通知。
+            await asyncio.wait_for(completed.wait(), 5)
+            assert manager.wait_for_completion(0)
+        finally:
+            release.set()
+            assert await asyncio.to_thread(manager.wait_for_completion, 5)
+        return task_id
 
-        def executor(_task: object) -> TaskOutcome:
-            worker_ready.set()
-            release_worker.wait(timeout=1)
-            return TaskOutcome.from_results(completed_results)
-
-        task_id = manager.start_task(
-            task_type='normal_fight',
-            total_rounds=3,
-            executor=executor,
-        )
-        assert await asyncio.to_thread(worker_ready.wait, 1)
-        assert manager.stop_task() is True
-        assert completion_calls == []
-
-        release_worker.set()
-        assert await asyncio.to_thread(manager.wait_for_completion, 1) is True
-        await asyncio.wait_for(notification_sent.wait(), timeout=1)
-        return manager, task_id
-
-    manager, task_id = asyncio.run(run_scenario())
-    expected_result = {
+    task_id = asyncio.run(scenario())
+    initial, stopping, late_progress, completed = messages
+    assert initial == {
+        'type': 'task_update',
+        'task_id': task_id,
+        'status': 'running',
+        'progress': {'current': 0, 'total': 3, 'node': 'A'},
+    }
+    assert stopping == {**initial, 'status': 'stopping'}
+    assert late_progress == {**stopping, 'progress': {'current': 0, 'total': 3, 'node': 'B'}}
+    details = [partial] if isinstance(outcome, Exception) else outcome.results
+    result = {
         'total_runs': 3,
-        'success_runs': 2,
-        'details': completed_results,
+        'success_runs': sum(row['success'] for row in details),
+        'details': details,
+    }
+    assert manager.get_status() == {
+        'task_id': task_id,
+        'status': status,
+        'progress': None,
+        'result': result,
+        'error': error,
+    }
+    assert completed == {
+        'type': 'task_completed',
+        'task_id': task_id,
+        'status': status,
+        'success': False,
+        'result': result,
+        'error': error,
     }
 
-    assert manager.get_status()['result'] == expected_result
-    assert completion_calls == [
-        {
-            'task_id': task_id,
-            'success': False,
-            'result': expected_result,
-            'error': None,
-        }
-    ]
 
-
-def test_stopped_task_before_first_round_exposes_empty_summary(
+@pytest.mark.parametrize('observe_before_stop', [False, True])
+def test_stop_at_worker_exit_preserves_notification_order(
     monkeypatch: pytest.MonkeyPatch,
+    observe_before_stop: bool,
 ) -> None:
-    """Cancellation before work starts reports an empty result summary, not null."""
-    completion_calls: list[dict[str, Any]] = []
-    worker_ready = threading.Event()
-    release_worker = threading.Event()
+    """执行器已返回但线程还没退出。事件循环先后处理退出回调，通知顺序应相同。"""
+    manager = TaskManager(DeviceOperationLease())
+    returning = threading.Event()
+    release = threading.Event()
+    run = manager._run_in_thread
+    delivered = asyncio.Event()
+    messages: list[tuple[str, str]] = []
 
-    async def run_scenario() -> tuple[TaskManager, str]:
-        notification_sent = asyncio.Event()
+    def delay_return(*args: Any) -> None:
+        run(*args)
+        returning.set()
+        assert release.wait(10)
 
-        async def record_completion(
-            task_id: str,
-            success: bool,
-            result: dict[str, Any] | None = None,
-            error: str | None = None,
-        ) -> None:
-            completion_calls.append(
-                {
-                    'task_id': task_id,
-                    'success': success,
-                    'result': result,
-                    'error': error,
-                }
-            )
-            notification_sent.set()
+    async def record(message: dict[str, Any]) -> None:
+        messages.append((message['task_id'], message['status']))
+        if len(messages) == 3:
+            delivered.set()
 
-        monkeypatch.setattr(
-            task_manager_module.ws_manager,
-            'send_task_completed',
-            record_completion,
-        )
-        manager = TaskManager()
-        manager.set_loop(asyncio.get_running_loop())
+    def execute(_task: TaskInfo) -> TaskOutcome:
+        return TaskOutcome.from_results([{'round': 1, 'success': True}])
 
-        def executor(_task: object) -> TaskOutcome:
-            worker_ready.set()
-            release_worker.wait(timeout=1)
-            return TaskOutcome.from_results([])
+    monkeypatch.setattr(task_manager_module.ws_manager, 'broadcast', record)
+    with asyncio.Runner() as runner:
+        manager.set_loop(runner.get_loop())
+        with monkeypatch.context() as patch:
+            patch.setattr(manager, '_run_in_thread', delay_return)
+            first = manager.start_task('exercise', 1, execute)
+            try:
+                assert returning.wait(5)
+                if observe_before_stop:
+                    # 先处理已投递的退出回调。等待还在收尾的线程不能阻塞事件循环。
+                    runner.run(asyncio.sleep(0))
+                    assert messages == []
+                assert manager.request_stop() == first
+                assert manager.get_status()['status'] == 'stopping'
+                assert not manager.wait_for_completion(0)
+                with pytest.raises(RuntimeError, match='已有任务'):
+                    manager.start_task('exercise', 1, execute)
+            finally:
+                release.set()
+                assert manager.wait_for_completion(5)
 
-        task_id = manager.start_task(
-            task_type='normal_fight',
-            total_rounds=3,
-            executor=executor,
-        )
-        assert await asyncio.to_thread(worker_ready.wait, 1)
-        assert manager.stop_task() is True
-        release_worker.set()
-        assert await asyncio.to_thread(manager.wait_for_completion, 1) is True
-        await asyncio.wait_for(notification_sent.wait(), timeout=1)
-        return manager, task_id
+        second = manager.start_task('exercise', 1, execute)
+        assert manager.wait_for_completion(5)
+        runner.run(asyncio.wait_for(delivered.wait(), 5))
 
-    manager, task_id = asyncio.run(run_scenario())
-    expected_result = {
-        'total_runs': 3,
-        'success_runs': 0,
-        'details': [],
-    }
+    assert messages == [(first, 'stopping'), (first, 'stopped'), (second, 'completed')]
 
-    assert manager.current_task is not None
-    assert manager.current_task.status is TaskStatus.STOPPED
-    assert manager.current_task.error is None
-    assert manager.get_status()['result'] == expected_result
-    assert completion_calls == [
-        {
-            'task_id': task_id,
-            'success': False,
-            'result': expected_result,
-            'error': None,
-        }
-    ]
+
+@pytest.mark.parametrize('failed', [False, True])
+def test_stop_does_not_overwrite_an_exited_worker(failed: bool) -> None:
+    """A stop arriving before the first status read still observes an already finished worker."""
+    manager = TaskManager(DeviceOperationLease())
+
+    def execute(_task: TaskInfo) -> TaskOutcome:
+        if failed:
+            raise RuntimeError('crashed')
+        return TaskOutcome.from_results([{'round': 1, 'success': True}])
+
+    manager.start_task('exercise', 1, execute)
+    worker = manager._executor_thread
+    assert worker is not None
+    worker.join(5)
+    assert not worker.is_alive()
+    assert manager.request_stop() is None
+    assert not manager.stop_event.is_set()
+    status = manager.get_status()
+    assert status['status'] == ('failed' if failed else 'completed')
+    assert status['error'] == ('crashed' if failed else None)
 
 
 def test_idle_status_and_stop_without_worker() -> None:
@@ -432,6 +492,37 @@ def test_idle_status_and_stop_without_worker() -> None:
     }
     assert manager.stop_task() is False
     assert manager.should_stop() is True
+    assert manager.wait_for_completion(0)
+
+
+@pytest.mark.parametrize('closed', [True, False])
+def test_notification_submission_failure_does_not_block_stop_or_change_outcome(
+    monkeypatch: pytest.MonkeyPatch, closed: bool
+) -> None:
+    """即使通知投递失败，已经发出的停止信号仍然有效，查询仍能确认终态。"""
+    manager = TaskManager(DeviceOperationLease())
+
+    def execute(_task: TaskInfo) -> TaskOutcome:
+        assert not manager.wait_for_completion(0)
+        assert manager.stop_event.wait(5)
+        return TaskOutcome.from_results([])
+
+    def reject(*_args: object) -> None:
+        raise RuntimeError('无法提交回调')
+
+    loop = asyncio.new_event_loop()
+    manager.set_loop(loop)
+    try:
+        if closed:
+            loop.close()
+        else:
+            monkeypatch.setattr(loop, 'call_soon_threadsafe', reject)
+        manager.start_task('exercise', 1, execute)
+        assert manager.stop_task()
+        assert manager.wait_for_completion(5)
+        assert manager.get_status()['status'] == 'stopped'
+    finally:
+        loop.close()
 
 
 def test_running_task_progress_is_replaced_by_final_result() -> None:
@@ -465,3 +556,6 @@ def test_running_task_progress_is_replaced_by_final_result() -> None:
     assert status['status'] == 'completed'
     assert status['progress'] is None
     assert status['result'] == {'total_runs': 2, 'success_runs': 1, 'details': [detail]}
+    manager.update_progress(2, 'B')
+    manager.add_result({'round': 2, 'success': False})
+    assert manager.get_status()['result']['details'] == [detail]

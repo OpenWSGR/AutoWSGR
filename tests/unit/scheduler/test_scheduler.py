@@ -133,23 +133,35 @@ def test_run_checks_daily_overlays_before_each_task(
 def test_run_daily_checks_overlays_while_queue_is_idle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """长期挂机队列为空时检查浮层，并在停止信号到达后退出。"""
-    import autowsgr.scheduler.scheduler as scheduler_module
-
+    """空闲时仍检查浮层，等待期间可以通过当前上下文的停止信号唤醒。"""
     ctx = _FakeCtx()
-    sched = TaskScheduler(ctx, expedition_interval=0, idle_sleep=0)
-    clean = MagicMock(side_effect=ctx.stop_event.set)
+    sched = TaskScheduler(ctx, expedition_interval=0, idle_sleep=60)
+    waiting = threading.Event()
+    wait = ctx.stop_event.wait
+
+    def wait_for_stop(timeout: float) -> bool:
+        waiting.set()
+        return wait(timeout)
+
+    clean = MagicMock()
+    idle_wait = MagicMock(side_effect=wait_for_stop)
+    monkeypatch.setattr(ctx.stop_event, 'wait', idle_wait)
     monkeypatch.setattr(sched, '_ensure_main_page_clean', clean)
     monkeypatch.setattr(sched, '_sync_initial_counts', MagicMock())
     monkeypatch.setattr(sched, '_check_daily_reset', MagicMock())
     monkeypatch.setattr(sched, '_print_summary', MagicMock())
-    sleep = MagicMock()
-    monkeypatch.setattr(scheduler_module.time, 'sleep', sleep)
 
-    sched.run_daily()
+    worker = threading.Thread(target=sched.run_daily, daemon=True)
+    worker.start()
+    try:
+        assert waiting.wait(5)
+    finally:
+        ctx.stop_event.set()
+        worker.join(5)
 
+    assert not worker.is_alive()
     clean.assert_called_once_with()
-    sleep.assert_called_once_with(0)
+    idle_wait.assert_called_once_with(60)
 
 
 def test_run_task_handles_list_runner(monkeypatch: pytest.MonkeyPatch):

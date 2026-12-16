@@ -33,6 +33,7 @@ class TaskStatusEnum(StrEnum):
 
     IDLE = 'idle'
     RUNNING = 'running'
+    STOPPING = 'stopping'
     COMPLETED = 'completed'
     FAILED = 'failed'
     STOPPED = 'stopped'
@@ -613,6 +614,10 @@ class TaskStatusResponse(BaseModel):
 
     task_id: str | None = Field(default=None, description='任务ID')
     status: TaskStatusEnum = Field(default=TaskStatusEnum.IDLE, description='任务状态')
+    stop_requested: bool = Field(
+        default=False,
+        description='仅停止中返回 true。旧版 GUI 使用 status=running 判断任务仍未退出。',
+    )
     progress: TaskProgress | None = Field(default=None, description='进度')
     result: TaskResult | None = Field(default=None, description='结果')
     error: str | None = Field(default=None, description='错误信息')

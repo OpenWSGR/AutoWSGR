@@ -17,6 +17,7 @@ from autowsgr.server.schemas import (
     EventFightRequest,
     ExerciseRequest,
     NormalFightRequest,
+    TaskStatusEnum,
     TaskStatusResponse,
 )
 from autowsgr.server.serializers import (
@@ -71,23 +72,16 @@ async def task_start(request: TaskRequestUnion) -> ApiResponse:
 
 @router.post('/stop', response_model=ApiResponse)
 async def task_stop() -> ApiResponse:
-    """停止当前任务。"""
-    task = task_manager.current_task
-    if not task_manager.is_running or task is None:
+    """请求协作停止。stopping 表示已受理，需等待任务终态。"""
+    task_id = task_manager.request_stop()
+    if task_id is None:
         return ApiResponse(success=True, message='没有正在运行的任务')
 
-    success = task_manager.stop_task()
-    if success:
-        return ApiResponse(
-            success=True,
-            data={
-                'task_id': task.task_id,
-                'status': 'stopped',
-            },
-            message='已请求停止任务',
-        )
-    else:
-        return ApiResponse(success=False, error='停止失败')
+    return ApiResponse(
+        success=True,
+        data={'task_id': task_id, 'status': TaskStatusEnum.STOPPING.value},
+        message='已请求停止任务',
+    )
 
 
 @router.get(
@@ -95,15 +89,28 @@ async def task_stop() -> ApiResponse:
     response_model=ApiResponse[TaskStatusResponse],
     response_model_exclude_unset=True,
 )
-async def task_status() -> ApiResponse[TaskStatusResponse]:
-    """查询当前任务状态。"""
+async def task_status(include_stopping: bool = False) -> ApiResponse[TaskStatusResponse]:
+    """查询任务。停止中默认返回 running 和 stop_requested=true。
+
+    设置 include_stopping=true 可直接获取与停止响应、WebSocket 一致的 stopping 状态。
+    """
     status = task_manager.get_status()
+    if status['status'] == TaskStatusEnum.STOPPING:
+        status['stop_requested'] = True
+        # GUI v2.1.2 的手动停止与条件停止均将非 running 视为已退出。
+        if not include_stopping:
+            status['status'] = TaskStatusEnum.RUNNING.value
     return ApiResponse[TaskStatusResponse](success=True, data=status)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 任务启动辅助
 # ═══════════════════════════════════════════════════════════════════════════════
+
+
+def _failed_round(round_number: int, error: Exception) -> dict[str, Any]:
+    """无消息的异常也要保留错误，避免在停止期间被当成正常中断。"""
+    return {'round': round_number, 'success': False, 'error': str(error) or type(error).__name__}
 
 
 async def _start_normal_fight(ctx: Any, request: NormalFightRequest) -> ApiResponse:
@@ -142,7 +149,7 @@ async def _start_normal_fight(ctx: Any, request: NormalFightRequest) -> ApiRespo
                 task_manager.add_result(results[-1])
             except Exception as e:
                 _log.error('[Task] 第 {} 轮失败: {}', i + 1, e)
-                results.append({'round': i + 1, 'success': False, 'error': str(e)})
+                results.append(_failed_round(i + 1, e))
 
         return TaskOutcome.from_results(results)
 
@@ -199,7 +206,7 @@ async def _start_event_fight(ctx: Any, request: EventFightRequest) -> ApiRespons
                 task_manager.add_result(results[-1])
             except Exception as e:
                 _log.error('[Task] 第 {} 轮失败: {}', i + 1, e)
-                results.append({'round': i + 1, 'success': False, 'error': str(e)})
+                results.append(_failed_round(i + 1, e))
 
         return TaskOutcome.from_results(results)
 
@@ -243,7 +250,7 @@ async def _start_campaign(ctx: Any, request: CampaignRequest) -> ApiResponse:
                     task_manager.add_result(converted)
             except Exception as e:
                 _log.error('[Task] 第 {} 轮失败: {}', i + 1, e)
-                results.append({'round': i + 1, 'success': False, 'error': str(e)})
+                results.append(_failed_round(i + 1, e))
 
         return TaskOutcome.from_results(results)
 
@@ -274,7 +281,7 @@ async def _start_exercise(ctx: Any, request: ExerciseRequest) -> ApiResponse:
                 [convert_combat_result(r, i + 1) for i, r in enumerate(results)]
             )
         except Exception as e:
-            return TaskOutcome.from_results([{'round': 1, 'success': False, 'error': str(e)}])
+            return TaskOutcome.from_results([_failed_round(1, e)])
 
     task_id = task_manager.start_task(
         task_type='exercise',
@@ -333,7 +340,7 @@ async def _start_decisive(ctx: Any, request: DecisiveRequest) -> ApiResponse:
                     _log.warning('[Task] 决战第 {} 轮终止: {}', i + 1, result.value)
                     break
         except Exception as e:
-            results.append({'round': len(results) + 1, 'success': False, 'error': str(e)})
+            results.append(_failed_round(len(results) + 1, e))
 
         return TaskOutcome.from_results(results, error=task_error)
 

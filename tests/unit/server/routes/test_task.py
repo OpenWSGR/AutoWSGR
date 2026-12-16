@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
+from autowsgr import ops
+from autowsgr.combat import CombatResult
+from autowsgr.server.device_lease import DeviceOperationLease
+from autowsgr.server.routes import health, system, task
 from autowsgr.server.routes.task import (
     _start_normal_fight,
     task_start,
@@ -18,6 +24,8 @@ from autowsgr.server.schemas import (
     NormalFightRequest,
     TaskType,
 )
+from autowsgr.server.task_manager import TaskManager
+from autowsgr.types import ConditionFlag
 
 
 if TYPE_CHECKING:
@@ -134,8 +142,7 @@ def test_task_start_valid_types(
 
 def test_task_stop_not_running(client: TestClient) -> None:
     """无运行任务时返回提示消息。"""
-    with patch('autowsgr.server.routes.task.task_manager') as mock_tm:
-        mock_tm.is_running = False
+    with patch.object(task, 'task_manager', TaskManager()):
         response = client.post('/api/task/stop')
         assert response.status_code == 200
         data = response.json()
@@ -143,36 +150,114 @@ def test_task_stop_not_running(client: TestClient) -> None:
         assert data['message'] == '没有正在运行的任务'
 
 
-def test_task_stop_running(client: TestClient) -> None:
-    """停止运行中的任务返回 task_id 和 stopped 状态。"""
-    mock_task = MagicMock()
-    mock_task.task_id = 'task_abc123'
+def test_task_stop_waits_for_worker_before_confirming_exit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """停止申请可重试。旧 GUI 按 status != running 确认退出，必须等到线程结束。"""
+    manager = TaskManager(DeviceOperationLease())
+    for route in (task, health, system):
+        monkeypatch.setattr(route, 'task_manager', manager)
+    ctx = SimpleNamespace()
+    monkeypatch.setattr(task, 'get_context', lambda: ctx)
+    started = threading.Event()
+    release = threading.Event()
 
-    with patch('autowsgr.server.routes.task.task_manager') as mock_tm:
-        mock_tm.is_running = True
-        mock_tm.current_task = mock_task
-        mock_tm.stop_task.return_value = True
+    def run() -> list[CombatResult]:
+        started.set()
+        assert release.wait(10)
+        return [CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)]
 
-        response = client.post('/api/task/stop')
-        assert response.status_code == 200
-        data = response.json()
-        assert data['success'] is True
-        assert data['data']['task_id'] == 'task_abc123'
-        assert data['data']['status'] == 'stopped'
-        assert data['message'] == '已请求停止任务'
+    runner = MagicMock()
+    runner.return_value.run.side_effect = run
+    monkeypatch.setattr(ops, 'ExerciseRunner', runner)
+    start = client.post('/api/task/start', json={'type': 'exercise'})
+    assert start.status_code == 200
+    task_id = start.json()['data']['task_id']
+    stopping = {'task_id': task_id, 'status': 'stopping'}
+    try:
+        assert started.wait(5)
+        assert ctx.stop_event is manager.stop_event
+        assert not ctx.stop_event.is_set()
+        for _ in range(2):
+            response = client.post('/api/task/stop')
+            assert response.status_code == 200
+            assert response.json() == {
+                'success': True,
+                'data': stopping,
+                'message': '已请求停止任务',
+                'error': None,
+            }
+        assert ctx.stop_event.is_set()
+        legacy = client.get('/api/task/status').json()['data']
+        assert legacy == {
+            'task_id': task_id,
+            'status': 'running',
+            'stop_requested': True,
+            'progress': {'current': 1, 'total': 1, 'node': '演习'},
+            'result': None,
+            'error': None,
+        }
+        assert client.get('/api/task/status?include_stopping=true').json()['data'] == {
+            **legacy,
+            **stopping,
+        }
+        assert client.get('/api/health').json()['data']['current_task'] == stopping
+        assert client.get('/api/system/status').json()['data']['status'] == 'stopping'
+        response = client.post('/api/task/start', json={'type': 'exercise'})
+        assert response.status_code == 409
+    finally:
+        release.set()
+        assert manager.wait_for_completion(5)
+
+    status = client.get('/api/task/status').json()['data']
+    assert status['status'] == 'stopped'
+    assert status['progress'] is None
+    assert status['result']['success_runs'] == 1
+    assert status['result']['details'][0]['success'] is True
+    assert 'stop_requested' not in status
+    assert client.post('/api/task/stop').json()['message'] == '没有正在运行的任务'
+    assert client.get('/api/task/status').json()['data'] == status
+    assert client.get('/api/task/status?include_stopping=true').json()['data'] == status
 
 
-def test_task_stop_failure(client: TestClient) -> None:
-    """停止任务失败时返回 success=False。"""
-    with patch('autowsgr.server.routes.task.task_manager') as mock_tm:
-        mock_tm.is_running = True
-        mock_tm.stop_task.return_value = False
+@pytest.mark.parametrize(
+    ('body', 'operation'),
+    [
+        ({'type': 'normal_fight', 'plan': {'fleet': ['岛风']}}, 'run_normal_fight'),
+        ({'type': 'event_fight', 'plan': {'fleet': ['岛风']}}, 'run_event_fight'),
+        ({'type': 'campaign', 'campaign_name': '困难航母'}, 'CampaignRunner'),
+        ({'type': 'exercise'}, 'ExerciseRunner'),
+        ({'type': 'decisive'}, 'DecisiveController'),
+    ],
+)
+def test_stop_does_not_hide_exception_without_message(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, body: dict[str, Any], operation: str
+) -> None:
+    """每种任务的执行器都要区分无消息异常和无错误的协作中断。"""
+    manager = TaskManager(DeviceOperationLease())
+    monkeypatch.setattr(task, 'task_manager', manager)
+    monkeypatch.setattr(task, 'get_context', SimpleNamespace)
+    started = threading.Event()
 
-        response = client.post('/api/task/stop')
-        assert response.status_code == 200
-        data = response.json()
-        assert data['success'] is False
-        assert data['error'] == '停止失败'
+    def fail(*_args: object, **_kwargs: object) -> None:
+        started.set()
+        assert manager.stop_event.wait(10)
+        raise TimeoutError
+
+    runner = MagicMock(return_value=SimpleNamespace(run=fail))
+    monkeypatch.setattr(ops, operation, fail if operation.startswith('run_') else runner)
+    assert client.post('/api/task/start', json=body).status_code == 200
+    try:
+        assert started.wait(5)
+        assert client.post('/api/task/stop').json()['data']['status'] == 'stopping'
+    finally:
+        manager.stop_event.set()
+        assert manager.wait_for_completion(5)
+
+    status = client.get('/api/task/status').json()['data']
+    assert status['status'] == 'failed'
+    assert status['error'] == 'TimeoutError'
+    assert status['result']['details'] == [{'round': 1, 'success': False, 'error': 'TimeoutError'}]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

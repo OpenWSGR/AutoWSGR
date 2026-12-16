@@ -101,17 +101,20 @@ class WebSocketManager:
         success: bool,
         result: dict[str, Any] | None = None,
         error: str | None = None,
+        *,
+        status: str | None = None,
     ) -> None:
-        """发送任务完成通知。"""
-        await self.broadcast(
-            {
-                'type': 'task_completed',
-                'task_id': task_id,
-                'success': success,
-                'result': result,
-                'error': error,
-            }
-        )
+        """保留原有完成字段，允许调用方明确区分 stopped 与 failed。"""
+        payload: dict[str, Any] = {
+            'type': 'task_completed',
+            'task_id': task_id,
+            'success': success,
+            'result': result,
+            'error': error,
+        }
+        if status is not None:
+            payload['status'] = status
+        await self.broadcast(payload)
 
 
 # 全局单例

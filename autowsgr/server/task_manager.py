@@ -7,7 +7,6 @@ import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from autowsgr.infra.logger import get_logger
@@ -16,24 +15,15 @@ from autowsgr.server.device_lease import (
     DeviceOperationToken,
     device_operation_lease,
 )
+from autowsgr.server.schemas import TaskStatusEnum as TaskStatus
 from autowsgr.server.ws_manager import ws_manager
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Coroutine
 
 
 _log = get_logger('server.task')
-
-
-class TaskStatus(Enum):
-    """任务状态。"""
-
-    IDLE = 'idle'
-    RUNNING = 'running'
-    COMPLETED = 'completed'
-    FAILED = 'failed'
-    STOPPED = 'stopped'
 
 
 @dataclass(frozen=True)
@@ -47,6 +37,8 @@ class TaskOutcome:
     results: list[dict[str, Any]]
     success: bool
     error: str | None = None
+    # 协作停止可能没有执行任何轮次，或留下未成功且无错误信息的中断轮次。
+    inferred_failure: bool = False
 
     @classmethod
     def from_results(
@@ -62,11 +54,16 @@ class TaskOutcome:
         if failed_results:
             error = next(
                 (str(result['error']) for result in failed_results if result.get('error')),
-                '一个或多个任务轮次失败',
+                None,
             )
-            return cls(results=results, success=False, error=error)
+            return cls(
+                results=results,
+                success=False,
+                error=error or '一个或多个任务轮次失败',
+                inferred_failure=error is None,
+            )
         if not results:
-            return cls(results=[], success=False, error='任务未执行任何轮次')
+            return cls(results=[], success=False, error='任务未执行任何轮次', inferred_failure=True)
         return cls(results=results, success=True)
 
 
@@ -92,6 +89,22 @@ class TaskInfo:
 
     # 控制
     stop_requested: bool = False
+
+    @property
+    def active(self) -> bool:
+        return self.status in (TaskStatus.RUNNING, TaskStatus.STOPPING)
+
+    def finish(self, outcome: TaskOutcome) -> None:
+        """停止请求优先于正常返回，但不能掩盖执行器或单轮报告的错误。"""
+        self.results = outcome.results
+        self.finished_at = datetime.now(UTC).isoformat()
+        if self.stop_requested and (outcome.success or outcome.inferred_failure):
+            self.status = TaskStatus.STOPPED
+        elif outcome.success:
+            self.status = TaskStatus.COMPLETED
+        else:
+            self.error = outcome.error
+            self.status = TaskStatus.FAILED
 
     @property
     def progress(self) -> dict[str, Any]:
@@ -122,6 +135,7 @@ class TaskManager:
     def __init__(self, device_lease: DeviceOperationLease | None = None) -> None:
         self._current_task: TaskInfo | None = None
         self._executor_thread: threading.Thread | None = None
+        self._outcome: TaskOutcome | None = None
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -130,12 +144,35 @@ class TaskManager:
     @property
     def current_task(self) -> TaskInfo | None:
         """当前任务。"""
-        return self._current_task
+        with self._lock:
+            return self._refresh_task_locked()
+
+    def _refresh_task_locked(self) -> TaskInfo | None:
+        """查询、停止、启动和通知共用同一终态提交点，只读取已退出线程的结果。"""
+        task = self._current_task
+        worker = self._executor_thread
+        if task is not None and task.active and worker is not None and not worker.is_alive():
+            outcome = self._outcome or TaskOutcome(task.results, False, '任务线程异常退出')
+            task.finish(outcome)
+            # 与进度通知在同一把锁下排队，即使直到线程退出前一刻才收到停止请求。
+            self._submit(
+                ws_manager.send_task_completed(
+                    task_id=task.task_id,
+                    status=task.status.value,
+                    success=task.status == TaskStatus.COMPLETED,
+                    result=task.result_summary,
+                    error=task.error,
+                )
+            )
+            _log.info('[Task] 任务完成: {} ({})', task.task_id, task.status.value)
+        return task
 
     @property
     def is_running(self) -> bool:
-        """是否有任务正在运行。"""
-        return self._current_task is not None and self._current_task.status == TaskStatus.RUNNING
+        """任务运行中或正在停止时均占用执行位置。"""
+        with self._lock:
+            task = self._refresh_task_locked()
+            return task is not None and task.active
 
     @property
     def stop_event(self) -> threading.Event:
@@ -145,6 +182,19 @@ class TaskManager:
     def set_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         """设置事件循环引用，用于从线程中调用 async 函数。"""
         self._loop = loop
+
+    def _submit(self, coro: Coroutine[Any, Any, None]) -> None:
+        """只投递到事件循环，不占用任务锁等待网络 I/O。"""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            coro.close()
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(coro, loop)
+        except RuntimeError as error:
+            # 回调投递失败不影响已生效的停止请求，客户端仍可通过轮询确认退出。
+            coro.close()
+            _log.warning('[Task] 事件循环未接收任务回调: {}', error)
 
     def start_task(
         self,
@@ -169,7 +219,8 @@ class TaskManager:
             任务 ID
         """
         with self._lock:
-            if self.is_running:
+            current = self._refresh_task_locked()
+            if current is not None and current.active:
                 raise RuntimeError('已有任务正在运行')
 
             task_id = f'task_{uuid.uuid4().hex[:8]}'
@@ -181,12 +232,13 @@ class TaskManager:
                 total_rounds=total_rounds,
                 started_at=datetime.now(UTC).isoformat(),
             )
+            self._outcome = None
             self._stop_event.clear()
 
             # 启动后台线程执行
             self._executor_thread = threading.Thread(
                 target=self._run_in_thread,
-                args=(executor, lease_token),
+                args=(self._current_task, executor, lease_token),
                 daemon=True,
             )
             try:
@@ -202,69 +254,47 @@ class TaskManager:
 
     def _run_in_thread(
         self,
+        task: TaskInfo,
         executor: Callable[[TaskInfo], TaskOutcome],
         lease_token: DeviceOperationToken,
     ) -> None:
         """在后台线程中执行任务。"""
-        assert self._current_task is not None
-        task = self._current_task
-
         try:
-            outcome = executor(task)
-            task.results = outcome.results
-
-            # 检查是否被请求停止
-            if task.stop_requested:
-                task.status = TaskStatus.STOPPED
-            elif outcome.success:
-                task.status = TaskStatus.COMPLETED
-            else:
-                task.status = TaskStatus.FAILED
-                task.error = outcome.error
-
-            task.finished_at = datetime.now(UTC).isoformat()
-            _log.info('[Task] 任务完成: {} ({})', task.task_id, task.status.value)
-
+            self._outcome = executor(task)
         except Exception as e:
-            task.status = TaskStatus.FAILED
-            task.error = str(e)
-            task.finished_at = datetime.now(UTC).isoformat()
-            _log.error('[Task] 任务失败: {} - {}', task.task_id, e)
-
+            error = str(e) or type(e).__name__
+            self._outcome = TaskOutcome(task.results, False, error)
+            _log.error('[Task] 任务失败: {} - {}', task.task_id, error)
         finally:
             self._device_lease.release(lease_token)
-            # 通过事件循环发送 WebSocket 通知
-            if self._loop:
-                asyncio.run_coroutine_threadsafe(
-                    self._notify_completion(task),
-                    self._loop,
-                )
+            self._submit(self._refresh_after_exit(threading.current_thread()))
 
-    async def _notify_completion(self, task: TaskInfo) -> None:
-        """发送任务完成通知。"""
-        success = task.status == TaskStatus.COMPLETED
-        result = (
-            task.result_summary
-            if task.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.STOPPED)
-            else None
-        )
-        await ws_manager.send_task_completed(
-            task_id=task.task_id,
-            success=success,
-            result=result,
-            error=task.error,
-        )
+    async def _refresh_after_exit(self, worker: threading.Thread) -> None:
+        """没有客户端轮询时也要在实际退出后提交终态，不能等待下一任务的线程。"""
+        if worker.is_alive():
+            await asyncio.to_thread(worker.join)
+        with self._lock:
+            if worker is self._executor_thread:
+                self._refresh_task_locked()
 
     def stop_task(self) -> bool:
-        """请求停止当前任务。"""
-        with self._lock:
-            if not self.is_running or self._current_task is None:
-                return False
+        """保留生命周期调用方的布尔返回值。"""
+        return self.request_stop() is not None
 
-            self._current_task.stop_requested = True
-            self._stop_event.set()
-            _log.info('[Task] 请求停止任务: {}', self._current_task.task_id)
-            return True
+    def request_stop(self) -> str | None:
+        """原子地请求停止并返回对应任务 ID。重复请求不重复发信号或通知。"""
+        with self._lock:
+            task = self._refresh_task_locked()
+            if task is None or not task.active:
+                return None
+
+            if task.status == TaskStatus.RUNNING:
+                task.stop_requested = True
+                task.status = TaskStatus.STOPPING
+                self._stop_event.set()
+                self._notify_progress(task)
+                _log.info('[Task] 请求停止任务: {}', task.task_id)
+            return task.task_id
 
     def wait_for_completion(self, timeout: float | None = None) -> bool:
         """等待当前 worker 实际退出。
@@ -272,13 +302,18 @@ class TaskManager:
         ``stop_task()`` 只发出协作式停止信号。生命周期调用方必须使用本方法
         确认 worker 已结束后，才能释放或替换其持有的 ``GameContext``。
         """
-        thread = self._executor_thread
+        with self._lock:
+            thread = self._executor_thread
         if thread is None:
             return True
         if thread is threading.current_thread():
             return False
         thread.join(timeout=timeout)
-        return not thread.is_alive()
+        if thread.is_alive():
+            return False
+        with self._lock:
+            self._refresh_task_locked()
+        return True
 
     def update_progress(
         self,
@@ -286,59 +321,57 @@ class TaskManager:
         current_node: str | None = None,
     ) -> None:
         """更新任务进度 (从执行线程调用)。"""
-        if self._current_task is None:
-            return
+        with self._lock:
+            task = self._refresh_task_locked()
+            if task is None or not task.active:
+                return
+            if current_round is not None:
+                task.current_round = current_round
+            if current_node is not None:
+                task.current_node = current_node
+            self._notify_progress(task)
 
-        if current_round is not None:
-            self._current_task.current_round = current_round
-        if current_node is not None:
-            self._current_task.current_node = current_node
-
-        # 通过事件循环发送 WebSocket 更新
-        if self._loop:
-            asyncio.run_coroutine_threadsafe(
-                ws_manager.send_task_update(
-                    task_id=self._current_task.task_id,
-                    status='running',
-                    progress=self._current_task.progress,
-                ),
-                self._loop,
+    def _notify_progress(self, task: TaskInfo) -> None:
+        """在锁内按状态变更顺序投递快照，避免停止后又推送 running。"""
+        self._submit(
+            ws_manager.send_task_update(
+                task_id=task.task_id,
+                status=task.status.value,
+                progress=task.progress,
             )
+        )
 
     def add_result(self, result: dict[str, Any]) -> None:
         """添加一轮结果 (从执行线程调用)。"""
-        if self._current_task is None:
-            return
-        self._current_task.results.append(result)
+        with self._lock:
+            task = self._refresh_task_locked()
+            if task is not None and task.active:
+                task.results.append(result)
 
     def should_stop(self) -> bool:
         """检查是否应该停止 (从执行线程调用)。"""
-        if self._current_task is None:
-            return True
-        return self._current_task.stop_requested
+        task = self.current_task
+        return task is None or task.stop_requested
 
     def get_status(self) -> dict[str, Any]:
         """获取当前任务状态。"""
-        if self._current_task is None:
+        with self._lock:
+            task = self._refresh_task_locked()
+            if task is None:
+                return {
+                    'task_id': None,
+                    'status': TaskStatus.IDLE.value,
+                    'progress': None,
+                    'result': None,
+                }
+
             return {
-                'task_id': None,
-                'status': TaskStatus.IDLE.value,
-                'progress': None,
-                'result': None,
+                'task_id': task.task_id,
+                'status': task.status.value,
+                'progress': task.progress if task.active else None,
+                'result': None if task.active else task.result_summary,
+                'error': task.error,
             }
-
-        task = self._current_task
-        result = None
-        if task.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.STOPPED):
-            result = task.result_summary
-
-        return {
-            'task_id': task.task_id,
-            'status': task.status.value,
-            'progress': task.progress if task.status == TaskStatus.RUNNING else None,
-            'result': result,
-            'error': task.error,
-        }
 
 
 # 全局单例
