@@ -182,7 +182,7 @@ class OCREngine(ABC):
 `Launcher.create_ocr()` 调用无参数的 `OCREngine.create()` 获取进程内共享的 FastOCR 实例。
 各页面统一使用 `ctx.ocr`。内置 PP-OCRv6-small 在 CPU 上运行，初始化失败会停止启动。
 旧版调用需移除引擎名、GPU 和镜像参数，将舰船识别改用 `ctx.ocr`。
-配置迁移见[快速入门](../usage/usage_quickstart.md#通用-ocr)。
+配置迁移见[通用 OCR](../../.agents/skills/autowsgr-usage/references/recognition.md#通用-ocr)。
 
 FastOCR 将 RGB 输入转为 BGR 后提交给 MaaFramework。`recognize` 执行检测与识别，
 `recognize_line` 用于已裁好的单行文字，`recognize_batch` 按输入顺序逐个识别单行槽位并保留空结果。
@@ -280,32 +280,7 @@ data/images/
 
 ## 开发工具
 
-### pixel_marker.py
-
-**文件**: `tools/pixel_marker.py`
-
-tkinter GUI 工具，用于在真实截图上标注 `PixelSignature`：
-
-- **左键**: 添加像素点 → 自动读取 RGB 颜色 + 归一化坐标
-- **右键**: 删除标注点
-- **Ctrl+S**: 导出为 YAML 格式
-- **Ctrl+C**: 复制为 Python 代码
-- **F5**: 重新截图
-
-```bash
-python tools/pixel_marker.py --serial 127.0.0.1:5555
-```
-
-### debug_screenshot.py
-
-**文件**: `tools/debug_screenshot.py`
-
-截图调试工具，支持 ROI 裁剪 + OCR 测试：
-
-```bash
-# 截图并在指定 ROI 区域执行 OCR
-python tools/debug_screenshot.py --roi 0.8,0.8,0.9,0.9 --allowlist "0-9"
-```
+[视觉诊断技能](../../.agents/skills/autowsgr-vision/SKILL.md)负责截图、像素标注、签名校准、OCR 基准和离线回放。
 
 ---
 

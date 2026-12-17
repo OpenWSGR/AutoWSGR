@@ -40,15 +40,7 @@
 
 [百科舰娘数据库](https://www.zjsnrwiki.com/wiki/模块:数据库/舰娘)可用于查询每艘船所属的舰种。它的内部代码有时与类型表不同。导入时应根据来源转换，例如数据库里的 `BBGAA` 对应防战 `BG`，`CG` 对应导巡 `KP`。不能把数据库代码注册为公共别名，否则会把类型表里的防巡 `CG` 误认成导巡。
 
-普通构建、安装和运行不抓取页面。维护者在主仓执行以下命令保存快照、离线重放或导出编队列表。
-
-```sh
-uv run --extra dev --frozen python -m tools.check_vessel_types --save vessels.json --list
-uv run --extra dev --frozen python -m tools.check_vessel_types --input vessels.json --list
-uv run --frozen python -m autowsgr.contracts.vessel_types
-```
-
-核对工具比较全称、简称、缩写及所属表，处理全角和已知同形字母，包括导巡的西里尔字母 `КР` 到 ASCII `KP`。退出码 `0` 表示一致，`1` 表示有差异，`2` 表示抓取、校验或文件操作失败。快照保留修订号且不覆盖已有文件。工具不会改写枚举。发现变化时审核原页面、更新枚举与中文说明并补测试。[持续更新清单](https://github.com/OpenWSGR/AutoWSGR/issues/614)同时跟踪舰种和舰名。
+普通构建、安装和运行不抓取页面。快照比对、导出和图鉴更新见[数据核对技能](../../.agents/skills/autowsgr-vision/references/data.md)。工具处理全角和已知同形字母，包括导巡的西里尔字母 `КР` 到 ASCII `KP`。[持续更新清单](https://github.com/OpenWSGR/AutoWSGR/issues/614)同时跟踪舰种和舰名。
 
 编队导出使用 `schema_version=2`，`source=autowsgr.types.ShipType`。GUI 按后端版本消费 `ship_types` 里的小写 `code` 和中文 `label`，无需加载 Native。更新后端和快照时一并检查上表中的历史字段。
 

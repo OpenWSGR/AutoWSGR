@@ -161,10 +161,7 @@ native 参数或 `FusionProfile`，也不因页面轮询重复告警。
 
 ## 回放
 
-```bash
-python -m tools.node_fusion.replay logs/node-fusion/<编号>.jsonl.gz --output summary.json
-python -m tools.node_fusion.replay logs/node-fusion/<编号>.jsonl.gz --labels labels.json --output summary.json
-```
+日志选择、命令与结果核对见[离线回放](../../../.agents/skills/autowsgr-vision/references/replay.md)。
 
 回放使用日志中完整的参数及冻结的中文地图，核对指纹、能力声明和模型版本，避免后来
 更新的同名地图改变回放结果。当前日志格式为版本 4，模型版本为 `history-fusion-5`。

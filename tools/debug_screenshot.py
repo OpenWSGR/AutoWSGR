@@ -1,30 +1,8 @@
-"""通用游戏截图 + OCR 调试工具。
+"""从已有图片或指定模拟器提取像素、识别页面、裁剪并测试 OCR。
 
-连接模拟器，截图并对指定区域执行 OCR，保存所有中间图像。
-适用于排查任何页面的 OCR / 像素识别问题。
-
-使用方式::
-
-    # 截图并交互式检查像素 / OCR
-    python tools/debug_screenshot.py
-
-    # 指定配置文件
-    python tools/debug_screenshot.py -c usersettings.yaml
-
-    # 从已有图片分析
-    python tools/debug_screenshot.py -i screenshot.png
-
-    # 对指定区域做 OCR (相对坐标: x1,y1,x2,y2)
-    python tools/debug_screenshot.py --roi 0.818,0.81,0.875,0.867
-
-    # 指定 OCR 白名单
-    python tools/debug_screenshot.py --roi 0.818,0.81,0.875,0.867 --allowlist "0123456789Ex-"
-
-    # 检查像素签名
-    python tools/debug_screenshot.py --check-page decisive_battle
-
-    # 保存到自定义目录
-    python tools/debug_screenshot.py -o logs/my_debug
+离线分析使用 ``--image``。省略该参数会连接设备并保存整屏截图。
+参数见 ``python -m tools.debug_screenshot --help``，操作见
+``.agents/skills/autowsgr-vision/references/screenshots.md``。
 """
 
 from __future__ import annotations
@@ -35,11 +13,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import cv2
+import numpy as np
 
 
 if TYPE_CHECKING:
-    import numpy as np
-
     from autowsgr.scheduler import Launcher
     from autowsgr.vision import OCREngine
 
@@ -54,7 +31,8 @@ def _save(img: np.ndarray, name: str, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / name
     bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
-    cv2.imwrite(str(path), bgr)
+    # 支持 Windows 上带中文的目录。
+    path.write_bytes(cv2.imencode('.png', bgr)[1].tobytes())
     print(f'  保存: {path}')
     return path
 
@@ -101,33 +79,29 @@ def capture_screenshot(launcher: Launcher) -> np.ndarray:
         ctrl.disconnect()
 
 
+def _registered_page(value: str) -> str:
+    from autowsgr.types import PageName
+    from autowsgr.ui import get_registered_pages
+
+    registered = get_registered_pages()
+    if value in registered:
+        return value
+    aliases: dict[str, str] = {p.name.lower(): p.value for p in PageName if p.value in registered}
+    if value.lower() not in aliases:
+        msg = f'页面未注册，可用名称有 {", ".join(aliases)}'
+        raise argparse.ArgumentTypeError(msg)
+    return aliases[value.lower()]
+
+
 def check_page_signatures(screen: np.ndarray, page_name: str | None = None) -> None:
-    """检查当前截图匹配哪些页面签名。"""
-    from autowsgr.vision import PixelChecker
+    """使用与导航相同的识别器。有目标时仅评估该页面。"""
+    from autowsgr.ui import get_current_page
 
-    # 收集所有已知的页面签名
-    known_pages = {}
-    try:
-        from autowsgr.ui.decisive.battle_page import PAGE_SIGNATURE as DECISIVE_SIG
-
-        known_pages['decisive_battle'] = DECISIVE_SIG
-    except ImportError:
-        pass
-
-    print('\n=== 页面签名检测 ===')
-    for name, sig in known_pages.items():
-        if page_name and name != page_name:
-            continue
-        result = PixelChecker.check_signature(screen, sig)
-        status = '✓ 匹配' if result.matched else '✗ 不匹配'
-        print(f'  {name}: {status}')
-        if hasattr(result, 'details') and result.details:
-            for d in result.details:
-                print(
-                    f'    ({d.rule.x:.4f}, {d.rule.y:.4f}): '
-                    f'期望 {d.rule.color} 实际 {d.actual} '
-                    f'距离={d.distance:.1f} {"✓" if d.matched else "✗"}'
-                )
+    matched = get_current_page(screen, candidates={page_name} if page_name else None)
+    if page_name:
+        print(f'页面检测 {page_name} → {"匹配" if matched else "不匹配"}')
+    else:
+        print(f'当前页面 → {matched or "未识别"}')
 
 
 def run_ocr_on_roi(
@@ -182,30 +156,33 @@ def main() -> None:
     parser.add_argument('-o', '--output', default=str(DEFAULT_OUTPUT_DIR), help='输出目录')
     parser.add_argument('--roi', help='OCR 区域 (x1,y1,x2,y2 相对坐标)')
     parser.add_argument('--allowlist', default='', help='OCR 字符白名单')
-    parser.add_argument('--check-page', default=None, help='检查页面签名 (如 decisive_battle)')
+    parser.add_argument(
+        '--check-page', type=_registered_page, help='检查已注册页面，如 event_map 或 强化页面'
+    )
     parser.add_argument('--pixel', action='append', help='查询像素点 (rx,ry)')
     args = parser.parse_args()
 
-    from autowsgr.scheduler import Launcher
+    if args.config is not None and not Path(args.config).is_file():
+        parser.error('指定的配置文件不存在')
+    launcher = None
+    if args.image is None or args.config:
+        from autowsgr.scheduler import Launcher
 
-    launcher = Launcher(args.config or 'usersettings.yaml')
-    if args.image and not args.config:
-        # 无配置也能离线读图，避免在 Linux 上要求实际的模拟器路径。
-        from autowsgr.infra import EmulatorConfig, UserConfig
-
-        launcher.set_config(UserConfig(emulator=EmulatorConfig(serial='', path='')))
-    else:
+        launcher = Launcher(args.config or 'usersettings.yaml')
         launcher.load_config()
     out_dir = Path(args.output)
 
-    if args.image:
-        bgr = cv2.imread(args.image)
+    if args.image is not None:
+        if not Path(args.image).is_file():
+            parser.error('指定的图片不存在')
+        data = Path(args.image).read_bytes()
+        bgr = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR) if data else None
         if bgr is None:
-            print(f'错误: 无法加载图片: {args.image}')
-            sys.exit(1)
+            parser.error(f'无法加载图片 {args.image}')
         screen = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         print(f'从图片加载: {args.image}')
     else:
+        assert launcher is not None
         screen = capture_screenshot(launcher)
 
     print(f'截图尺寸: {screen.shape[1]}x{screen.shape[0]}')
@@ -220,10 +197,12 @@ def main() -> None:
 
     # 页面签名检测
     if args.check_page is not None:
-        check_page_signatures(screen, args.check_page or None)
+        check_page_signatures(screen, args.check_page)
 
     # ROI OCR
     if args.roi:
+        from autowsgr.vision import OCREngine
+
         parts = [float(x) for x in args.roi.split(',')]
         if len(parts) != 4:
             print('错误: --roi 需要 4 个逗号分隔的浮点数')
@@ -231,7 +210,7 @@ def main() -> None:
         run_ocr_on_roi(
             screen,
             (parts[0], parts[1], parts[2], parts[3]),
-            ocr=launcher.create_ocr(),
+            ocr=launcher.create_ocr() if launcher is not None else OCREngine.create(),
             allowlist=args.allowlist,
             out_dir=out_dir,
         )
