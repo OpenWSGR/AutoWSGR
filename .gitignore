@@ -3,6 +3,7 @@
 logs/
 log/
 .vscode/
+.codegraph/
 
 # 测试图片包
 test_pkg/
