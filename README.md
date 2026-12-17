@@ -17,9 +17,13 @@
 
 ## 安装使用
 
-查看 [用户文档](docs/usage/README.md)，选择 [让 Agent 一键配置](docs/usage/usage_quickstart.md#让-agent-一键配置)、[Windows 图形界面](docs/usage/usage_quickstart.md#使用-windows-图形界面) 或 [手动安装](docs/usage/usage_quickstart.md#准备环境)。
+把这句话发给能在你电脑上操作文件和运行命令的 AI 助手（Agent）。
 
-源码版支持 Python 3.12、3.13 和 3.14，uv 默认使用 3.12。
+> 帮我装好 AutoWSGR、模拟器和战舰少女 R。优先用已有环境，如果没有仓库就从 https://github.com/OpenWSGR/AutoWSGR 获取。按仓库的 AGENTS.md 和安装技能操作，验证完告诉我结果。登录我自己来。
+
+登录后可以直接说“帮我看看现在在哪个页面，别点屏幕”，或“只收一次远征并重新派遣，完成后就停”。
+
+[选模拟器或使用 Windows 图形界面](docs/usage/usage_quickstart.md) · [更多任务示例](docs/usage/tasks.md) · [查看 Agent 会做什么](docs/usage/README.md)
 
 ## 参与开发
 
@@ -29,7 +33,7 @@
 
 如果您有好的想法，也可以提出 Issue 或加社群讨论。一些经过讨论确定需要实现的任务在 [Projects](https://github.com/orgs/OpenWSGR/projects/2) 中有列出，你可以从中选择能力之内的项目着手贡献。
 
-开发前请阅读 [贡献指南](.github/CONTRIBUTING.md)，使用仓库源码和 `uv sync --extra dev` 配置开发环境。架构说明和专题记录见 [文档索引](docs/README.md)。
+开发前请阅读[贡献指南](.github/CONTRIBUTING.md)。架构说明和专题记录见 [文档索引](docs/README.md)。
 
 ## 贡献者
 

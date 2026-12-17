@@ -49,5 +49,5 @@
 ## 升级 Native
 
 1. 在独立环境安装候选 wheel，用 `uv run --no-sync` 回放识别样本并验证编队、规则、节点和决战。Native CI 在固定的 AutoWSGR 提交上安装候选 wheel 联测。
-2. 正式包可用后再更新主仓的精确版本和 `uv.lock`。验证全新环境、[旧环境升级](../usage/usage_quickstart.md#更新)和打包后的模板资源。
+2. 正式包可用后再更新主仓的精确版本和 `uv.lock`。验证全新环境、[旧环境升级](../../.agents/skills/autowsgr-setup/references/update.md#更新源码)和打包后的模板资源。
 3. 运行 `uv run --extra dev --frozen pytest` 和 `uv run --extra dev --frozen pre-commit run --all-files`。主仓合入后将 Native CI 的联测基准更新到正式提交。

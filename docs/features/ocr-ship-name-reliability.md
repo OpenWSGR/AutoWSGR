@@ -27,7 +27,7 @@ OCR 误识别修正规则集中在 `autowsgr/vision/ocr_rules.py`。舰名文本
 同舰身份判断唯一由 `autowsgr/constants/shipnames.py` 负责。每条规则必须有
 实机证据，并补充对应测试。
 
-用户配置示例见[舰名纠错和别名](../usage/usage_quickstart.md#舰名纠错和别名)。
+用户配置示例见[舰名纠错和别名](../../.agents/skills/autowsgr-usage/references/recognition.md#舰名纠错和别名)。
 
 用户规则优先于系统规则。空规则、格式错误或目标不在 `SHIPNAMES` 中的
 规则会被逐条跳过并记录警告，不阻止程序启动。
@@ -38,7 +38,7 @@ OCR 误识别修正规则集中在 `autowsgr/vision/ocr_rules.py`。舰名文本
 
 ## 配置优化
 
-- 删除旧字段 `ocr.backend`。目前统一使用[内置 FastOCR](../usage/usage_quickstart.md#通用-ocr)。
+- 删除旧字段 `ocr.backend`。目前统一使用[内置 FastOCR](../../.agents/skills/autowsgr-usage/references/recognition.md#通用-ocr)。
 - 删除 `bathroom_feature_count`：后端和 GUI 均无消费者。
 - 保留 `bathroom_count`：浴室修理流程仍在使用。
 - 将 `operation_delay_min/max` 放入 YAML 的“脚本行为”，供用户设置全局

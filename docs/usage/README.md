@@ -1,20 +1,20 @@
-# AutoWSGR 用户文档
+# 让 Agent 代办 AutoWSGR
 
-第一次使用可以[让 Agent 一键配置](usage_quickstart.md#让-agent-一键配置)、[使用 Windows 图形界面](usage_quickstart.md#使用-windows-图形界面)或[手动安装](usage_quickstart.md#准备环境)。
-项目仅供学习交流，禁止代练、售卖脚本等商业用途，详见 [许可证](../../LICENSE)。
+用能在本机读写文件和运行命令的 AI 助手（Agent），直接说出目标和限制。仓库里的 [Skills](../../AGENTS.md#代办用户请求) 是可供它读取、也可供你审核的操作说明。第一次使用从[安装请求](usage_quickstart.md)开始。
 
-| 我要做什么 | 从这里开始 |
+| 想做什么 | 可以这样说 |
 | --- | --- |
-| 安装、更新、连接模拟器或排查报错 | [快速入门与常见问题](usage_quickstart.md) |
-| 安排日常、限制出击次数、满 500 船停刷 | [日常调度](tasks.md#日常调度) |
-| 常规练级、做周常、打活动或修改战斗策略 | [出击计划](tasks.md#出击计划) |
-| 打决战、战役或演习 | [其他战斗](tasks.md#其他战斗) |
-| 收奖励、修理、做菜或建造 | [非战斗操作](tasks.md#非战斗操作) |
+| [首次安装或升级](usage_quickstart.md) | 帮我复用已有模拟器，装好官服，验证后停下。 |
+| [预览任务](tasks.md) | 这份配置会开哪些任务？有没有一直打下去或自动解装的风险？先别连设备。 |
+| [日常和船坞](usage_daily_ops.md) | 只收一次远征并重派，不领奖、不修理，做完就停。 |
+| [出击和周常](usage_combat.md) | 帮我给第三舰队做一份练级计划，只打 A 点，不夜战，先别执行。 |
+| [决战续打](usage_decisive.md) | 帮我看上次停在哪一关，还剩几轮。别重置。 |
+| [连接与识别](usage_quickstart.md#常见问题) | 用这张截图查查为什么认错了舰名，别操作游戏。 |
 
-需要更多配置示例时，查看 [战斗计划与节点规则](usage_combat.md)、[决战与续打](usage_decisive.md) 或 [日常操作与满仓处理](usage_daily_ops.md)。
+只要求预览时，Agent 会说明配置实际会做什么。要求查看画面时，它可以连接指定实例看当前页面。要求执行时，它还应报告实际完成次数、是否仍在运行以及停止原因。登录由你在设备上完成，请勿发送密码或验证码。
 
 ## 反馈与维护
 
-- 遇到问题可到 [用户社群](../../README.md#用户社群) 讨论，或 [提交 Issue](https://github.com/OpenWSGR/AutoWSGR/issues/new/choose)。请附启动命令、版本、模拟器、脱敏配置和报错日志。
-- 查看 [近期更新](https://github.com/OpenWSGR/AutoWSGR/commits/main/) 和 [贡献看板](https://github.com/orgs/OpenWSGR/projects/2)。使用旧版本时，在 GitHub 切换到对应标签查看同版文档和示例。
-- 用户文档随代码在本目录维护。修改配置或用法时，请在同一 PR 更新说明和 [示例](../../examples)，参见 [贡献指南](../../.github/CONTRIBUTING.md)。
+可以让 Agent 整理版本、模拟器、复现步骤和脱敏日志，供你在[用户社群](../../README.md#用户社群)讨论或[提交 Issue](https://github.com/OpenWSGR/AutoWSGR/issues/new/choose)。使用旧版时以同版技能和示例为准。
+
+项目仅供学习交流，禁止商业用途。详见[许可证](../../LICENSE)和[贡献指南](../../.github/CONTRIBUTING.md)。
