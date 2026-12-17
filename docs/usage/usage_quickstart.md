@@ -21,7 +21,7 @@ Windows 10/11 x64 用户可从独立项目的 [稳定版发布页](https://githu
 
 ## 准备环境
 
-1. 在 Windows 或 macOS 上安装安卓模拟器和战舰少女 R。Apple 芯片 Mac 新建虚拟机前先看 [AVD 配置清单](../../.agents/skills/autowsgr-setup/references/platforms.md#mac-上的-android-emulator)。建议使用 16:9 横屏（如 1280×720），开启 ADB 调试，手动登录并停在游戏主界面。
+1. 在 Windows 或 macOS 上按下方[连接模拟器](#连接模拟器)的说明选择模拟器并安装战舰少女 R。建议使用 16:9 横屏（如 1280×720），开启 ADB 调试，手动登录并停在游戏主界面。
 2. 安装 [Git](https://git-scm.com/downloads) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。源码支持 Python 3.12、3.13 和 3.14，uv 默认准备 3.12，无需手动升级 Python。
 3. 打开 PowerShell 或终端。进入仓库后，后续命令都在仓库根目录（能看到 `pyproject.toml` 和 `examples`）运行。
 
@@ -43,9 +43,12 @@ uv run --locked python examples/auto_daily.py --help
 
 ### 连接模拟器
 
-- Apple 芯片 Mac 首选 Google **Android Emulator**，也可用 MuMu 或蓝叠 Air。游戏专用 AVD 建议用 Android 14 ARM64 普通手机、1280×720 横屏、240 DPI、4 核、3 GB 内存、16 GB 内部存储，保留硬件加速，关闭 Freeform 和 Vulkan。
-- 启动 AVD 后按 [AVD 配置清单](../../.agents/skills/autowsgr-setup/references/platforms.md#mac-上的-android-emulator)验收。用 `adb devices -l` 查序列号，在 `local.yaml` 中设置 `type: 其他` 和实际 `serial`（如 `emulator-5554`），无需 `adb connect`。
-- Windows x64 可用雷电、MuMu 或蓝叠 5。对于通过本地 TCP 端口连接的模拟器，按[模拟器设置](../../.agents/skills/autowsgr-setup/references/platforms.md#模拟器)查端口，用 [ADB](https://developer.android.com/tools/releases/platform-tools) 执行 `adb connect 127.0.0.1:实际端口`，再用 `adb devices -l` 核对状态为 `device` 的目标实例。
+- Windows x64 新装推荐顺序为 **MuMu → [Google Android Emulator（AVD）](../../.agents/skills/autowsgr-setup/references/platforms.md#windows-上的-android-emulator) → 雷电 → 蓝叠 5**。安装工具会把已检测到的模拟器排在前面。
+  - 日常运行优先选 MuMu。需要无窗口启动、固定端口时选 AVD，建议用 Android 14（API 34）的 Google APIs `x86_64` 镜像。内存紧张时可以试雷电。
+  - 同时运行多个模拟器时，`emulator-5554` 可能指向不同产品。按[模拟器设置](../../.agents/skills/autowsgr-setup/references/platforms.md#模拟器)核对目标实例后再填 `serial`。
+- Apple 芯片 Mac 首选 [Google Android Emulator（AVD）](../../.agents/skills/autowsgr-setup/references/platforms.md#mac-上的-android-emulator)，也可用 MuMu 或蓝叠 Air。游戏专用 AVD 建议用 Android 14 ARM64 普通手机、1280×720 横屏、240 DPI、4 核、3 GB 内存、16 GB 内部存储，保留硬件加速，关闭 Freeform 和 Vulkan。
+- 使用 AVD 时，先启动目标实例，用 `adb devices -l` 查序列号，在 `local.yaml` 中设置 `type: 其他` 和实际 `serial`（如 `emulator-5554`），无需 `adb connect`。
+- 对于通过本地 TCP 端口连接的模拟器，按[模拟器设置](../../.agents/skills/autowsgr-setup/references/platforms.md#模拟器)查端口，用 [ADB](https://developer.android.com/tools/releases/platform-tools) 执行 `adb connect 127.0.0.1:实际端口`，再用 `adb devices -l` 核对状态为 `device` 的目标实例。
 - Windows 连接云手机时，把 `emulator.type` 设为 `云手机`，显式填写服务商提供的 ADB 序列号。设备需已在线并允许运行 scrcpy 服务，脚本不会代为开关机。
 - 在 WSL 下，模拟器仍在 Windows 运行，须同时填写可访问的 `emulator.serial` 和 `emulator.path`。当前不支持原生 Linux。
 

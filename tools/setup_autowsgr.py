@@ -28,20 +28,23 @@ if TYPE_CHECKING:
     from adbutils import AdbDevice
 
 
-def _android_emulator_path() -> Path | None:
+def _android_emulator_path(os_type: OSType) -> Path | None:
     """只检查 SDK 模拟器程序，实例名称和在线序列号需要另外确认。"""
-    for root in (
-        os.getenv('ANDROID_HOME'),
-        os.getenv('ANDROID_SDK_ROOT'),
-        Path.home() / 'Library/Android/sdk',
-    ):
+    if os_type == OSType.windows:
+        local = Path(os.getenv('LOCALAPPDATA') or Path.home() / 'AppData/Local')
+        default_sdk = local / 'Android/Sdk'
+        executable = 'emulator.exe'
+    else:
+        default_sdk = Path.home() / 'Library/Android/sdk'
+        executable = 'emulator'
+    for root in (os.getenv('ANDROID_HOME'), os.getenv('ANDROID_SDK_ROOT'), default_sdk):
         if not root:
             continue
-        binary = Path(root).expanduser() / 'emulator/emulator'
+        binary = Path(root).expanduser() / 'emulator' / executable
         if binary.is_file() and os.access(binary, os.X_OK):
             return binary
-    executable = shutil.which('emulator')
-    return Path(executable) if executable else None
+    fallback = shutil.which(executable)
+    return Path(fallback) if fallback else None
 
 
 def emulator_options(os_type: OSType) -> list[tuple[EmulatorType, Path | None]]:
@@ -50,12 +53,24 @@ def emulator_options(os_type: OSType) -> list[tuple[EmulatorType, Path | None]]:
         raise SystemExit('请在 Windows 宿主机上检测模拟器。')
     order = [EmulatorType.mumu, EmulatorType.bluestacks]
     if os_type == OSType.windows:
-        order.insert(0, EmulatorType.leidian)
+        if platform.machine().lower() in {'amd64', 'x86_64'}:
+            order = [
+                EmulatorType.mumu,
+                EmulatorType.others,
+                EmulatorType.leidian,
+                EmulatorType.bluestacks,
+            ]
+        else:
+            order.insert(0, EmulatorType.leidian)
+    elif os_type == OSType.macos and platform.machine() == 'arm64':
+        order.insert(0, EmulatorType.others)
+
     options: list[tuple[EmulatorType, Path | None]] = []
-    if os_type == OSType.macos and platform.machine() == 'arm64':
-        # 复用已启动实例的通用 ADB 连接，不为 AVD 猜测端口或启动参数。
-        options.append((EmulatorType.others, _android_emulator_path()))
     for emulator in order:
+        if emulator == EmulatorType.others:
+            # 复用已启动实例的通用 ADB 连接，不为 AVD 猜测端口或启动参数。
+            options.append((emulator, _android_emulator_path(os_type)))
+            continue
         try:
             path = Path(emulator.auto_emulator_path(os_type))
         except (OSError, ValueError):

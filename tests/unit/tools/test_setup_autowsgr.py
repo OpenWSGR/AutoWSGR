@@ -16,17 +16,20 @@ from tools import setup_autowsgr as setup
 
 
 @pytest.mark.parametrize(
-    ('system', 'installed', 'expected'),
+    ('system', 'machine', 'installed', 'expected'),
     [
-        (OSType.windows, [], ['雷电', 'MuMu', '蓝叠']),
-        (OSType.windows, ['蓝叠', 'MuMu'], ['MuMu', '蓝叠', '雷电']),
-        (OSType.macos, ['蓝叠'], ['蓝叠', 'MuMu']),
+        (OSType.windows, 'AMD64', [], ['MuMu', '其他', '雷电', '蓝叠']),
+        (OSType.windows, 'x86_64', ['蓝叠', 'MuMu'], ['MuMu', '蓝叠', '其他', '雷电']),
+        (OSType.windows, 'AMD64', ['蓝叠', '雷电'], ['雷电', '蓝叠', 'MuMu', '其他']),
+        (OSType.windows, 'ARM64', [], ['雷电', 'MuMu', '蓝叠']),
+        (OSType.macos, 'x86_64', ['蓝叠'], ['蓝叠', 'MuMu']),
     ],
 )
 def test_installed_first(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     system: OSType,
+    machine: str,
     installed: list[str],
     expected: list[str],
 ) -> None:
@@ -35,59 +38,85 @@ def test_installed_first(
 
     def find(emulator: EmulatorType, os_type: OSType) -> str:
         assert os_type == system
-        if emulator == EmulatorType.leidian:
+        if emulator == EmulatorType.leidian and emulator.value not in installed:
             raise FileNotFoundError
         return str(tmp_path / emulator.value)
 
     monkeypatch.setattr(EmulatorType, 'auto_emulator_path', find)
-    monkeypatch.setattr(setup.platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setattr(setup.platform, 'machine', lambda: machine)
+    monkeypatch.setattr(setup, '_android_emulator_path', lambda _: None)
     assert [item.value for item, _ in setup.emulator_options(system)] == expected
 
 
-@pytest.mark.parametrize('sdk_installed', [True, False])
-def test_apple_silicon_prefers_installed_emulators_then_avd(
+@pytest.mark.parametrize(
+    ('system', 'machine', 'sdk_installed', 'expected'),
+    [
+        (OSType.macos, 'arm64', True, ['AVD', 'MuMu', '蓝叠']),
+        (OSType.macos, 'arm64', False, ['MuMu', 'AVD', '蓝叠']),
+        (OSType.windows, 'AMD64', True, ['AVD', '雷电', 'MuMu', '蓝叠']),
+        (OSType.windows, 'AMD64', False, ['雷电', 'MuMu', 'AVD', '蓝叠']),
+    ],
+)
+def test_list_emulators_with_avd(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    system: OSType,
+    machine: str,
     sdk_installed: bool,
+    expected: list[str],
 ) -> None:
-    monkeypatch.setattr(OSType, 'auto', lambda: OSType.macos)
-    monkeypatch.setattr(setup.platform, 'machine', lambda: 'arm64')
+    monkeypatch.setattr(OSType, 'auto', lambda: system)
+    monkeypatch.setattr(setup.platform, 'machine', lambda: machine)
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'Local'))
     monkeypatch.setenv('ANDROID_HOME', str(tmp_path / 'Custom SDK'))
     monkeypatch.delenv('ANDROID_SDK_ROOT', raising=False)
     monkeypatch.setattr(setup.shutil, 'which', lambda _: None)
     monkeypatch.setattr(
         EmulatorType, 'auto_emulator_path', lambda self, _: str(tmp_path / self.value)
     )
-    (tmp_path / 'MuMu').mkdir()
-    binary = tmp_path / 'Custom SDK/emulator/emulator'
+    installed = '雷电' if system == OSType.windows else 'MuMu'
+    (tmp_path / installed).mkdir()
+    executable = 'emulator.exe' if system == OSType.windows else 'emulator'
+    binary = tmp_path / 'Custom SDK/emulator' / executable
     if sdk_installed:
         binary.parent.mkdir(parents=True)
         binary.touch(mode=0o755)
     setup.main(['--list-emulators'])
     lines = capsys.readouterr().out.splitlines()
-    avd = lines[0 if sdk_installed else 1]
-    assert 'Android Emulator' in avd
+    assert [
+        'AVD' if 'Android Emulator' in line else line.split('（')[0] for line in lines
+    ] == expected
+    avd = lines[expected.index('AVD')]
     assert '--emulator 其他' in avd
     assert (str(binary) if sdk_installed else '未检测到') in avd
-    assert lines[1 if sdk_installed else 0].startswith('MuMu')
-    assert lines[2].startswith('蓝叠')
 
 
+@pytest.mark.parametrize(
+    ('system', 'relative_path'),
+    [
+        (OSType.macos, 'Library/Android/sdk/emulator/emulator'),
+        (OSType.windows, 'Local/Android/Sdk/emulator/emulator.exe'),
+    ],
+)
 def test_sdk_default_location_and_path_fallback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: OSType, relative_path: str
 ) -> None:
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'Local'))
     monkeypatch.delenv('ANDROID_HOME', raising=False)
     monkeypatch.delenv('ANDROID_SDK_ROOT', raising=False)
-    fallback = tmp_path / 'bin/emulator'
-    monkeypatch.setattr(setup.shutil, 'which', lambda _: str(fallback))
-    binary = tmp_path / 'Library/Android/sdk/emulator/emulator'
-    assert setup._android_emulator_path() == fallback
+    binary = tmp_path / relative_path
+    fallback = tmp_path / 'bin' / binary.name
+    which = Mock(return_value=str(fallback))
+    monkeypatch.setattr(setup.shutil, 'which', which)
+    assert setup._android_emulator_path(system) == fallback
+    which.assert_called_once_with(binary.name)
     binary.parent.mkdir(parents=True)
     binary.touch(mode=0o755)
-    assert setup._android_emulator_path() == binary
+    assert setup._android_emulator_path(system) == binary
+    which.assert_called_once()
 
 
 ARGS = ['--serial', '127.0.0.1:5555', '--emulator', 'MuMu', '--emulator-path', '/example']
@@ -139,11 +168,15 @@ def test_list_channels_before_choice(
     assert not Path('local.yaml').exists()
 
 
+@pytest.mark.parametrize(
+    ('platform', 'system'), [('darwin', OSType.macos), ('win32', OSType.windows)]
+)
 def test_avd_serial_does_not_need_tcp_connect(
-    device: Mock, monkeypatch: pytest.MonkeyPatch
+    device: Mock, monkeypatch: pytest.MonkeyPatch, platform: str, system: OSType
 ) -> None:
     # UserConfig 的 default_factory 已持有 OSType.auto，需模拟其读取的平台。
-    monkeypatch.setattr(sys, 'platform', 'darwin')
+    monkeypatch.setattr(sys, 'platform', platform)
+    monkeypatch.setitem(sys.modules, 'winreg', Mock())
     client = Mock()
     client.device.return_value = device
     monkeypatch.setattr(setup, 'adb', client)
@@ -153,7 +186,7 @@ def test_avd_serial_does_not_need_tcp_connect(
     client.connect.assert_not_called()
     client.device.assert_called_once_with(serial=device.serial)
     cfg = UserConfig.from_yaml(Path('local.yaml'))
-    assert cfg.os_type == OSType.macos
+    assert cfg.os_type == system
     assert cfg.emulator.type == EmulatorType.others
     assert cfg.emulator.serial == device.serial
 
