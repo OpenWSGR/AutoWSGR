@@ -6,7 +6,7 @@
 
 ## 查中断位置
 
-用原 Actions 运行、目标提交和两个产物定位。[工作流](../../../../.github/workflows/release.yml)调用[发布工具](../../../../tools/release_backend.py)。各阶段依赖工作流环境，`publish` 和 `finalize` 都可能产生外部写入。勿在本地模拟令牌，日志和报告不含密钥。
+用原 Actions 运行、目标提交和两个产物定位。[工作流](../../../../.github/workflows/release.yml)调用[发布工具](../scripts/release_backend.py)。各阶段依赖工作流环境，`publish` 和 `finalize` 都可能产生外部写入。勿在本地模拟令牌，日志和报告不含密钥。
 
 | 阶段 | 成功信号 | 失败时检查 |
 | --- | --- | --- |

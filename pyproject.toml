@@ -222,6 +222,7 @@ pythonpath = [
     ".agents/skills/autowsgr-setup/scripts",
     ".agents/skills/autowsgr-vision/scripts",
     ".agents/skills/emulator-debug/scripts",
+    ".agents/skills/release-backend/scripts",
 ]
 testpaths = ["tests/unit"]
 timeout = 30
@@ -235,6 +236,7 @@ extra-paths = [
     ".agents/skills/autowsgr-setup/scripts",
     ".agents/skills/autowsgr-vision/scripts",
     ".agents/skills/emulator-debug/scripts",
+    ".agents/skills/release-backend/scripts",
 ]
 python-version = "3.12"
 # 同时检查 Windows 注册表代码和 macOS / Linux 路径。

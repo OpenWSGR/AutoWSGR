@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 import pytest
 import yaml
 
-from tools import release_backend as release
+import release_backend as release
 
 
 SHA = 'a' * 40
@@ -286,7 +286,9 @@ def test_token_only_needed_for_missing_files(
 
 
 def test_workflow_separates_build_from_privileged_release() -> None:
-    workflow = Path(__file__).resolve().parents[3] / '.github/workflows/release.yml'
+    root = Path(__file__).resolve().parents[3]
+    script = Path(release.__file__).resolve().relative_to(root).as_posix()
+    workflow = root / '.github/workflows/release.yml'
     config = yaml.safe_load(workflow.read_text(encoding='utf-8'))
     build = config['jobs']['build']
     publish_job = config['jobs']['release']
@@ -297,7 +299,20 @@ def test_workflow_separates_build_from_privileged_release() -> None:
     assert 'needs.build.outputs.version' in publish_job['concurrency']['group']
     assert publish_job['concurrency']['cancel-in-progress'] is False
     assert 'needs.build.outputs.artifact' in str(publish_job['steps'])
+    # 有写权限的任务只检出解释器版本和实际测试的发布脚本，四个阶段都用隔离模式。
+    checkout = next(
+        step
+        for step in publish_job['steps']
+        if step.get('uses', '').startswith('actions/checkout@')
+    )
+    assert checkout['with']['sparse-checkout-cone-mode'] is False
+    assert checkout['with']['sparse-checkout'].splitlines() == ['/.python-version', f'/{script}']
+    invoke = f'uv run --no-project python -I {script}'
+    build_step = next(step for step in build['steps'] if step.get('id') == 'build')
+    assert build_step['run'] == f'{invoke} build'
     commands = [step for step in publish_job['steps'] if 'run' in step]
-    assert [step['run'].split()[-1] for step in commands] == ['check', 'publish', 'finalize']
+    assert [step['run'] for step in commands] == [
+        f'{invoke} {stage}' for stage in ('check', 'publish', 'finalize')
+    ]
     assert 'secrets.PYPI_API_TOKEN' in commands[1]['env']['UV_PUBLISH_TOKEN']
     assert all('secrets.' not in str(step) for step in commands if step != commands[1])

@@ -52,7 +52,7 @@ jobs:
 
       - name: Build, check metadata and test the installed wheel
         id: build
-        run: uv run --no-project python -I tools/release_backend.py build
+        run: uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py build
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
@@ -82,7 +82,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.python-version
-            /tools/release_backend.py
+            /.agents/skills/release-backend/scripts/release_backend.py
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -99,14 +99,14 @@ jobs:
       - name: Check GitHub state before publishing
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --no-project python -I tools/release_backend.py check
+        run: uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py check
 
       - name: Publish missing files to PyPI
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        run: uv run --no-project python -I tools/release_backend.py publish
+        run: uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py publish
 
       - name: Verify PyPI, create missing tag and GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --no-project python -I tools/release_backend.py finalize
+        run: uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py finalize
