@@ -14,7 +14,7 @@
 ## 安装依赖
 
 1. 运行 `uv sync --locked --inexact --check`。缺项时运行 `uv sync --locked --inexact` 并复查。保留额外依赖和锁文件。此前同时装有两种 OpenCV 时继续执行下节。
-2. [安装工具](../../../../tools/setup_autowsgr.py)需要 `--extra dev` 提供的 APK 清单解析库，日常运行不依赖这些工具。开发环境按[贡献指南](../../../../.github/CONTRIBUTING.md#开发设置-development-setup)同步。
+2. [安装工具](../scripts/setup_autowsgr.py)需要 `--extra dev` 提供的 APK 清单解析库，日常运行不依赖这些工具。开发环境按[贡献指南](../../../../.github/CONTRIBUTING.md#开发设置-development-setup)同步。
 3. 源码安装不额外安装 PyPI 版。只需要发布版库时，按 [PyPI](https://pypi.org/project/autowsgr/) 目标版本的 Python 要求，在独立虚拟环境运行 `uv pip install -U autowsgr`。另行下载的示例和 Skills 不随包更新。
 
 ## 修复 OpenCV

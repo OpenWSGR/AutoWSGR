@@ -17,10 +17,10 @@ description: 在本机安装或更新 AutoWSGR，迁移旧配置和计划，配�
 
 ## 2. 选择模拟器和实例
 
-[安装工具](../../../tools/setup_autowsgr.py)使用开发依赖解析 APK 清单。在 Windows 宿主或 macOS 运行下列命令，结合[平台检查](references/platforms.md#模拟器)补查自定义安装位置。
+[安装工具](scripts/setup_autowsgr.py)使用开发依赖解析 APK 清单。在 Windows 宿主或 macOS 运行下列命令，结合[平台检查](references/platforms.md#模拟器)补查自定义安装位置。
 
 ```sh
-uv run --extra dev --locked python -m tools.setup_autowsgr --list-emulators
+uv run --extra dev --locked python .agents/skills/autowsgr-setup/scripts/setup_autowsgr.py --list-emulators
 ```
 
 - 按兼容性过滤，列明已安装或需安装。已安装的置顶，组内按平台推荐顺序。有多个兼容选项时先让用户选，即使只有一个已安装。用户已指定的直接使用。
@@ -29,14 +29,14 @@ uv run --extra dev --locked python -m tools.setup_autowsgr --list-emulators
 
 ## 3. 选择游戏渠道
 
-替换为已核实的序列号，执行 `uv run --extra dev --locked python -m tools.setup_autowsgr --list-channels --serial 实际序列号`。列出**官服、小米、应用宝**及安装状态，已安装优先，同组按上述顺序。按用户原账号渠道选择，已有明确选择就沿用，否则等待用户决定。不能根据默认配置或已安装的客户端推断渠道。**只查询游戏是否已安装时，在本步报告结果并停止。**
+替换为已核实的序列号，执行 `uv run --extra dev --locked python .agents/skills/autowsgr-setup/scripts/setup_autowsgr.py --list-channels --serial 实际序列号`。列出**官服、小米、应用宝**及安装状态，已安装优先，同组按上述顺序。按用户原账号渠道选择，已有明确选择就沿用，否则等待用户决定。不能根据默认配置或已安装的客户端推断渠道。**只查询游戏是否已安装时，在本步报告结果并停止。**
 
 ## 4. 安装并核验游戏
 
 以下为 MuMu 官服示例。按实际选择替换参数。已有个人配置用 `--config 路径` 指定，默认复用或新建根目录的 `local.yaml`。配置冲突时核实目标或另选新文件，保留原配置。
 
 ```sh
-uv run --extra dev --locked python -m tools.setup_autowsgr --emulator MuMu --serial 127.0.0.1:16384 --channel 官服 --install
+uv run --extra dev --locked python .agents/skills/autowsgr-setup/scripts/setup_autowsgr.py --emulator MuMu --serial 127.0.0.1:16384 --channel 官服 --install
 ```
 
 - 已安装的目标渠道会跳过下载和安装。官服缺包时工具从官网下载。小米、应用宝或官服自动下载失败时按[渠道来源](references/platforms.md#adb-与游戏)取得安装包，再加 `--apk "可信安装包路径"`。WSL 新建配置另传 `--emulator-path`。

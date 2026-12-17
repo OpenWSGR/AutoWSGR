@@ -9,10 +9,9 @@ from unittest.mock import Mock
 
 import pytest
 
+import setup_autowsgr as setup
 from autowsgr.infra import UserConfig
 from autowsgr.types import EmulatorType, GameAPP, OSType
-
-from tools import setup_autowsgr as setup
 
 
 @pytest.mark.parametrize(

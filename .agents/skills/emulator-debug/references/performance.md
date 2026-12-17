@@ -14,10 +14,10 @@ uv run --no-sync python .agents/skills/emulator-debug/scripts/measure.py --seria
 
 ## 需要触控时
 
-[原基准程序](../../../../tools/benchmark_emulator.py)的默认动作包括反复点击中心和横滑，次数设为零也有预热。禁止在游戏界面用它模拟单次页面切换。只有用户允许触控压测、目标是安全的测试画布时才启用相应项。示例仅在已核实的测试画布上运行。
+[触控基准程序](../scripts/benchmark_emulator.py)的默认动作包括反复点击中心和横滑，次数设为零也有预热。禁止在游戏界面用它模拟单次页面切换。只有用户允许触控压测、目标是安全的测试画布时才启用相应项。示例仅在已核实的测试画布上运行。
 
 ```sh
-uv run --no-sync python -m tools.benchmark_emulator --serial emulator-5578 --clicks 5 --swipes 3 --skip burst
+uv run --no-sync python .agents/skills/emulator-debug/scripts/benchmark_emulator.py --serial emulator-5578 --clicks 5 --swipes 3 --skip burst
 ```
 
 实际另有 3 次预热点击、2 次预热滑动。控制器耗时包含内置延迟。原程序的 `--json` 会写入设备标识并覆盖同名文件，先指定私有新路径，分享前脱敏。

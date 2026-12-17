@@ -46,6 +46,10 @@ def test_guide_examples_and_links(guide: Path) -> None:
         elif language == 'yaml':
             yaml.safe_load(source)
 
+    # 命令中的脚本路径以仓库根目录为基准，Markdown 链接以文档所在目录为基准。
+    for script in re.findall(r'\bpython (?:-I )?(\.agents/skills/[\w/-]+\.py)\b', text):
+        assert (_ROOT / script).is_file(), f'{guide.name} → {script}'
+
     # 只检查 Markdown 正文中的相对路径，跳过示例里的占位链接和外部站点。
     prose = re.sub(r'^```.*?^```', '', text, flags=re.MULTILINE | re.DOTALL)
     for href in re.findall(r'\[[^\]\n]*\]\(([^)\n]+)\)', prose):

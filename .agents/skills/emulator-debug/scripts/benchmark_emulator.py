@@ -2,7 +2,7 @@
 
 默认会真实点击和滑动（包括预热）。无触控测速使用
 ``.agents/skills/emulator-debug/scripts/measure.py``，操作条件见该技能的
-``references/performance.md``。完整参数见 ``python -m tools.benchmark_emulator --help``。
+``references/performance.md``。完整参数见 ``--help``。
 
 截图测量的是缓存读取吞吐。点击和滑动只计控制器调用耗时，不等待游戏画面变化。
 连接耗时包含 scrcpy 启动和首帧，Shell RTT 以 ``adb shell echo ok`` 为基准。
@@ -21,12 +21,6 @@ from pathlib import Path
 from loguru import logger
 
 from autowsgr.emulator import AndroidController, ScrcpyController
-
-
-# ── 将项目根目录加入 sys.path，兼容直接运行 ──
-_ROOT = Path(__file__).resolve().parent.parent
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -12,29 +12,7 @@
 - ``check_update`` / ``show_map_node`` → 删除
 - 计划文件 ``fleet`` 前导空占位 → 剥离 (1-indexed → 0-indexed)
 
-用法
-----
-::
-
-    # 迁移当前目录下的 usersettings.yaml 和 plans/ (默认输出 migrated_config/)
-    python tools/migrate_config.py
-
-    # 只迁移指定 usersettings
-    python tools/migrate_config.py --usersettings path/to/usersettings.yaml
-
-    # 只迁移指定计划目录
-    python tools/migrate_config.py --planroot path/to/plans
-
-    # 两者一起, 指定输出目录
-    python tools/migrate_config.py --usersettings a.yaml --planroot plans --output out
-
-可选参数
---------
-    --usersettings PATH  用户配置 YAML (默认: 当前目录 usersettings.yaml)
-    --planroot PATH      计划文件根目录 (默认: 当前目录 plans/)
-    --output PATH        输出目录 (默认: migrated_config)
-    --dry-run            只打印将迁移什么, 不写文件
-    --force              输出目录已存在且非空时强制覆盖
+从仓库根目录按 ``references/update.md`` 先用 ``--dry-run`` 预览。
 """
 
 from __future__ import annotations
@@ -45,10 +23,18 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from autowsgr.infra.config_compat import (
+    detect_legacy_plan,
+    detect_legacy_user_config,
+    migrate_plan_dict,
+    migrate_raw_config,
+)
+from autowsgr.infra.file_utils import load_yaml, save_yaml
 
-# ── 项目根路径 ───────────────────────────────────────────────────────────────
-_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_ROOT))
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 # ── UTF-8 输出兼容 (Windows 终端) ────────────────────────────────────────────
 try:
@@ -58,19 +44,6 @@ try:
             reconfigure(encoding='utf-8', errors='replace')
 except Exception:  # noqa: S110
     pass
-
-from autowsgr.infra.config_compat import (  # noqa: E402
-    detect_legacy_plan,
-    detect_legacy_user_config,
-    migrate_plan_dict,
-    migrate_raw_config,
-)
-from autowsgr.infra.file_utils import load_yaml, save_yaml  # noqa: E402
-
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
 
 _DEFAULT_USERSETTINGS = 'usersettings.yaml'
 _DEFAULT_PLANROOT = 'plans'
