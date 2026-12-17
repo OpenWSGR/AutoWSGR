@@ -2,10 +2,10 @@
 
 ## 离线读图
 
-先用 [debug_screenshot](../../../../tools/debug_screenshot.py) 处理用户给的原始截图。以下用仓库样图演示。替换输入和输出目录，`-o` 下的固定文件名会被覆盖。省略 `-i` 会连接设备，离线时始终显式传图。
+先用 [debug_screenshot](../scripts/debug_screenshot.py) 处理用户给的原始截图。以下用仓库样图演示。替换输入和输出目录，`-o` 下的固定文件名会被覆盖。省略 `-i` 会连接设备，离线时始终显式传图。
 
 ```sh
-uv run --no-sync python -m tools.debug_screenshot -i tests/fixtures/intensify-navigation/cetus-intensify-home-empty.png -o logs/check-01 --check-page intensify --pixel 0.5,0.5 --roi 0.143,0.013,0.223,0.079
+uv run --no-sync python .agents/skills/autowsgr-vision/scripts/debug_screenshot.py -i tests/fixtures/intensify-navigation/cetus-intensify-home-empty.png -o logs/check-01 --check-page intensify --pixel 0.5,0.5 --roi 0.143,0.013,0.223,0.079
 ```
 
 - 样图应匹配强化页面，左上角裁图可读到“强化”。`--pixel` 可重复给出相对横纵坐标，输出绝对位置和 RGB。`--roi` 依次是左、上、右、下边界，均在 0 到 1 之间，左小于右，上小于下。
@@ -40,7 +40,7 @@ print(ImageChecker.find_any(screen, Templates.Decisive.entry_status_templates(),
 ## 离线测速
 
 ```sh
-uv run --extra dev --frozen python -m tools.benchmark_ocr --rounds 3
+uv run --extra dev --frozen python .agents/skills/autowsgr-vision/scripts/benchmark_ocr.py --rounds 3
 ```
 
-[OCR 基准](../../../../tools/benchmark_ocr.py)用 3 张固定图的 18 个标注区域。每种模式单独预热，对比 `recognize_line` 与 `recognize` 的命中数、误读、P50 和 P95。报告版本、硬件、模式和轮数，多轮复用相同样本，不据此推断整页准确率。
+[OCR 基准](../scripts/benchmark_ocr.py)用 3 张固定图的 18 个标注区域。每种模式单独预热，对比 `recognize_line` 与 `recognize` 的命中数、误读、P50 和 P95。报告版本、硬件、模式和轮数，多轮复用相同样本，不据此推断整页准确率。

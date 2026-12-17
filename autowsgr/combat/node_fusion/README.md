@@ -15,7 +15,7 @@
 - `enemy.py`：从同一索敌截图采集六槽、阵型和迂回按钮证据。
 - `integration.py`：出征级 `TrackingSession`，适配观测、确认当前节点、保存诊断日志。
 - `coordinates.py`：旧 YAML 坐标及入口读取，保留缺失信息，不包含追踪算法。
-- `replay.py`：离线重放；`tools/node_fusion/replay.py` 只是命令入口。
+- `replay.py` 负责离线重放，视觉诊断技能提供[命令入口](../../../.agents/skills/autowsgr-vision/scripts/replay_node_fusion.py)。
 - `calibration.py`：用排除敌情后的历史定位核对原始识别码，为用户反馈提供材料。
 
 模拟器只提供通用 `CapturedFrame(image, sequence, captured_at)`，识别器保留实际匹配帧；

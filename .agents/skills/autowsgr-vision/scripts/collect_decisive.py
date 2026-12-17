@@ -1,4 +1,4 @@
-"""固定版本、非交互决战采集：python -m tools.decisive.collect --help。"""
+"""固定版本的非交互决战采集。会实际编队、维修、战斗和结算，操作见 ``references/collection.md``。"""
 
 from __future__ import annotations
 
@@ -23,8 +23,7 @@ from autowsgr.types import ConditionFlag, DecisiveEntryStatus, DecisivePhase
 from autowsgr.ui.battle.preparation import BattlePreparationPage
 from autowsgr.ui.decisive.preparation import DecisiveBattlePreparationPage
 from autowsgr.vision import ImageChecker, get_api_dll
-
-from tools.decisive.recording import FileStopEvent, RecordingDevice, SampleArchive, TimedProxy
+from decisive_recording import FileStopEvent, RecordingDevice, SampleArchive, TimedProxy
 
 
 if TYPE_CHECKING:

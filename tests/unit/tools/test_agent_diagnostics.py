@@ -10,11 +10,12 @@ from unittest.mock import Mock, call
 
 import pytest
 
+import benchmark_ocr
+import debug_screenshot
 from autowsgr import emulator
 from autowsgr.scheduler import Launcher
 
 from tests.images import FIXTURES
-from tools import debug_screenshot
 
 
 _MEASURE = Path(__file__).resolve().parents[3] / '.agents/skills/emulator-debug/scripts/measure.py'
@@ -100,3 +101,12 @@ def test_bad_target_fails_before_device_access(
     monkeypatch.setattr(sys, 'argv', ['debug', *args])
     with pytest.raises(SystemExit, match='2'):
         debug_screenshot.main()
+
+
+def test_ocr_samples_resolve_outside_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    samples = benchmark_ocr._samples()
+    assert len(samples) == 18
+    assert all(crop.size and crop.shape[2] == 3 for _, crop in samples)

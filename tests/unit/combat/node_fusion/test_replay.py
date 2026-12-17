@@ -17,9 +17,8 @@ from autowsgr.combat.node_fusion import (
 )
 from autowsgr.combat.node_fusion.enemy import EnemyObservation
 from autowsgr.combat.node_fusion.map import TrackingMap
+from autowsgr.combat.node_fusion.replay import main, replay
 from autowsgr.ops.decisive.config import MapData
-
-from tools.node_fusion.replay import main, replay
 
 
 if TYPE_CHECKING:

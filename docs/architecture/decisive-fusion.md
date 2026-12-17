@@ -68,7 +68,7 @@
 
 ## 采集、反馈与回放
 
-[实机采集](../../.agents/skills/autowsgr-vision/references/collection.md)与[档案格式](../../tools/decisive/README.md)分别维护。固定代码 worktree
+[实机采集](../../.agents/skills/autowsgr-vision/references/collection.md)与[档案格式](decisive-archive.md)分别维护。固定代码 worktree
 与重构 worktree 分开，后台运行不能随源代码修改。用户配置文件保持原样，采集运行内
 关闭 `useful_skill` 和 `useful_skill_strict`，启用 v4 回放。PID、有效配置、版本、停止入口、
 进度及样本路径保存在输出目录。

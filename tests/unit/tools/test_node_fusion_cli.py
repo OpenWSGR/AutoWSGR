@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING
 
 from autowsgr.combat.node_fusion import MODEL_VERSION, FusionProfile
 from autowsgr.combat.node_fusion.map import TrackingMap
-
-from tools.node_fusion.replay import main
+from replay_node_fusion import main
 
 
 if TYPE_CHECKING:

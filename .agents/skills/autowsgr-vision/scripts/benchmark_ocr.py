@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 
 from autowsgr.vision import ROI, OCREngine
+from debug_screenshot import read_rgb
 
-from tests.images import FIXTURES, read_rgb
 
-
-_IMAGES = FIXTURES / 'intensify-navigation'
+_IMAGES = Path(__file__).resolve().parents[4] / 'tests/fixtures/intensify-navigation'
 # 标注使用 560x315 预览坐标。前两张为完整强化页和素材页，第三张为子菜单。
 _LINES = [
     (0, '强化', 80, 4, 125, 25),
