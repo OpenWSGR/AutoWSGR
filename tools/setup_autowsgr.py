@@ -225,7 +225,11 @@ def main(argv: list[str] | None = None) -> None:
         '--channel', choices=[item.value for item in GameAPP], help='用户选择的游戏渠道'
     )
     parser.add_argument('--config', type=Path, default=Path('local.yaml'), help='复用或新建配置')
-    mode.add_argument('--install', action='store_true', help='目标渠道缺失时安装，默认只核验')
+    mode.add_argument(
+        '--install',
+        action='store_true',
+        help='目标渠道缺失时安装。默认核验游戏并复用或新建配置，仅查询请用 --list-channels',
+    )
     parser.add_argument('--apk', type=Path, help='可信的本地 APK（渠道服安装时必填）')
     args = parser.parse_args(argv)
 

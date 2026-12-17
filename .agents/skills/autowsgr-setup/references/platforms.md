@@ -7,8 +7,15 @@
 - **Windows**：用 PowerShell 查 `Get-Command uv,git -ErrorAction SilentlyContinue`。缺 uv 可执行 `winget install --id astral-sh.uv -e`。
 - **macOS**：检查 `uname -m`，Rosetta 下还要确认实际芯片。用 `command -v uv` 查安装，已有 Homebrew 时缺 uv 执行 `brew install uv`。
 - 没有上述包管理器时，按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 使用对应平台的独立安装器。刷新 PATH 后用 `uv --version` 复验，无须另装全局 Python。
-- 已有源码就进入含 `pyproject.toml`、`uv.lock` 的根目录。否则用 `git clone https://github.com/OpenWSGR/AutoWSGR.git`，或无 Git 时解压 [仓库源码](https://github.com/OpenWSGR/AutoWSGR/archive/refs/heads/main.zip) 到新目录。
+- 已有源码就进入含 `pyproject.toml`、`uv.lock` 的根目录。否则按用户指定的协议克隆 [仓库](https://github.com/OpenWSGR/AutoWSGR)，SSH 可用时执行 `git clone git@github.com:OpenWSGR/AutoWSGR.git`，也可执行 `git clone https://github.com/OpenWSGR/AutoWSGR.git`。无 Git 时解压 [仓库源码](https://github.com/OpenWSGR/AutoWSGR/archive/refs/heads/main.zip) 到新目录。
 - **WSL**：优先在 Windows 宿主完成全流程。用户指定 WSL 时模拟器仍在 Windows 上，确认 WSL 可达的 ADB 地址和模拟器路径。原生 Linux 暂不支持启动，不能伪造系统类型。Intel Mac 不安装仅支持 Apple Silicon 的模拟器。特殊架构先验证依赖能安装和厂商兼容性。
+
+## Windows 图形界面
+
+Windows 10/11 x64 上，用户选择图形界面时从独立项目的[稳定版发布页](https://github.com/yltx/AutoWSGR-GUI/releases/latest)取得安装包，核对[兼容版本](https://github.com/yltx/AutoWSGR-GUI#安装与运行)。在「设置」核对模拟器和 ADB 地址。
+
+- 默认 `managed` 首次联网安装配套后端。选择 `external` 复用兼容环境时，指定源码目录和其中的 `.venv\Scripts\python.exe`。
+- 安装阶段验证后端与设备配置即可。用户另行要求运行时，按[使用技能](../../autowsgr-usage/SKILL.md)核对范围，在「计划」保存舰队与策略，在「作战」核对队列和次数后再启动。
 
 ## 模拟器
 
@@ -18,6 +25,8 @@
 | --- | --- |
 | Windows x64 | [MuMu](https://mumu.163.com/download/) → [Google Android Emulator](https://developer.android.com/studio/run/emulator)（[AVD 配置清单](#windows-上的-android-emulator)）→ [雷电](https://www.ldmnq.com/) → [蓝叠 5](https://www.bluestacks.com/) |
 | Apple Silicon Mac | [Android Emulator](https://developer.android.com/studio/run/emulator)（[AVD 配置清单](#mac-上的-android-emulator)）→ [MuMu](https://mumu.163.com/download/) → [蓝叠 Air](https://www.bluestacks.com/mac) |
+
+Windows 日常使用优先 MuMu，需要从启动时就无窗口或固定端口时优先 AVD，内存紧张可试雷电。蓝叠 5 保留为备选。用户已指定 Windows 云手机时，使用 `--emulator 云手机` 和服务商提供的实际 ADB 序列号，确认设备已在线并允许 scrcpy，不代为开关机。
 
 只安装选中且缺失的产品，从官网下载并核对发布者和系统签名，跳过可选捆绑。新建实例用 16:9 横屏（建议 1280×720），保留已有兼容分辨率。只开本地 ADB。Windows 未开启虚拟化时，说明阻塞并交由用户处理固件或重启。
 
@@ -80,7 +89,7 @@ SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 
 ## ADB 与游戏
 
-1. 运行 `uv run --locked python -c "from adbutils._utils import adb_path; print(adb_path())"`。可复用模拟器自带的 ADB，缺失时安装 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。非 PATH 下的可执行文件用当前终端的 `ADBUTILS_ADB_PATH` 指定，下文 `adb` 均指这个程序。
+1. 运行 `uv run --no-sync python -c "from adbutils._utils import adb_path; print(adb_path())"`。可复用模拟器自带的 ADB，缺失时安装 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。非 PATH 下的可执行文件用当前终端的 `ADBUTILS_ADB_PATH` 指定，下文 `adb` 均指这个程序。
 2. TCP 实例用 `adb connect 127.0.0.1:实际端口`，通过 `adb devices -l` 核对目标状态为 `device`。用 `adb -s 序列号 shell getprop sys.boot_completed` 等到返回 1。不要猜端口或选择旁边的 USB 真机。
 3. 渠道以所选实例的安装状态和用户选择为准，包名取自 [GameAPP](../../../../autowsgr/types.py)。不根据配置默认值自动选服。
 4. 官服由工具从 [战舰少女 R 官网](https://www.jianniang.com/index.html) 解析当前下载地址。自动下载失败时用宿主浏览器选择“官网下载”，核对来源后传 `--apk`。小米或应用宝先在宿主浏览器尝试从 [小米应用商店](https://app.mi.com/details?id=com.hoolai.zjsnr.mi) 或 [应用宝](https://sj.qq.com/appdetail/com.tencent.tmgp.zhanjian2) 获取对应的单个 APK，无法取得时请用户提供可信的本地安装包，不改用其他渠道。大文件下载前核对主机临时目录和模拟器剩余空间。
