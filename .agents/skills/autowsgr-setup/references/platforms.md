@@ -16,14 +16,24 @@
 
 | 平台 | 候选和安装来源 |
 | --- | --- |
-| Windows x64 | [雷电](https://www.ldmnq.com/) → [MuMu](https://mumu.163.com/download/) → [蓝叠 5](https://www.bluestacks.com/) |
+| Windows x64 | [MuMu](https://mumu.163.com/download/) → [Google Android Emulator](https://developer.android.com/studio/run/emulator)（[AVD 配置清单](#windows-上的-android-emulator)）→ [雷电](https://www.ldmnq.com/) → [蓝叠 5](https://www.bluestacks.com/) |
 | Apple Silicon Mac | [Android Emulator](https://developer.android.com/studio/run/emulator)（[AVD 配置清单](#mac-上的-android-emulator)）→ [MuMu](https://mumu.163.com/download/) → [蓝叠 Air](https://www.bluestacks.com/mac) |
 
 只安装选中且缺失的产品，从官网下载并核对发布者和系统签名，跳过可选捆绑。新建实例用 16:9 横屏（建议 1280×720），保留已有兼容分辨率。只开本地 ADB。Windows 未开启虚拟化时，说明阻塞并交由用户处理固件或重启。
 
 - 雷电可用安装目录下的 `ldconsole.exe list2` 核对实例，从设置开启本地 ADB。
-- MuMu 用 [Windows 设备诊断](https://mumu.163.com/help/20240807/40912_1073151.html) 或 [Mac 工具菜单](https://mumu.163.com/mac/tutorials/connect-adb.html) 查端口。Mac 可用 [`brew install --cask mumuplayer`](https://formulae.brew.sh/cask/mumuplayer) 安装，在应用包的 `Contents/MacOS` 下用 `./mumutool info all` 查看，`./mumutool open 编号` 打开已选实例。
+- MuMu 用 [Windows 设备诊断](https://mumu.163.com/help/20240807/40912_1073151.html) 或 [Mac 工具菜单](https://mumu.163.com/mac/tutorials/connect-adb.html) 查端口。Windows 也可用 [`MuMuManager.exe info -v 0`](https://mumu.163.com/help/20240807/40912_1170006.html) 查询运行中的设备，将 `0` 换成所选编号，按返回的 `adb_host_ip` 和 `adb_port` 填写本地地址。Mac 可用 [`brew install --cask mumuplayer`](https://formulae.brew.sh/cask/mumuplayer) 安装，在应用包的 `Contents/MacOS` 下用 `./mumutool info all` 查看，`./mumutool open 编号` 打开已选实例。
 - 蓝叠从设置查看 Android 调试桥和端口，参见 [蓝叠 5 说明](https://support.bluestacks.com/hc/en-us/articles/23925869130381)。以当前版本实际提供的本地 ADB 为准。
+
+Windows 上的 `emulator-5554` 可能指向雷电、MuMu 或 AVD。同一实例也可能同时出现在 `adb devices -l` 的两行。可用 `adb -s 序列号 shell cat /proc/sys/kernel/random/boot_id` 比对本次启动标识，核对目标后再写入 `serial`。重启后重新确认。
+
+### Windows 上的 Android Emulator
+
+1. `--list-emulators` 只检测 `emulator.exe`。依次检查 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、`%LOCALAPPDATA%\Android\Sdk` 下的 `emulator` 目录和 `PATH`。缺少组件时用 [Android Studio](https://developer.android.com/studio) 的 SDK Manager 安装 Android Emulator 和 Platform-Tools。
+2. 在 SDK 的 `emulator` 目录用 PowerShell 运行 `.\emulator.exe -accel-check`，确认 [Windows Hypervisor Platform（WHPX）](https://developer.android.com/studio/run/emulator-acceleration) 可用。用 `.\emulator.exe -list-avds` 检查已有实例。
+3. 已有 Android 14（API 34）或 Android 15（API 35）的 Google APIs `x86_64` 实例时，先核对配置并复用。缺少合适实例时，在 [Device Manager](https://developer.android.com/studio/run/managing-avds) 新建普通手机（Phone），建议选 Android 14、Google APIs、`x86_64`，配置 1280×720 横屏、240 DPI、4 核、3072 MB 内存、16 GB 内部存储，图形选 Hardware。
+4. 先启动所选 AVD。需要无窗口运行或避开其他模拟器的端口时，可用 [启动参数](https://developer.android.com/studio/run/emulator-commandline) 指定空闲的偶数端口，例如 `.\emulator.exe -avd 实例名 -no-window -port 5578`，同时确保相邻的 5579 空闲。
+5. 用 `adb devices -l` 查在线设备，再用 `adb -s emulator-5578 emu avd name` 核对实例名。安装工具传 `--emulator 其他 --serial emulator-5578`，两处都要替换为实际序列号，无需 `adb connect`。
 
 ### Mac 上的 Android Emulator
 

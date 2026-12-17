@@ -29,7 +29,7 @@ uv run --locked python -c "from autowsgr.vision import OCREngine; print(type(OCR
 
 - **有多个兼容选项时，先让用户选，再打开或安装模拟器**，即使只装了一款。用户本次已明确指定的直接使用。
 - 已安装的置顶，组内按平台推荐顺序，标明“已安装”或“需安装”。不要因默认配置、只有一台在线设备或第一项被预选而代选。
-- Apple 芯片 Mac 选用 Android Emulator 时，**先读 [AVD 配置清单](references/platforms.md#mac-上的-android-emulator)**。缺少合适实例时才新建普通手机 AVD，启动后按表验收。复用或排障时先只读核对，报告差异。
+- 选用 Google Android Emulator 时，先读对应的 AVD 配置清单（[Windows x64](references/platforms.md#windows-上的-android-emulator) 或 [Apple 芯片 Mac](references/platforms.md#mac-上的-android-emulator)）。缺少合适实例时才新建普通手机 AVD，启动后按清单验收。复用或排障时先只读核对，报告差异。
 - 只启动选中的实例。多开时按名称或端口匹配，仍有歧义再列出选择。按[平台步骤](references/platforms.md)配置分辨率和本地 ADB，确认设备后再安装游戏。
 
 ## 3. 让用户选择游戏渠道
