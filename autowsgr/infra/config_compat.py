@@ -6,7 +6,7 @@
   运行期 ``from_yaml`` 调用。只读, 返回命中的老版本项描述列表; 非空则
   ``from_yaml`` 抛 :class:`LegacyConfigError`, 提示用户运行迁移工具升级。
 - :func:`migrate_raw_config` / :func:`migrate_plan_dict`:
-  迁移工具 (``tools/migrate_config.py``) 调用。原地把 raw dict 转成 dev
+  ``autowsgr-setup`` 技能中的迁移工具调用。原地把 raw dict 转成 dev
   格式, 由工具负责把结果写到新输出目录 (原文件不动)。
 
 检测 / 迁移的老版本项 (运行期一律**不再自动处理**, 必须先迁移):
@@ -31,7 +31,7 @@ _log = get_logger('infra')
 
 
 class LegacyConfigError(Exception):
-    """配置含 classic 老版本字段, 需先运行迁移工具 (``tools/migrate_config.py``)。"""
+    """配置含 classic 老版本字段, 需先运行迁移工具 (``migrate_config.py``)。"""
 
 
 # ── 常量 / 辅助 (detect 与 migrate 共享, 单一事实源) ──

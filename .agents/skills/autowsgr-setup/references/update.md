@@ -15,10 +15,10 @@
 
 ## 迁移 classic 配置
 
-出现 `LegacyConfigError` 或用户要求迁移时，用[迁移工具](../../../../tools/migrate_config.py)预览，按真实来源替换路径。
+出现 `LegacyConfigError` 或用户要求迁移时，用[迁移工具](../scripts/migrate_config.py)预览，按真实来源替换路径。
 
 ```sh
-uv run --no-sync python -m tools.migrate_config --usersettings old/usersettings.yaml --planroot old/plans --dry-run
+uv run --no-sync python .agents/skills/autowsgr-setup/scripts/migrate_config.py --usersettings old/usersettings.yaml --planroot old/plans --dry-run
 ```
 
 - 省略输入项时工具会在当前目录查找 `usersettings.yaml` 或 `plans/`。核对预览列出的每个输入，避免把无关文件一起迁移。

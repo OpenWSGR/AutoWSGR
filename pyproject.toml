@@ -68,7 +68,7 @@ packages = ["autowsgr"]
 target-version = "py312"
 line-length = 100
 output-format = "full"
-src = ["autowsgr", "tests", "examples", "tools"]
+src = ["autowsgr", "tests", "examples", "tools", ".agents/skills/*/scripts"]
 
 [tool.ruff.format]
 quote-style = "single"
@@ -181,6 +181,10 @@ extend-safe-fixes = [
 "tests/**" = [
     "T201",    # print
 ]
+".agents/skills/*/scripts/**" = [
+    "INP001",  # 按文件路径运行，无需 Python 包
+    "T201",    # CLI 输出
+]
 "tools/**" = [
     "T201",    # print
 ]
@@ -214,6 +218,10 @@ runtime-evaluated-decorators = ["pydantic.validate_call"]
 ban-relative-imports = "parents"
 
 [tool.pytest.ini_options]
+pythonpath = [
+    ".agents/skills/autowsgr-setup/scripts",
+    ".agents/skills/emulator-debug/scripts",
+]
 testpaths = ["tests/unit"]
 timeout = 30
 addopts = "-n auto --import-mode=importlib --cov=autowsgr --cov-report=term-missing --cov-report=html:htmlcov --tb=short --strict-markers"
@@ -222,6 +230,10 @@ markers = [
 ]
 
 [tool.ty.environment]
+extra-paths = [
+    ".agents/skills/autowsgr-setup/scripts",
+    ".agents/skills/emulator-debug/scripts",
+]
 python-version = "3.12"
 # 同时检查 Windows 注册表代码和 macOS / Linux 路径。
 python-platform = "all"

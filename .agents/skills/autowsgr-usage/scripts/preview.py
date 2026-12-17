@@ -1,6 +1,5 @@
 """离线预览 AutoWSGR 配置和出击计划，不启动调度器或连接设备。"""
 
-# ruff: noqa: INP001 -- Skill 通过文件路径运行独立脚本，目录不作为 Python 包导入。
 from __future__ import annotations
 
 import argparse

@@ -606,7 +606,7 @@ class UserConfig(BaseModel):
 
         raw dict 先经 :func:`detect_legacy_user_config` 检测 classic 老版本字段;
         命中则抛 :class:`LegacyConfigError` 提示用户运行迁移工具
-        (``tools/migrate_config.py``), **不再自动迁移 / 回写**。干净则交 Pydantic 校验。
+        (``autowsgr-setup`` 技能中的 ``migrate_config.py``), **不再自动迁移 / 回写**。干净则交 Pydantic 校验。
         """
         from autowsgr.infra.config_compat import (
             LegacyConfigError,
@@ -619,8 +619,9 @@ class UserConfig(BaseModel):
             raise LegacyConfigError(
                 f'配置文件 {path} 含 classic 老版本字段, 拒绝加载:\n  - '
                 + '\n  - '.join(legacy)
-                + '\n请先运行迁移工具生成新配置 (原文件不动):\n'
-                f'  python tools/migrate_config.py --usersettings "{path}"\n'
+                + '\n请先在仓库根目录运行迁移工具生成新配置 (原文件不动):\n'
+                '  uv run --no-sync python .agents/skills/autowsgr-setup/scripts/migrate_config.py'
+                f' --usersettings "{path}"\n'
                 '(可加 --planroot <计划目录> 一起迁移; 默认输出到 migrated_config/)',
             )
         return cls.model_validate(data)

@@ -99,7 +99,7 @@ uv build
 
 - [用户文档](docs/usage/README.md)说明能做什么、怎样表达目标、需要用户决定的事项与结果边界。用户可直接复制请求，无需理解命令和配置。
 - 安装、用法与排障的具体操作维护在 [.agents/skills](.agents/skills/)。`SKILL.md` 使用中文正文，开头只写 `name` 和 `description`，保留触发场景、决策和验收。平台差异、示例与分支流程放在 `references/`，从入口直接链接。
-- Agent 专用脚本随技能放在 `scripts/`，可复用的实现和已有 CLI 留在 [tools](tools/)。补充新工具时写明输入、运行条件、副作用和验证方式。维护脚本或配置时在同一改动中更新相应技能、示例与测试。架构、设计依据与开发契约保留在 [docs](docs/README.md)。
+- Agent 可执行的命令行脚本放在所属技能的 `scripts/`，从仓库根目录按文件路径运行。共用逻辑放在 [autowsgr](autowsgr/)，需要人工操作的 GUI 工具放在 [tools](tools/)。补充新工具时写明输入、运行条件、副作用和验证方式。维护脚本或配置时在同一改动中更新相应技能、示例与测试。架构、设计依据与开发契约保留在 [docs](docs/README.md)。
 
 ## ShiinaKuroko Fork 分支管理
 

@@ -1,12 +1,11 @@
-"""tools/migrate_config.py 端到端测试 (无网络/无设备)。"""
+"""classic 配置迁移工具 端到端测试 (无网络/无设备)。"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import migrate_config
 from autowsgr.infra.file_utils import load_yaml
-
-from tools import migrate_config
 
 
 if TYPE_CHECKING:
