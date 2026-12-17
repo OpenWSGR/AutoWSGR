@@ -1,0 +1,71 @@
+# 日常调度
+
+## 先确定运行方式
+
+- 只改配置或解释现有任务时，按[离线预览](../SKILL.md#先离线核对)检查后交付。只收一次奖励或远征用[单次操作](operations.md)，只出击一次用[战斗次数控制](combat.md#区分尝试与达标)。
+- 需要持续检查、按优先级运行多种任务或跨日运行时，使用 [auto_daily.py](../../../../examples/auto_daily.py)。它会常驻，有限次数的出击做完后仍可能继续其他任务或等到次日。
+
+## 写入实际配置
+
+默认用安装工具生成的 `local.yaml`。下面是用户明确要求「只定时收取并重新派遣已有远征」时的最小完整示例。改成已核实的实例、渠道和序列号。WSL 还需指定可访问的 `emulator.path`。已有配置保留无关字段，合并修改，避免整份覆盖。
+
+```yaml
+emulator:
+  type: MuMu
+  serial: "127.0.0.1:16384"
+account:
+  game_app: 官服
+dock_full_mode: 0
+daily_automation:
+  auto_expedition: true
+  auto_gain_bonus: false
+  auto_battle: false
+  auto_exercise: false
+  auto_normal_fight: false
+  auto_bath_repair: false
+```
+
+存在 `daily_automation` 段时，下表六个开关**默认全开**。对目标清单显式写清开关，注意不能用空字典表示全部停用。按[调度优先级](../../../../autowsgr/scheduler/daily_plan.py)从上到下核对。
+
+| 开关 | 执行范围 |
+| --- | --- |
+| `auto_expedition` | 收取并重新派遣已安排的远征。用户不允许重派时不要调用。 |
+| `auto_gain_bonus` | 按远征检查周期尝试领奖，可独立开启。 |
+| `auto_battle` | 战役按 `battle_type` 执行至次数耗尽，默认困难潜艇。`auto_set_support` 默认关。 |
+| `auto_exercise` | 分时段挑战可用对手，核对 `exercise_fleet_id`，未指定时使用第 1 舰队。 |
+| `auto_normal_fight` | 按 `normal_fight_tasks` 执行常规或活动战，列表默认为空。 |
+| `auto_bath_repair` | 空闲时尝试填满可用修理槽，用 `bath_repair_blacklist` 排除指定中文舰名。无限出击可能长期占用队列。 |
+
+## 日常出击
+
+以下示例只让第 3 舰队执行一次计划，按脚本统计的当日掉船上限停刷。合并进已有配置时保留其他已确认任务。先按[战斗计划](combat.md)核实是否换船、评级、SL 和修理，再检查[满仓策略](operations.md#船坞满时)。
+
+```yaml
+daily_automation:
+  auto_expedition: false
+  auto_gain_bonus: false
+  auto_battle: false
+  auto_exercise: false
+  auto_bath_repair: false
+  auto_normal_fight: true
+  stop_max_ship: true
+  normal_fight_tasks:
+    - name: 9-2速刷胖次
+      fleet_id: 3
+      times: 1
+```
+
+- 先按列表顺序完成有次数的计划，再轮换无限计划。只写计划名或省略 `times` 表示无限。计划解析失败时调度器可能跳过该项继续其他任务，启动前先逐个预览。旧版 `TaskRunner` 的轮换练级配置改用[位置和替补](combat.md#按位置设置备选舰船)。
+- `stop_max_ship` 对应 500 艘，`stop_max_loot` 对应 50 个战利品。只限制该[触发器](../../../../autowsgr/scheduler/triggers.py)派发常规和活动计划。启动校准失败会禁用该触发器，查 OCR 日志。其他任务仍可运行。跨日会重置计数，重启前核对已完成进度。
+- 当前快修操作未累计 `quick_repair_used`，不能以 `quick_repair_limit` 保证消耗上限。用户要求不动快修时，常规出击准备使用顶层 `repair_manually: true`，需要修理时会报错。日常可能继续调度，遇到此类错误及时停止。
+
+## 启动、核验与停止
+
+在[核对配置和授权](../SKILL.md)后启动。只有这个日常示例接受下列参数。
+
+```sh
+uv run --no-sync python examples/auto_daily.py --config local.yaml --expedition-interval 600
+```
+
+- 周期单位是秒，默认 600。保留这次运行的进程或终端句柄。核对日志里的实际配置文件、目标实例、注册的任务及首轮结果。远征、领奖和派修的异常可能只记录警告，不能仅看调度器返回值。
+- 要停止时先向该实例对应的任务发送一次 Ctrl+C，等当前任务退出并核对进程。第二次会强制中断。超时、状态未知时先查日志和画面，避免重复派发或重启其他实例。
