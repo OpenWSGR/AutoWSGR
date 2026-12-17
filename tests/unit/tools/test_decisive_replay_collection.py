@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tools.decisive.replay_collection import convert_collection, read_snapshot
+from replay_collection import convert_collection, read_snapshot
 
 
 def _row(sample_id: int, kind: str, **fields: Any) -> dict[str, Any]:

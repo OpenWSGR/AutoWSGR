@@ -31,11 +31,11 @@ from autowsgr.ops.decisive.state import DecisiveState
 from autowsgr.ops.decisive.tracking import DecisiveTrackingSession
 from autowsgr.types import ConditionFlag, DecisiveEntryStatus, DecisivePhase, Formation, OSType
 from autowsgr.ui.decisive.map_controller import DecisiveMapController
+from collect_decisive import CollectionController, RecordingCombatEngine, main, parse_args
+from decisive_recording import FileStopEvent, RecordingDevice, SampleArchive
+from replay_collection import convert_collection
 
 from tests.images import read_rgb
-from tools.decisive.collect import CollectionController, RecordingCombatEngine, main, parse_args
-from tools.decisive.recording import FileStopEvent, RecordingDevice, SampleArchive
-from tools.decisive.replay_collection import convert_collection
 
 
 if TYPE_CHECKING:
@@ -126,7 +126,7 @@ def test_enemy_uses_matched_frame_and_reuses_native_result(
         detour_score=None,
     )
     observe = MagicMock(return_value=evidence)
-    monkeypatch.setattr('tools.decisive.collect.observe_enemy', observe)
+    monkeypatch.setattr('collect_decisive.observe_enemy', observe)
     counts, formation, returned = engine._collect_spot_evidence()
     observe.assert_called_once()
     assert observe.call_args.args[0] is frame.image
@@ -392,7 +392,7 @@ def test_first_round_navigates_from_home_without_claiming_map_label(
     controller._main_loop = MagicMock(return_value=DecisiveResult.STOPPED)
     controller._prepare_entry_state = MagicMock()
     monkeypatch.setattr(
-        'tools.decisive.collect.BattlePreparationPage.is_current_page', lambda _screen: False
+        'collect_decisive.BattlePreparationPage.is_current_page', lambda _screen: False
     )
     controller.run_current_map(1, 'A')
     controller._prepare_entry_state.assert_called_once()
@@ -414,11 +414,11 @@ def test_recovery_from_preparation_returns_to_existing_map_without_reset(
         DecisivePhase.PREPARE_COMBAT,
     ]
     monkeypatch.setattr(
-        'tools.decisive.collect.BattlePreparationPage.is_current_page', lambda _screen: True
+        'collect_decisive.BattlePreparationPage.is_current_page', lambda _screen: True
     )
     page = MagicMock()
     monkeypatch.setattr(
-        'tools.decisive.collect.DecisiveBattlePreparationPage', MagicMock(return_value=page)
+        'collect_decisive.DecisiveBattlePreparationPage', MagicMock(return_value=page)
     )
     controller.run_current_map(1, 'B')
     page.go_back.assert_called_once()
@@ -437,11 +437,11 @@ def test_preparation_recovery_failure_does_not_fall_back_to_global_navigation(
     controller._prepare_entry_state = MagicMock()
     cast('MagicMock', controller._map).detect_decisive_phase.return_value = None
     monkeypatch.setattr(
-        'tools.decisive.collect.BattlePreparationPage.is_current_page', lambda _screen: True
+        'collect_decisive.BattlePreparationPage.is_current_page', lambda _screen: True
     )
     page = MagicMock()
     monkeypatch.setattr(
-        'tools.decisive.collect.DecisiveBattlePreparationPage', MagicMock(return_value=page)
+        'collect_decisive.DecisiveBattlePreparationPage', MagicMock(return_value=page)
     )
     with pytest.raises(RuntimeError, match='保留现场停止'):
         controller.run_current_map(1, 'B')
@@ -462,11 +462,11 @@ def test_stop_before_preparation_recovery_prevents_back_click(
         return True
 
     monkeypatch.setattr(
-        'tools.decisive.collect.BattlePreparationPage.is_current_page', matched_and_stopped
+        'collect_decisive.BattlePreparationPage.is_current_page', matched_and_stopped
     )
     page = MagicMock()
     monkeypatch.setattr(
-        'tools.decisive.collect.DecisiveBattlePreparationPage', MagicMock(return_value=page)
+        'collect_decisive.DecisiveBattlePreparationPage', MagicMock(return_value=page)
     )
     with pytest.raises(InterruptedError):
         controller.run_current_map(1, 'B')
@@ -591,7 +591,7 @@ def test_reset_then_next_stage_preserves_confirmed_a_and_new_session(
     controller._sampled_encounters.add(first.encounter_id)
     cast('MagicMock', controller._map).confirm_stage_clear.return_value = []
     monkeypatch.setattr(
-        'tools.decisive.collect.ImageChecker.find_any', lambda *_args, **_kwargs: object()
+        'collect_decisive.ImageChecker.find_any', lambda *_args, **_kwargs: object()
     )
     controller._handle_stage_clear()
     assert controller._tracking is None
@@ -717,7 +717,7 @@ def test_recording_engine_publishes_same_enemy_object_before_decision(
         detour_score=None,
     )
     observe = MagicMock(return_value=evidence)
-    monkeypatch.setattr('tools.decisive.collect.observe_enemy', observe)
+    monkeypatch.setattr('collect_decisive.observe_enemy', observe)
     engine._collect_spot_evidence()
     observe.assert_called_once()
     assert engine._tracking.tracker is not None
@@ -736,9 +736,7 @@ def test_collector_injects_owned_tracking_session(monkeypatch: pytest.MonkeyPatc
     engine = MagicMock()
     engine.saw_enemy = False
     engine.fight.return_value = CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
-    monkeypatch.setattr(
-        'tools.decisive.collect.RecordingCombatEngine', MagicMock(return_value=engine)
-    )
+    monkeypatch.setattr('collect_decisive.RecordingCombatEngine', MagicMock(return_value=engine))
     plan = CombatPlan(mode=CombatMode.DECISIVE)
     controller._run_combat(plan)
     assert engine.fight.call_args.kwargs['tracking_session'] is controller._tracking
@@ -977,7 +975,7 @@ def test_reward_resume_keeps_production_clear_contract_and_next_a(
     cast('MagicMock', controller._map).confirm_stage_clear.return_value = []
     controller._main_loop = MagicMock(return_value=DecisiveResult.STOPPED)
     confirmation = MagicMock(return_value=object())
-    monkeypatch.setattr('tools.decisive.collect.ImageChecker.find_any', confirmation)
+    monkeypatch.setattr('collect_decisive.ImageChecker.find_any', confirmation)
     controller.run_stage_clear(1)
     cast('MagicMock', controller._map).confirm_stage_clear.assert_called_once_with(
         resume_rewards=True
@@ -1015,12 +1013,10 @@ def test_reward_resume_dispatches_fifty_remaining_battles_without_extra_round(
     controller = MagicMock()
     controller.run_stage_clear.return_value = DecisiveResult.CHAPTER_CLEAR
     controller.run.return_value = DecisiveResult.CHAPTER_CLEAR
-    monkeypatch.setattr('tools.decisive.collect.launch', MagicMock(return_value=ctx))
+    monkeypatch.setattr('collect_decisive.launch', MagicMock(return_value=ctx))
+    monkeypatch.setattr('collect_decisive.CollectionController', MagicMock(return_value=controller))
     monkeypatch.setattr(
-        'tools.decisive.collect.CollectionController', MagicMock(return_value=controller)
-    )
-    monkeypatch.setattr(
-        'tools.decisive.collect.subprocess.check_output', lambda *_args, **_kwargs: 'fixed-commit'
+        'collect_decisive.subprocess.check_output', lambda *_args, **_kwargs: 'fixed-commit'
     )
     assert (
         main(
@@ -1055,12 +1051,10 @@ def test_first_round_dispatch_respects_explicit_entry_resume(
     controller = MagicMock()
     controller.run.return_value = DecisiveResult.CHAPTER_CLEAR
     controller.run_current_map.return_value = DecisiveResult.CHAPTER_CLEAR
-    monkeypatch.setattr('tools.decisive.collect.launch', MagicMock(return_value=ctx))
+    monkeypatch.setattr('collect_decisive.launch', MagicMock(return_value=ctx))
+    monkeypatch.setattr('collect_decisive.CollectionController', MagicMock(return_value=controller))
     monkeypatch.setattr(
-        'tools.decisive.collect.CollectionController', MagicMock(return_value=controller)
-    )
-    monkeypatch.setattr(
-        'tools.decisive.collect.subprocess.check_output', lambda *_args, **_kwargs: 'fixed-commit'
+        'collect_decisive.subprocess.check_output', lambda *_args, **_kwargs: 'fixed-commit'
     )
     args = ['--config', str(tmp_path / 'settings.yaml'), '--output', str(tmp_path), '--rounds', '2']
     if from_entry:

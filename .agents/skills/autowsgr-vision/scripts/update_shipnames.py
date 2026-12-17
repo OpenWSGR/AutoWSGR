@@ -7,17 +7,7 @@
 3. 将旧文件备份为 shipnames.yaml.old，再写入新文件
 4. 末尾追加 Other (战例) 固定条目
 
-用法
-----
-    python tools/update_shipnames.py
-
-可选参数
---------
-    --dry-run      仅打印解析结果，不写文件
-    --no-backup    覆盖时不创建 .old 备份
-    --proxy URL    HTTP/HTTPS 代理 (例: http://127.0.0.1:7890)
-    --timeout N    请求超时秒数 (默认 15)
-    --cache FILE   将原始 HTML 缓存到指定文件 (方便调试)
+先按 ``references/data.md`` 用 ``--dry-run`` 预览。指定 ``--cache`` 仍会写入 HTML。
 """
 
 from __future__ import annotations
@@ -33,8 +23,7 @@ from bs4 import BeautifulSoup
 
 
 # ── 项目根路径 ───────────────────────────────────────────────────────────────
-_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_ROOT))
+_ROOT = Path(__file__).resolve().parents[4]
 
 # ── UTF-8 输出兼容 (Windows 终端) ────────────────────────────────────────────
 try:

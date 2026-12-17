@@ -18,7 +18,7 @@
 
 输出包含 `manifest.json`（PID、提交、native 版本、停止入口）、`effective_config.json`、
 `effective_log_config.json`、`observations.jsonl`、`progress.json`、`summary.json` 和 `images/`。
-[采集器](collect.py)要求输出目录为空，使用 [RecordingDevice](recording.py) 记录设备操作，支持停止文件。
+[采集器](../../.agents/skills/autowsgr-vision/scripts/collect_decisive.py)要求输出目录为空，使用 [RecordingDevice](../../.agents/skills/autowsgr-vision/scripts/decisive_recording.py) 记录设备操作，支持停止文件。
 
 PNG 保留索敌匹配帧、战果、地图字母裁剪与通关页面；JSONL 保留原始六槽、中文结果、
 阵型 OCR、帧序号、单调采集时间、遭遇 ID 及 native/OCR 耗时。
@@ -49,7 +49,7 @@ native 结果直接供本次战斗决策和融合会话使用，不为记录重�
 
 ## 固定版本采集的离线转换
 
-[离线转换器](replay_collection.py)将原始 JSONL 转换为每轮、每小关独立的 v4 回放。
+[离线转换器](../../.agents/skills/autowsgr-vision/scripts/replay_collection.py)将原始 JSONL 转换为每轮、每小关独立的 v4 回放。
 
 转换器一次读取完整换行行的固定快照，正在写入的末尾行留到下次；每次运行新建
 `snapshot-*` 目录，不覆盖采集或旧报告。初始化只接受首次观测前的明确标签来源，

@@ -1,6 +1,6 @@
 """离线重放标量 JSONL，不改写原始日志，也不连接模拟器。
 
-用法：python -m tools.node_fusion.replay LOG.jsonl --output summary.json
+调用示例见 ``.agents/skills/autowsgr-vision/references/replay.md``。
 可选 --labels labels.json 接收显式的 {"event_id": "真实节点"} 标签。
 """
 

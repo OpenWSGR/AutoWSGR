@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from autowsgr.combat.node_fusion.replay import main, replay
-
-
-__all__ = ['main', 'replay']
+from autowsgr.combat.node_fusion.replay import main
 
 
 if __name__ == '__main__':

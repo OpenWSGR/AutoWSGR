@@ -220,6 +220,7 @@ ban-relative-imports = "parents"
 [tool.pytest.ini_options]
 pythonpath = [
     ".agents/skills/autowsgr-setup/scripts",
+    ".agents/skills/autowsgr-vision/scripts",
     ".agents/skills/emulator-debug/scripts",
 ]
 testpaths = ["tests/unit"]
@@ -232,6 +233,7 @@ markers = [
 [tool.ty.environment]
 extra-paths = [
     ".agents/skills/autowsgr-setup/scripts",
+    ".agents/skills/autowsgr-vision/scripts",
     ".agents/skills/emulator-debug/scripts",
 ]
 python-version = "3.12"

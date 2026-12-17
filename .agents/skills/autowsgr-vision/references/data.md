@@ -2,11 +2,11 @@
 
 ## 舰种快照与导出
 
-[核对工具](../../../../tools/check_vessel_types.py)比较[舰种定义](../../../../docs/developer/vessel-types.md#核对百科与导出)和百科的全称、简称、缩写与所属表。已有 JSON 时只运行第一条。第二条联网，写入全新的快照文件。第三条只导出本地编队契约到标准输出。
+[核对工具](../scripts/check_vessel_types.py)比较[舰种定义](../../../../docs/developer/vessel-types.md#核对百科与导出)和百科的全称、简称、缩写与所属表。已有 JSON 时只运行第一条。第二条联网，写入全新的快照文件。第三条只导出本地编队契约到标准输出。
 
 ```sh
-uv run --extra dev --frozen python -m tools.check_vessel_types --input vessels.json --list
-uv run --extra dev --frozen python -m tools.check_vessel_types --save vessels-new.json --list
+uv run --extra dev --frozen python .agents/skills/autowsgr-vision/scripts/check_vessel_types.py --input vessels.json --list
+uv run --extra dev --frozen python .agents/skills/autowsgr-vision/scripts/check_vessel_types.py --save vessels-new.json --list
 uv run --no-sync python -m autowsgr.contracts.vessel_types
 ```
 
@@ -14,10 +14,10 @@ uv run --no-sync python -m autowsgr.contracts.vessel_types
 
 ## 舰名库
 
-个人改名或错字只修改[用户规则](../../autowsgr-usage/references/recognition.md#舰名纠错和别名)。用户要求检查公共图鉴更新时使用[舰名更新工具](../../../../tools/update_shipnames.py)。
+个人改名或错字只修改[用户规则](../../autowsgr-usage/references/recognition.md#舰名纠错和别名)。用户要求检查公共图鉴更新时使用[舰名更新工具](../scripts/update_shipnames.py)。
 
 ```sh
-uv run --extra dev --frozen python -m tools.update_shipnames --dry-run
+uv run --extra dev --frozen python .agents/skills/autowsgr-vision/scripts/update_shipnames.py --dry-run
 ```
 
 - 这条命令仍会联网，只预览统计和开头若干行。`--cache` 会写入 HTML 文件，即使在预览模式下也会覆盖同名文件。代理地址会显示在输出中，避免传入带凭据的地址。

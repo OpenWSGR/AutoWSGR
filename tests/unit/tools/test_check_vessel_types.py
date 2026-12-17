@@ -10,9 +10,8 @@ from unittest.mock import Mock
 import pytest
 import requests
 
+import check_vessel_types as wiki
 from autowsgr.contracts.vessel_types import fleet_vessel_type_contract
-
-from tools import check_vessel_types as wiki
 
 
 if TYPE_CHECKING:

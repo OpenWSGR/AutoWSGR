@@ -1,7 +1,7 @@
 """从已有图片或指定模拟器提取像素、识别页面、裁剪并测试 OCR。
 
 离线分析使用 ``--image``。省略该参数会连接设备并保存整屏截图。
-参数见 ``python -m tools.debug_screenshot --help``，操作见
+参数见 ``--help``，操作见
 ``.agents/skills/autowsgr-vision/references/screenshots.md``。
 """
 
@@ -21,10 +21,16 @@ if TYPE_CHECKING:
     from autowsgr.vision import OCREngine
 
 
-_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_ROOT))
-
 DEFAULT_OUTPUT_DIR = Path('logs/debug_screenshot')
+
+
+def read_rgb(path: Path) -> np.ndarray:
+    """让 Python 处理中文路径，供截图诊断和 OCR 基准共用。"""
+    data = path.read_bytes()
+    bgr = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR) if data else None
+    if bgr is None:
+        raise ValueError(f'无法加载图片 {path}')
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
 def _save(img: np.ndarray, name: str, out_dir: Path) -> Path:
@@ -175,11 +181,10 @@ def main() -> None:
     if args.image is not None:
         if not Path(args.image).is_file():
             parser.error('指定的图片不存在')
-        data = Path(args.image).read_bytes()
-        bgr = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR) if data else None
-        if bgr is None:
-            parser.error(f'无法加载图片 {args.image}')
-        screen = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        try:
+            screen = read_rgb(Path(args.image))
+        except ValueError as exc:
+            parser.error(str(exc))
         print(f'从图片加载: {args.image}')
     else:
         assert launcher is not None
