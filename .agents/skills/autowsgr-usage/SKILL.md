@@ -23,9 +23,9 @@ description: 在已安装的 AutoWSGR 中按用户意图检查或修改配置、
 
 在含 `pyproject.toml` 的仓库根目录操作。使用项目自己的环境，先按[环境检查](../autowsgr-setup/references/environment.md#复用已有环境)确认解释器。以下命令假定依赖已安装。
 
-1. 找到用户指定的配置和实际启动入口。安装工具默认生成 `local.yaml`。日常脚本要显式传 `--config`，其他示例常写死 `usersettings.yaml`，周常示例还会读 `./usersettings.full.yaml`。文件缺失时不要回退到默认配置执行。
+1. 找到用户指定的配置和实际启动入口。安装工具默认生成 `local.yaml`。日常脚本要显式传 `--config`，否则依次查找 `user_settings.yaml` 和 `usersettings.yaml`。其他示例常写死 `usersettings.yaml`，周常示例还会读 `./usersettings.full.yaml`。文件缺失时不要回退到默认配置执行。
 2. 修改前保留原件和无关设置，按请求调整具体字段。同名 YAML 段合并，避免重复键。只临时执行一次时用独立副本，别把个人配置、日志和截图提交到仓库。
-3. 用[预览脚本](scripts/preview.py)加载实际生效的默认值。替换配置路径。第一条检查当前配置和已启用的日常计划，第二条单独核对指定计划。
+3. 用[预览脚本](scripts/preview.py)加载实际生效的默认值。替换配置路径。第一条检查当前配置和已启用的日常计划，第二条单独核对指定计划。单次执行指定舰队时追加 `--fleet-id 3` 等实际编号，省略时使用计划的舰队号。
 
 ```sh
 uv run --no-sync python .agents/skills/autowsgr-usage/scripts/preview.py --config local.yaml

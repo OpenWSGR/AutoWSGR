@@ -29,7 +29,7 @@ uv run --extra dev --locked python -m tools.setup_autowsgr --list-emulators
 
 ## 3. 选择游戏渠道
 
-替换为已核实的序列号，执行 `uv run --extra dev --locked python -m tools.setup_autowsgr --list-channels --serial 实际序列号`。列出**官服、小米、应用宝**及安装状态，已安装优先，同组按上述顺序。按用户原账号渠道选择，已有明确选择就沿用，否则等待用户决定。不能根据默认配置或已安装的客户端推断渠道。
+替换为已核实的序列号，执行 `uv run --extra dev --locked python -m tools.setup_autowsgr --list-channels --serial 实际序列号`。列出**官服、小米、应用宝**及安装状态，已安装优先，同组按上述顺序。按用户原账号渠道选择，已有明确选择就沿用，否则等待用户决定。不能根据默认配置或已安装的客户端推断渠道。**只查询游戏是否已安装时，在本步报告结果并停止。**
 
 ## 4. 安装并核验游戏
 
@@ -40,5 +40,5 @@ uv run --extra dev --locked python -m tools.setup_autowsgr --emulator MuMu --ser
 ```
 
 - 已安装的目标渠道会跳过下载和安装。官服缺包时工具从官网下载。小米、应用宝或官服自动下载失败时按[渠道来源](references/platforms.md#adb-与游戏)取得安装包，再加 `--apk "可信安装包路径"`。WSL 新建配置另传 `--emulator-path`。
-- 安装后去掉 `--install` 和 `--apk` 复跑，确认原配置能加载、设备正确、目标包存在。只核验时直接用这条无安装参数的命令。失败时排查原因，避免卸载、清数据或强制降级。
+- 安装后确认目标配置文件已存在，再去掉 `--install` 和 `--apk` 复跑，检查配置、设备及目标包。省略 `--install` 仍会在游戏已安装而配置缺失时新建配置。禁止写配置时只用上一步的 `--list-channels`。失败时排查原因，避免卸载、清数据或强制降级。
 - 报告版本、复用与新增组件、目标实例、ADB 序列号、渠道包名和配置文件位置。新建配置仅开启远征收取与重新派遣，满仓自动处理关闭。告知用户自行打开游戏、更新资源并登录。不要索取或保存凭据。

@@ -69,16 +69,21 @@ def test_preview_only_selected_plan(
     folder = Path('custom/event')
     folder.mkdir(parents=True)
     (folder / 'E1炸鱼.yaml').write_text(
-        'event: "20260930"\nchapter: H\nmap: 1b\n', encoding='utf-8'
+        'event: "20260930"\nchapter: H\nmap: 1b\nfleet_id: 1\nselected_nodes: [B]\n'
+        'repair_mode: [2, 1, 2, 2, 2, 2]\n',
+        encoding='utf-8',
     )
-    monkeypatch.setattr(sys, 'argv', [*sys.argv, '--plan', 'E1炸鱼'])
+    monkeypatch.setattr(sys, 'argv', [*sys.argv, '--plan', 'E1炸鱼', '--fleet-id', '3'])
     runpy.run_path(str(_SCRIPT), run_name='__main__')
     data = json.loads(capsys.readouterr().out)
     assert data['dock_full_mode'] == 0
     assert data['dock_full_action'] == 'disable'
     assert data['plan']['chapter'] == 'H'
     assert data['plan']['map'] == '1b'
+    assert data['plan']['fleet_id'] == 3
     assert data['plan']['fleet_source'] == 'none'
+    assert data['plan']['selected_nodes'] == ['B']
+    assert data['plan']['repair_mode'] == 1
     assert 'daily_automation' not in data
 
 
@@ -89,4 +94,19 @@ def test_missing_config_or_active_plan_fails(config: Path) -> None:
         _BASE + 'daily_automation:\n  normal_fight_tasks: [不存在]\n', encoding='utf-8'
     )
     with pytest.raises(FileNotFoundError, match='不存在'):
+        runpy.run_path(str(_SCRIPT), run_name='__main__')
+
+
+def test_fleet_override_requires_single_plan(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config.write_text(_BASE, encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', [*sys.argv, '--fleet-id', '2'])
+    with pytest.raises(SystemExit, match='2'):
+        runpy.run_path(str(_SCRIPT), run_name='__main__')
+
+
+def test_preview_rejects_unselectable_fleet(config: Path) -> None:
+    config.write_text(
+        _BASE + 'daily_automation:\n  normal_fight_tasks: [[1周常, 5]]\n', encoding='utf-8'
+    )
+    with pytest.raises(ValueError, match='无法选择'):
         runpy.run_path(str(_SCRIPT), run_name='__main__')
