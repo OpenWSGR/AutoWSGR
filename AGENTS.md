@@ -1,10 +1,23 @@
 # Agent Guidelines
 
+## 代办用户请求
+
+先按用户目标选取本仓库同一版本的 `SKILL.md`，按需读取其中链接的参考文件。即使客户端没有自动加载技能，也可以直接读取。确认已有环境和授权，实际完成请求并核验结果。只询问无法从现有信息确定且会影响结果的问题。
+
+| 用户目标 | Skill |
+| --- | --- |
+| 安装或升级 AutoWSGR、设置模拟器、安装战舰少女 R 的 APK、迁移旧配置 | [安装与更新](.agents/skills/autowsgr-setup/SKILL.md) |
+| 配置、预览、单次操作、日常调度、出击、决战、停止任务、舰名别名 | [游戏任务](.agents/skills/autowsgr-usage/SKILL.md) |
+| 连接或首帧失败、多开连错实例、模拟器测速 | [连接与性能](.agents/skills/emulator-debug/SKILL.md) |
+| 截图、OCR、像素标注、舰种与舰名数据、融合回放、决战采样 | [视觉诊断](.agents/skills/autowsgr-vision/SKILL.md) |
+| 分析公开 Issue、附件和日志 | [问题分析](.agents/skills/generic-issue-log-analysis/SKILL.md) |
+| 发布 Python 后端、核验或恢复 PyPI 与 GitHub Release | [后端发布](.agents/skills/release-backend/SKILL.md) |
+
+只改配置或分析现成材料时不连设备。区分查看画面与操作游戏，区分本机升级与公开发布。交付时说明实际执行范围、结果与尚未验证的部分。不要在仓库或回复中写入账号凭据。
+
 ## 开发环境
 
-用户要求一键安装 AutoWSGR、配置模拟器或安装战舰少女 R 时，请按 [安装技能](.agents/skills/autowsgr-setup/SKILL.md) 执行。
-
-复用已有 `.venv` 时，先用其中的解释器确认版本。若要沿用非默认版本，运行 uv 前按[快速入门](docs/usage/usage_quickstart.md#准备环境)设置 `UV_PYTHON`。
+复用已有 `.venv` 时，先用其中的解释器确认版本。若要沿用非默认版本，运行 uv 前按[复用已有环境](.agents/skills/autowsgr-setup/references/environment.md#复用已有环境)设置 `UV_PYTHON`。
 
 ```bash
 git clone git@github.com:OpenWSGR/AutoWSGR.git
@@ -84,8 +97,9 @@ uv build
 
 ## 文档
 
-- 用户文档地址：[docs/usage](docs/usage/README.md)
-- 代码变更后同步更新文档，并鼓励在代码中编写注释和文档字符串。
+- [用户文档](docs/usage/README.md)说明能做什么、怎样表达目标、需要用户决定的事项与结果边界。用户可直接复制请求，无需理解命令和配置。
+- 安装、用法与排障的具体操作维护在 [.agents/skills](.agents/skills/)。`SKILL.md` 使用中文正文，开头只写 `name` 和 `description`，保留触发场景、决策和验收。平台差异、示例与分支流程放在 `references/`，从入口直接链接。
+- Agent 专用脚本随技能放在 `scripts/`，可复用的实现和已有 CLI 留在 [tools](tools/)。补充新工具时写明输入、运行条件、副作用和验证方式。维护脚本或配置时在同一改动中更新相应技能、示例与测试。架构、设计依据与开发契约保留在 [docs](docs/README.md)。
 
 ## ShiinaKuroko Fork 分支管理
 

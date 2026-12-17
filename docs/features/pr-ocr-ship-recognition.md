@@ -6,7 +6,7 @@
 
 ## 1. 结论
 
-以下记录一期 PR 的方案和测试结果。当前配置见[快速入门](../usage/usage_quickstart.md#通用-ocr)。
+以下记录一期 PR 的方案和测试结果。当前配置见[文字识别与迁移](../../.agents/skills/autowsgr-usage/references/recognition.md#通用-ocr)。
 
 1. 增加基于 MaaFramework FastOCR 的可选船只 OCR 引擎；
 2. 使用 PP-OCRv6-small 检测、识别模型及字典，资源合计 31,114,872 字节；
@@ -179,7 +179,7 @@ threshold=0.3
 - 当前坐标只针对 1280x720 界面完成实测，其他分辨率需要重新校准；
 - 测试覆盖已采集的舰种和等级样本，不代表未出现字体状态的绝对正确率；
 - 模型资源增加约 31.1MB 包体积；
-- 旧版配置迁移与故障处理见[快速入门](../usage/usage_quickstart.md#通用-ocr)。
+- 旧版配置迁移与故障处理见[文字识别与迁移](../../.agents/skills/autowsgr-usage/references/recognition.md#通用-ocr)。
 - 实机截图样本未随 PR 提交，防止仓库体积继续增长；核心路由、坐标、解析和卡片绑定
   行为由单元测试覆盖；
 - 智能换船一期依赖 FastOCR 识别 PR #536，合入前保持 Draft，并在依赖合入后重放验证；

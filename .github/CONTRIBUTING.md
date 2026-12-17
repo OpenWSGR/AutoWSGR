@@ -14,7 +14,7 @@
     git clone git@github.com:OpenWSGR/AutoWSGR.git
     cd AutoWSGR
     ```
-2. 安装开发依赖和提交钩子。若要沿用已有的 Python 3.13 或 3.14 环境，先按[快速入门](../docs/usage/usage_quickstart.md#准备环境)设置 `UV_PYTHON`。
+2. 安装开发依赖和提交钩子。若要沿用已有的 Python 3.13 或 3.14 环境，先按[复用已有环境](../.agents/skills/autowsgr-setup/references/environment.md#复用已有环境)设置 `UV_PYTHON`。
 
     ```bash
     uv sync --extra dev
@@ -90,7 +90,7 @@ uv run --extra dev --frozen pytest
 
 ## 文档 Documentation
 
-如果你对代码库进行了更改，请更新 [用户文档](../docs/usage/README.md)。同样鼓励在代码中编写注释和文档字符串。
+改动安装、配置、操作或工具行为时，请同步更新[对应技能](../AGENTS.md#代办用户请求)、示例和测试。技能入口保持简短，详细步骤与参数放入各自的 `references/`。用户能做的事、注意事项或预期结果有变化时，再更新[用户文档](../docs/usage/README.md)中的说明和对话示例。设计依据留在[架构说明](../docs/architecture/README.md)和代码注释中。
 
 ------
 
