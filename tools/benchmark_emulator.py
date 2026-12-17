@@ -1,34 +1,11 @@
 """模拟器层性能基准测试工具。
 
-测试项目
---------
-- **截图吞吐**：连续调用 ``controller.screenshot()`` 的平均耗时、帧率及分位数
-- **点击延迟**：``controller.click()`` 的往返时间（RTT），含 adb 下行 + 设备响应
-- **滑动延迟**：``controller.swipe()`` 的往返时间（RTT）
-- **Shell RTT**：裸 ``adb shell echo`` 往返时间，作为基准下界
-- **连接耗时**：``connect()`` 加载 & minicap 修复所需时间
+默认会真实点击和滑动（包括预热）。无触控测速使用
+``.agents/skills/emulator-debug/scripts/measure.py``，操作条件见该技能的
+``references/performance.md``。完整参数见 ``python -m tools.benchmark_emulator --help``。
 
-用法
-----
-连接默认设备::
-
-    python tools/benchmark_emulator.py
-
-指定 serial::
-
-    python tools/benchmark_emulator.py --serial 127.0.0.1:16384
-
-调整批次::
-
-    python tools/benchmark_emulator.py --shots 30 --clicks 50 --swipes 20
-
-导出 JSON 报告::
-
-    python tools/benchmark_emulator.py --json benchmark_result.json
-
-只运行部分测试（跳过截图）::
-
-    python tools/benchmark_emulator.py --skip screenshot
+截图测量的是缓存读取吞吐。点击和滑动只计控制器调用耗时，不等待游戏画面变化。
+连接耗时包含 scrcpy 启动和首帧，Shell RTT 以 ``adb shell echo ok`` 为基准。
 """
 
 from __future__ import annotations
@@ -166,8 +143,7 @@ def bench_screenshot(ctrl: AndroidController, n: int = 20, warmup: int = 2) -> d
 def bench_click(ctrl: AndroidController, n: int = 30, warmup: int = 3) -> dict:
     """点击延迟测试（全程点击屏幕中心）。
 
-    注意：``click()`` 目前通过 ``adb shell input tap`` 实现，
-    返回时间 = ADB 命令入队 + 设备执行 + adb 返回，**不含** UI 渲染响应。
+    ``ScrcpyController.click()`` 使用控制通道。计时包含默认延迟，不含 UI 渲染响应。
     """
     cx, cy = 0.5, 0.5
     print(f'\n▶ 点击延迟  (中心点 {cx},{cy}，预热 {warmup} 次 + 正式 {n} 次)')

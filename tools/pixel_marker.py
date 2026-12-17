@@ -11,7 +11,6 @@
 
     python tools/pixel_marker.py                          # 仅加载图片模式
     python tools/pixel_marker.py --serial emulator-5554   # 连接模拟器
-    python tools/pixel_marker.py --config user_settings.yaml  # 从配置文件加载
     python tools/pixel_marker.py --image screenshot.png   # 从文件加载
 
 快捷键::

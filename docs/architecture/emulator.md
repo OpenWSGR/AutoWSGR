@@ -195,7 +195,7 @@ create_emulator_manager(emulator_type, os_type) -> EmulatorProcessManager
 
 ## 开发注意事项
 
-1. **截图性能**: scrcpy 视频流解码有一定延迟，`screenshot()` 返回的是最近一帧。性能基准测试可用 `tools/benchmark_emulator.py`
+1. **截图性能**: scrcpy 视频流解码有一定延迟，`screenshot()` 返回的是最近一帧。测量方式见[模拟器性能诊断](../../.agents/skills/emulator-debug/references/performance.md)。
 2. **连接稳定性**: 模拟器重启后 ADB 连接可能断开，需重新 `connect()`
 3. **坐标转换**: 所有上层代码使用归一化坐标 (0-1)，`ScrcpyController` 内部按实际分辨率转换为像素坐标
 4. **二进制资源**: `scrcpy-server.jar` 打包在 `data/bin/` 中，`pip install` 时随包分发

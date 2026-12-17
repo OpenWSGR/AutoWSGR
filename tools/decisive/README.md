@@ -6,33 +6,9 @@
 `tests/fixtures/decisive-clear/` 和 `tests/fixtures/decisive-observations/` 已忽略。
 生产识别需要的通用控件模板仍位于 `autowsgr/data/images/decisive/`。
 
-在固定提交的独立 worktree 运行，使用现有虚拟环境。首次启动保留当前地图；
-如果实际位于主页，则导航到第 6 章，核实小关后进入已有进度，不额外重置。
-首轮若出现「重置关卡」入口立即保存现场停止。只有完成本轮三小关后才开始下一轮并正常重置章节。
+[实机采集和续采](../../.agents/skills/autowsgr-vision/references/collection.md)与[离线回放](../../.agents/skills/autowsgr-vision/references/replay.md)由视觉诊断技能维护。
 
-```powershell
-python -m tools.decisive.collect --config D:/Games/autowsgr/user_settings.yaml --output D:/Games/autowsgr/decisive-samples/run-01 --rounds 3 --start-stage 1 --start-node A
-```
-
-`--start-node A` 表示调用者已确认当前点位，采集器不会把 native 预测冒充标签。
-未知恢复应省略该参数。异常后依据现场确认 `--start-stage`，若已确认节点可同时传入
-`--start-node`，用新的输出目录和 `--rounds` 指定剩余轮数，`--round-offset` 指定已完成轮数。
-若编队异常停在决战准备页，恢复入口先核对准备页，调用原有回退操作返回当前地图，
-核对地图后按原小关／节点继续；不会为此进入总览或重置。回退失败保留现场停止。
-
-已确认完整通关一章、游戏停在入口后，可用 `--start-at-entry --round-offset 1 --rounds 2`
-正常重置并采集剩余两章。该入口要求 `round-offset > 0`，不能同时指定恢复节点；
-默认入口继续禁止首轮额外重置。总轮数由已完成偏移加本次剩余轮数确定，不额外补跑。
-
-若终点战斗已经完成、进程停在掉落舰船的奖励结算画面，使用
-`--resume-stage-clear --start-stage 1 --round-offset 1 --rounds 2` 恢复正在结算的小关。
-此入口与 `--start-node`、`--start-at-entry` 互斥，只接受实际掉落页与对话控件；
-先完成奖励结算，再以确定 A 进入下一小关，不新建旧小关战斗会话，不重复终点或重置。
-例如第 2 轮第一小关的 10 场已经完成时，本次只剩该轮 20 场和第 3 轮 30 场。
-
-只覆盖运行内 `useful_skill=False` 和 `useful_skill_strict=False`，保持原配置文件。
-舰队、旗舰、维修设置全部沿用原配置。异常、船坞满、撤退请求或停止时保存现场并退出，
-不计作完成节点，也不通过自动重试清空采集进度。
+## 采集档案与标注
 
 恢复、购买或技能尝试后的库存由生产完整扫描核实；单屏不滚动，溢出列表按完整重叠行
 遍历，含在队舰船的六槽快照只在验证返回地图后发布。扫描失败或停止保留旧数据并退出，
@@ -42,8 +18,8 @@ python -m tools.decisive.collect --config D:/Games/autowsgr/user_settings.yaml -
 
 输出包含 `manifest.json`（PID、提交、native 版本、停止入口）、`effective_config.json`、
 `effective_log_config.json`、`observations.jsonl`、`progress.json`、`summary.json` 和 `images/`。
-输出目录必须为空；已有内容时在连接游戏前停止，防止重新编号覆盖旧图片或混合两次档案。
-在输出目录创建空文件 `STOP` 即请求停止；采集器在控制器循环、战斗识别和点击前检查。
+[采集器](collect.py)要求输出目录为空，使用 [RecordingDevice](recording.py) 记录设备操作，支持停止文件。
+
 PNG 保留索敌匹配帧、战果、地图字母裁剪与通关页面；JSONL 保留原始六槽、中文结果、
 阵型 OCR、帧序号、单调采集时间、遭遇 ID 及 native/OCR 耗时。
 native 结果直接供本次战斗决策和融合会话使用，不为记录重复识别。采集模式每个遭遇
@@ -73,11 +49,7 @@ native 结果直接供本次战斗决策和融合会话使用，不为记录重�
 
 ## 固定版本采集的离线转换
 
-旧采集版本只有原始 JSONL 时，可以转换为每轮、每小关独立的 v4 回放：
-
-```powershell
-python -m tools.decisive.replay_collection D:/Games/autowsgr/decisive-fusion-validation/collection-02/observations.jsonl --output D:/Games/autowsgr/decisive-fusion-validation/replay-02
-```
+[离线转换器](replay_collection.py)将原始 JSONL 转换为每轮、每小关独立的 v4 回放。
 
 转换器一次读取完整换行行的固定快照，正在写入的末尾行留到下次；每次运行新建
 `snapshot-*` 目录，不覆盖采集或旧报告。初始化只接受首次观测前的明确标签来源，
