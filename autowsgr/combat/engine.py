@@ -131,9 +131,7 @@ class CombatEngine(PhaseHandlersMixin):
                 result.flag = ConditionFlag.FIGHT_END
                 break
             except CombatRecognitionTimeoutError as e:
-                _log.warning('[Combat] 状态识别超时: {}', e)
-                if self._try_recovery():
-                    continue
+                _log.warning('[Combat] 无法恢复战斗状态: {}', e)
                 result.flag = ConditionFlag.SL
                 break
 
@@ -189,8 +187,14 @@ class CombatEngine(PhaseHandlersMixin):
 
     def _step(self) -> ConditionFlag:
         """执行一步: 状态更新 + 决策。"""
-        new_phase = self._update_state()
-        return self._make_decision(new_phase)
+        try:
+            return self._make_decision(self._update_state())
+        except CombatRecognitionTimeoutError as exc:
+            _log.warning('[Combat] 状态识别超时: {}', exc)
+            if not self._try_recovery():
+                raise
+            # 恢复得到的是仍待操作的当前页。直接等后继会跳过索敌、阵型或结算按钮。
+            return self._make_decision(self._phase)
 
     def _update_state(self) -> CombatPhase:
         """等待并识别下一个状态。"""
@@ -344,9 +348,10 @@ class CombatEngine(PhaseHandlersMixin):
     def _try_recovery(self) -> bool:
         """尝试从错误中恢复。"""
         _log.warning('[Combat] 尝试错误恢复...')
-        time.sleep(3.0)
+        if self._ctx.stop_event.wait(3.0):
+            raise CombatStopRequestedError('恢复战斗时收到停止请求')
 
-        screen = self._device.screenshot()
+        frame = self._recognizer.capture_frame()
         end_phase = self._plan.end_phase
 
         # 恢复判据不只看终态页: 若页面其实停在当前状态的某个合法后继上
@@ -359,8 +364,12 @@ class CombatEngine(PhaseHandlersMixin):
             if phase not in candidates:
                 candidates.append(phase)
 
-        result = self._recognizer.identify_current(screen, candidates)
+        result = self._recognizer.identify_current(frame.image, candidates)
         if result is not None:
+            self._recognizer.last_match = frame
+            delay = self._recognizer.get_signature(result).after_match_delay
+            if self._ctx.stop_event.wait(delay):
+                raise CombatStopRequestedError('恢复战斗时收到停止请求')
             _log.warning('[Combat] 错误恢复: 识别到 {}, 继续战斗', result.name)
             self._phase = result
             return True

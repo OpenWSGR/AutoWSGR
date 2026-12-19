@@ -374,3 +374,46 @@ def test_start_normal_fight_missing_plan() -> None:
         task_info = MagicMock()
         with pytest.raises(ValueError, match='必须提供 plan 或 plan_id'):
             executor(task_info)
+
+
+@pytest.mark.parametrize('completed', [0, 1])
+def test_decisive_stop_keeps_only_completed_rounds(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, completed: int
+) -> None:
+    """从任务 API 停止决战，返回已通关的轮次且最终状态为 stopped。"""
+    from autowsgr.ops import DecisiveResult
+
+    manager = TaskManager(DeviceOperationLease())
+    monkeypatch.setattr(task, 'task_manager', manager)
+    monkeypatch.setattr(task, 'get_context', SimpleNamespace)
+    started = threading.Event()
+
+    class StoppableController:
+        def __init__(self, _ctx: object, _config: object) -> None:
+            self.rounds = 0
+
+        def run(self) -> DecisiveResult:
+            if self.rounds < completed:
+                self.rounds += 1
+                return DecisiveResult.CHAPTER_CLEAR
+            started.set()
+            assert manager.stop_event.wait(10)
+            return DecisiveResult.STOPPED
+
+    monkeypatch.setattr(ops, 'DecisiveController', StoppableController)
+    body = {'type': 'decisive', 'decisive_rounds': 3}
+    assert client.post('/api/task/start', json=body).status_code == 200
+    try:
+        assert started.wait(5)
+        assert client.post('/api/task/stop').status_code == 200
+    finally:
+        manager.stop_event.set()
+        assert manager.wait_for_completion(5)
+
+    status = client.get('/api/task/status').json()['data']
+    assert status['status'] == 'stopped'
+    assert status.get('error') is None
+    assert manager.current_task is not None
+    assert manager.current_task.results == [
+        {'round': i + 1, 'success': True, 'result': 'chapter_clear'} for i in range(completed)
+    ]

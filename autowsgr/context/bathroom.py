@@ -9,7 +9,7 @@
 -----------------------
 ``available_time`` 仅跟踪**本脚本派出的修理**: :meth:`BathRoom.occupy` 在
 成功派修后记录该槽释放时间。配合 ``BathPage`` 选择修理 overlay 的点击反馈
-(``_try_wait_overlay_close``: overlay 关闭 = 修成功 / 未关 = 浴场满) 实现:
+(``wait_repair_accepted``: overlay 关闭 = 修成功 / 未关 = 浴场满) 实现:
 
 - 有空闲槽才派修 (:meth:`is_available`);
 - 跟踪已派修理的进度 (释放时间戳自然到期 = 槽回收);
@@ -67,8 +67,8 @@ class BathRoom:
             waiting = min(waiting, release - now)
         return waiting
 
-    def occupy(self, repair_seconds: int) -> None:
-        """占用一个空闲槽: 记录其释放时间 = ``now + repair_seconds``。
+    def occupy(self, repair_seconds: int, *, started_at: float | None = None) -> None:
+        """占用一个空闲槽: 按派修点击时间（默认当前时间）计算释放时刻。
 
         若状态未初始化会先初始化; 若无空闲槽则静默忽略 (调用方应先判
         :meth:`is_available`)。
@@ -77,7 +77,7 @@ class BathRoom:
         assert self.available_time is not None
         if repair_seconds <= 0:
             return
-        now = time.time()
+        now = time.time() if started_at is None else started_at
         for i, release in enumerate(self.available_time):
             if now >= release:
                 self.available_time[i] = now + repair_seconds

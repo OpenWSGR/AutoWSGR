@@ -342,8 +342,10 @@ class DecisiveConfig(BaseModel):
 
     chapter: int = 6
     """决战章节 (1-6)"""
-    decisive_rounds: int = 1
+    decisive_rounds: int = Field(default=1, ge=1)
     """决战连续执行轮数"""
+    allow_reset: bool = True
+    """允许在重置入口消耗磁盘开启新一轮，关闭时只续打已有进度。"""
     use_new_fleet_change_algorithm: bool = False
     """决战是否使用新的换船算法；关闭时继续使用原有流程。"""
     level1: list[str] = Field(
@@ -356,7 +358,7 @@ class DecisiveConfig(BaseModel):
         default_factory=lambda: ['U-1405', 'U-47', 'U-96', 'U-1206']
     )
     """旗舰优先级队列"""
-    repair_level: int = 1
+    repair_level: int = Field(default=1, ge=1, le=2)
     """维修策略 (1=中破修, 2=大破修)"""
     use_quick_repair: bool = True
     """是否使用快修"""
@@ -379,7 +381,7 @@ class DecisiveConfig(BaseModel):
 
 
 class IntensifyConfig(BaseModel):
-    """Autonomous intensify material policy persisted in usersettings.yaml."""
+    """用户设置中保存的自动强化素材策略。"""
 
     model_config = {'frozen': True}
 
@@ -455,8 +457,10 @@ class UserConfig(BaseModel):
     """兼容旧版布尔字段 (仅当 ``dock_full_mode`` 为 None 时作为回退依据)"""
     repair_manually: bool = False
     """是否手动修理"""
+    quick_repair_threshold_seconds: int | None = Field(default=None, strict=True, ge=0)
+    """决战维修耗时阈值（秒）。短于阈值入浴，达到阈值先换船，缺员才用桶，未设置时沿用原策略。"""
     bathroom_count: int = 2
-    """修理位置总数 (≤12)。预留:智能浴场空位调度用。"""
+    """浴室可用槽位总数，供派修时估计空位和等待时间。"""
 
     @field_validator('dock_full_mode', mode='before')
     @classmethod

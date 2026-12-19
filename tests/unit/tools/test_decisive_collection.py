@@ -24,12 +24,19 @@ from autowsgr.combat.plan import CombatMode, CombatPlan
 from autowsgr.combat.state import CombatPhase
 from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.image_resources import Templates
-from autowsgr.infra import DecisiveConfig, EmulatorConfig, UserConfig
+from autowsgr.infra import ActionFailedError, DecisiveConfig, EmulatorConfig, UserConfig
 from autowsgr.ops.decisive.controller import DecisiveController, DecisiveResult
 from autowsgr.ops.decisive.logic import DecisiveLogic
 from autowsgr.ops.decisive.state import DecisiveState
 from autowsgr.ops.decisive.tracking import DecisiveTrackingSession
-from autowsgr.types import ConditionFlag, DecisiveEntryStatus, DecisivePhase, Formation, OSType
+from autowsgr.types import (
+    ConditionFlag,
+    DecisiveEntryStatus,
+    DecisivePhase,
+    Formation,
+    OSType,
+    ShipDamageState,
+)
 from autowsgr.ui.decisive.map_controller import DecisiveMapController
 from collect_decisive import CollectionController, RecordingCombatEngine, main, parse_args
 from decisive_recording import FileStopEvent, RecordingDevice, SampleArchive
@@ -72,6 +79,7 @@ def test_only_completed_combat_reaches_node_result(
     flag: ConditionFlag, stopped: bool, expected: DecisivePhase
 ) -> None:
     controller = DecisiveController.__new__(DecisiveController)
+    controller._repairs = MagicMock(needs_dispatch=False)
     controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
     if stopped:
         controller._ctx.stop_event.set()
@@ -91,7 +99,9 @@ def test_only_completed_combat_reaches_node_result(
 
 def test_stop_before_node_result_does_not_increment() -> None:
     controller = DecisiveController.__new__(DecisiveController)
+    controller._repairs = MagicMock(needs_dispatch=False)
     controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
+    controller._settings = _user_config(daily_automation=None)
     controller._ctx.stop_event.set()
     controller._state = DecisiveState(stage=1, node='J', phase=DecisivePhase.NODE_RESULT)
     controller._tracking = None
@@ -102,7 +112,9 @@ def test_stop_before_node_result_does_not_increment() -> None:
 
 def test_finished_without_clear_is_not_success() -> None:
     controller = DecisiveController.__new__(DecisiveController)
+    controller._repairs = MagicMock(needs_dispatch=False)
     controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
+    controller._settings = _user_config(daily_automation=None)
     controller._state = DecisiveState(phase=DecisivePhase.FINISHED)
     controller._tracking = None
     assert controller._main_loop() == DecisiveResult.ERROR
@@ -156,6 +168,9 @@ def _collection_controller() -> _MockController:
     controller._battle_page = MagicMock()
     controller.archive = MagicMock(context={}, record=MagicMock())
     controller.round_number = 1
+    controller._repairs = MagicMock()
+    controller._repairs.needs_dispatch = False
+    controller._repairs.park_after_settlement.return_value = False
     controller._tracking = None
     controller._known_start_stage = None
     controller._battle_encounter_id = None
@@ -553,12 +568,18 @@ def test_collector_does_not_duplicate_production_fleet_scan(
     cast('MagicMock', controller._map).is_skill_used.return_value = True
     cast('MagicMock', controller._map).check_fleet.return_value = (
         ['芝加哥', None, None, None, None, None],
-        {},
+        {0: ShipDamageState.NORMAL},
         {'芝加哥'},
     )
     controller._logic = DecisiveLogic(controller._config, controller._state)
     monkeypatch.setattr('autowsgr.ops.decisive.handlers.time.sleep', lambda _seconds: None)
-    controller._handle_prepare_combat()
+    if known_start:
+        controller._handle_prepare_combat()
+        assert controller.state.phase is DecisivePhase.RETREAT
+    else:
+        with pytest.raises(ActionFailedError, match='保留当前进度'):
+            controller._handle_prepare_combat()
+        assert controller.state.phase is not DecisivePhase.RETREAT
     cast('MagicMock', controller._map).check_fleet.assert_called_once()
     assert not controller._inventory_refresh_required
 
@@ -795,7 +816,16 @@ def test_collection_does_not_recognize_non_map_or_overlay_frames(
     if overlay:
         patch = getattr(Templates.Decisive, overlay).image
         height, width = patch.shape[:2]
-        pixels[50 : 50 + height, 700 : 700 + width] = patch
+        x, y = {
+            'FLEET_ACQUISITION': (500, 42),
+            'CONFIRM_EXIT': (370, 165),
+            'ADVANCE_CHOICE': (330, 241),
+        }[overlay]
+        template = getattr(Templates.Decisive, overlay)
+        scale = 1280 / template.source_resolution[0]
+        patch = cv2.resize(patch, (round(width * scale), round(height * scale)))
+        height, width = patch.shape[:2]
+        pixels[y : y + height, x : x + width] = patch
     native = MagicMock()
     monkeypatch.setattr('autowsgr.ui.decisive.map_controller.get_api_dll', lambda: native)
     assert (
@@ -1046,7 +1076,7 @@ def test_reward_resume_dispatches_fifty_remaining_battles_without_extra_round(
 def test_first_round_dispatch_respects_explicit_entry_resume(
     from_entry: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    config = _user_config(decisive_battle=DecisiveConfig(chapter=6))
+    config = _user_config(decisive_battle=DecisiveConfig(chapter=6), daily_automation={})
     ctx = cast('GameContext', SimpleNamespace(ctrl=MagicMock(), config=config))
     controller = MagicMock()
     controller.run.return_value = DecisiveResult.CHAPTER_CLEAR
@@ -1065,3 +1095,6 @@ def test_first_round_dispatch_respects_explicit_entry_resume(
     assert controller.round_number == (3 if from_entry else 2)
     assert config.log.node_fusion_replay is False
     assert ctx.config.log.node_fusion_replay is True
+    assert ctx.config.log.dir == tmp_path
+    assert config.daily_automation is not None
+    assert ctx.config.daily_automation is None

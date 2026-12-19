@@ -299,17 +299,20 @@ async def _start_exercise(ctx: Any, request: ExerciseRequest) -> ApiResponse:
 async def _start_decisive(ctx: Any, request: DecisiveRequest) -> ApiResponse:
     """启动决战任务。"""
     from autowsgr.infra import DecisiveConfig
-    from autowsgr.ops import DecisiveController
+    from autowsgr.ops import DecisiveController, DecisiveResult
 
     def executor(_task_info: Any) -> TaskOutcome:
         config = DecisiveConfig(
             chapter=request.chapter,
             decisive_rounds=request.decisive_rounds,
-            use_new_fleet_change_algorithm=request.use_new_fleet_change_algorithm,
             level1=request.level1,
             level2=request.level2,
             flagship_priority=request.flagship_priority,
-            use_quick_repair=request.use_quick_repair,
+            # 未显式提交的开关交由控制器从个人配置继承，避免 API 默认值重新开启用桶或重置。
+            **request.model_dump(
+                include={'use_new_fleet_change_algorithm', 'use_quick_repair', 'allow_reset'},
+                exclude_unset=True,
+            ),
         )
 
         controller = DecisiveController(ctx, config)
@@ -324,7 +327,12 @@ async def _start_decisive(ctx: Any, request: DecisiveRequest) -> ApiResponse:
                 task_manager.update_progress(current_round=i + 1, current_node='决战')
                 _log.info('[Task] 决战第 {}/{} 轮', i + 1, request.decisive_rounds)
                 result = controller.run()
-                is_error = result.value == 'error'
+                if result is DecisiveResult.STOPPED:
+                    # 与轮次开始前收到停止请求走同一收尾路径。中断的轮次不计入战果，
+                    # 由 TaskInfo.finish 根据 stop_requested 区分协作停止和真正失败。
+                    _log.info('[Task] 决战第 {} 轮收到停止请求', i + 1)
+                    break
+                is_error = result is DecisiveResult.ERROR
                 converted = {
                     'round': i + 1,
                     'success': not is_error,
@@ -336,7 +344,7 @@ async def _start_decisive(ctx: Any, request: DecisiveRequest) -> ApiResponse:
                 results.append(converted)
                 task_manager.add_result(converted)
 
-                if result.value in {'leave', 'error'}:
+                if result is not DecisiveResult.CHAPTER_CLEAR:
                     _log.warning('[Task] 决战第 {} 轮终止: {}', i + 1, result.value)
                     break
         except Exception as e:

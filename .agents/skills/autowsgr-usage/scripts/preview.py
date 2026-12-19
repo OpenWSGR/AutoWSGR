@@ -43,6 +43,8 @@ def preview(config: UserConfig, plan: str | None = None, fleet_id: int | None = 
         mode='json',
         include={
             'repair_manually',
+            'quick_repair_threshold_seconds',
+            'bathroom_count',
             'intensify',
             'destroy_ship_types',
             'remove_equipment_mode',

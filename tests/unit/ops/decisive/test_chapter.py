@@ -44,4 +44,5 @@ def test_destroy_requires_eligible_ships(decisive_ctx: MagicMock, eligible: bool
         else:
             with pytest.raises(DockFullError, match='无可解装舰种'):
                 chapter._do_dock_full_destroy()
-    destroy.assert_called_once_with(decisive_ctx)
+    destroy.assert_called_once_with(decisive_ctx, from_dialog=True)
+    decisive_ctx.ctrl.click.assert_not_called()

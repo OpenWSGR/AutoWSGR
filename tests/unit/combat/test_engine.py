@@ -131,17 +131,43 @@ def test_missing_map_does_not_publish_a_node(engine: CombatEngine) -> None:
 
 @pytest.mark.parametrize('recovered', [True, False])
 def test_timeout_continues_only_after_recovery(engine: CombatEngine, recovered: bool) -> None:
-    plan = CombatPlan(name='battle', mode=CombatMode.BATTLE)
+    plan = CombatPlan(name='battle', mode=CombatMode.DECISIVE)
+    frame = CapturedFrame(np.zeros((2, 2, 3), dtype=np.uint8), 4, 1.0)
+    phase = CombatPhase.SPOT_ENEMY_SUCCESS if recovered else None
     with (
+        patch.object(engine._ctx.stop_event, 'wait', return_value=False),
         patch.object(
-            engine, '_step', side_effect=[CombatRecognitionTimeoutError(), ConditionFlag.FIGHT_END]
-        ) as step,
-        patch.object(engine, '_try_recovery', return_value=recovered),
+            engine, '_update_state', side_effect=CombatRecognitionTimeoutError()
+        ) as update,
+        patch.object(engine, '_make_decision', return_value=ConditionFlag.FIGHT_END) as decide,
+        patch('autowsgr.combat.recognizer.CombatRecognizer.capture_frame', return_value=frame),
+        patch(
+            'autowsgr.combat.recognizer.CombatRecognizer.identify_current', return_value=phase
+        ) as identify,
     ):
         result = engine.fight(plan, None)
     assert result.flag is (ConditionFlag.OPERATION_SUCCESS if recovered else ConditionFlag.SL)
-    assert step.call_count == (2 if recovered else 1)
+    update.assert_called_once()
+    assert identify.call_args.args[0] is frame.image
+    assert CombatPhase.SPOT_ENEMY_SUCCESS in identify.call_args.args[1]
+    if recovered:
+        decide.assert_called_once_with(CombatPhase.SPOT_ENEMY_SUCCESS)
+        assert engine._recognizer.last_match is frame
+        assert engine._phase is CombatPhase.SPOT_ENEMY_SUCCESS
+    else:
+        decide.assert_not_called()
     assert engine._tracking is None
+
+
+def test_stop_during_recovery_does_not_act_on_late_frame(engine: CombatEngine) -> None:
+    with (
+        patch.object(engine._ctx.stop_event, 'wait', return_value=True),
+        patch.object(engine, '_update_state', side_effect=CombatRecognitionTimeoutError()),
+        patch.object(engine, '_make_decision') as decide,
+    ):
+        result = engine.fight(CombatPlan(name='battle', mode=CombatMode.BATTLE), None)
+    assert result.flag is ConditionFlag.FIGHT_END
+    decide.assert_not_called()
 
 
 def test_run_combat_respects_stop_request() -> None:

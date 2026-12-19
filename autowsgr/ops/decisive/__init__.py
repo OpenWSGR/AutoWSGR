@@ -35,12 +35,14 @@
     ├── state.py        ← DecisiveState (运行时状态)
     ├── logic.py        ← DecisiveLogic (纯决策)
     ├── chapter.py      ← DecisiveChapterOps(DecisiveBase) (章节管理)
-    ├── handlers.py     ← DecisivePhaseHandlers(DecisiveBase) (阶段处理器)
+    ├── repair.py       ← DecisiveRepairCoordinator (具名维修)
+    ├── preparation.py  ← DecisivePreparationOps(DecisiveBase) (出征前核对)
+    ├── handlers.py     ← DecisivePhaseHandlers(DecisivePreparationOps) (阶段处理器)
     └── controller.py   ← DecisiveController(DecisivePhaseHandlers, DecisiveChapterOps)
 
     DecisiveBase
     ├── DecisiveChapterOps(DecisiveBase)
-    ├── DecisivePhaseHandlers(DecisiveBase)
+    ├── DecisivePhaseHandlers(DecisivePreparationOps)
     └── DecisiveController(DecisivePhaseHandlers, DecisiveChapterOps)
 
 UI 层 (autowsgr.ui.decisive)::

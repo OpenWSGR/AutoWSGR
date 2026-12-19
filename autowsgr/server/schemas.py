@@ -468,8 +468,9 @@ class DecisiveRequest(BaseModel):
     )
     use_quick_repair: bool = Field(
         default=True,
-        description='是否启用快修（桶修），关闭后不修理受损舰船',
+        description='是否允许用快修桶，关闭后仍可按配置的时长阈值入浴',
     )
+    allow_reset: bool = Field(default=True, description='是否允许消耗磁盘重置决战章节')
 
     model_config = {'extra': 'forbid'}
 

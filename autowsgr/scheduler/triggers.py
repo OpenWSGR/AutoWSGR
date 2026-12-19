@@ -88,8 +88,7 @@ class Trigger:
         raise NotImplementedError
 
     def reset(self) -> None:
-        """跨日/跨时段重置。子类按需重写。"""
-        self._idle = True
+        """跨日/跨时段只重置周期数据。已经排队的任务仍由完成回调解锁。"""
 
     def _build_task(
         self,
@@ -125,15 +124,19 @@ class ExhaustibleTrigger(Trigger):
         task_factory: TaskFactory,
         priority: int,
         name: str,
+        retry_interval: float = 0.0,
     ) -> None:
         super().__init__(priority=priority, name=name, task_factory=task_factory)
         self._exhausted = False
+        self._retry_interval = retry_interval
+        self._retry_after = 0.0
 
     def should_fire(self, ctx: GameContext) -> FightTask | None:
-        if not self._idle or self._exhausted:
+        if not self._idle or self._exhausted or time.monotonic() < self._retry_after:
             return None
+        task = self._build_task(ctx, on_done=self._on_done)
         self._idle = False
-        return self._build_task(ctx, on_done=self._on_done)
+        return task
 
     def _on_done(self, result: CombatResult) -> None:
         self._idle = True
@@ -144,10 +147,17 @@ class ExhaustibleTrigger(Trigger):
                 self.name,
                 result.flag,
             )
+        elif self._retry_interval and (
+            result.flag in (ConditionFlag.ACTION_FAILED, ConditionFlag.SL)
+            or (result.flag is ConditionFlag.DOCK_FULL and not result.dock_full_destroyed)
+        ):
+            # 决战等待维修时，避免未能完成的日常任务立即反复抢占设备。
+            self._retry_after = time.monotonic() + self._retry_interval
+            _log.warning('[调度] {} 本次未完成，{:.0f} 秒后重试', self.name, self._retry_interval)
 
     def reset(self) -> None:
         self._exhausted = False
-        self._idle = True
+        self._retry_after = 0.0
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -175,9 +185,10 @@ class TimerTrigger(Trigger):
             return None
         if time.monotonic() - self._last_fire < self._interval:
             return None
+        task = self._build_task(ctx, on_done=self._on_done)
         self._idle = False
         self._last_fire = time.monotonic()
-        return self._build_task(ctx, on_done=self._on_done)
+        return task
 
     def _on_done(self, _result: CombatResult) -> None:
         self._idle = True
@@ -212,8 +223,11 @@ class ExerciseTrigger(ExhaustibleTrigger):
         task_factory: TaskFactory,
         priority: int,
         name: str,
+        retry_interval: float = 0.0,
     ) -> None:
-        super().__init__(task_factory=task_factory, priority=priority, name=name)
+        super().__init__(
+            task_factory=task_factory, priority=priority, name=name, retry_interval=retry_interval
+        )
         self._last_slot = self._current_slot()
 
     @staticmethod
@@ -234,8 +248,7 @@ class ExerciseTrigger(ExhaustibleTrigger):
                 self._last_slot,
                 slot,
             )
-            self._exhausted = False
-            self._idle = True
+            self.reset()
             self._last_slot = slot
         return super().should_fire(ctx)
 
@@ -435,6 +448,4 @@ class NormalFightTrigger(Trigger):
     def reset(self) -> None:
         for plan in self._plans:
             plan.completed = 0
-        self._idle = True
-        self._current = None
         self._round_robin = 0
