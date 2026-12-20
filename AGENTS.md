@@ -8,6 +8,8 @@
 | --- | --- |
 | 安装或升级 AutoWSGR、设置模拟器、安装战舰少女 R 的 APK、迁移旧配置 | [安装与更新](.agents/skills/autowsgr-setup/SKILL.md) |
 | 配置、预览、单次操作、日常调度、出击、决战、停止任务、舰名别名 | [游戏任务](.agents/skills/autowsgr-usage/SKILL.md) |
+| 离线计算远征收益、按库存和收取间隔选多队路线、核对远征工作簿 | [远征收益](.agents/skills/autowsgr-expedition/SKILL.md) |
+| 核对 OpenWSGR 工程、游戏公告、百科、资料库和社区原帖 | [信源索引](.agents/skills/autowsgr-usage/references/sources.md) |
 | 连接或首帧失败、多开连错实例、模拟器测速 | [连接与性能](.agents/skills/emulator-debug/SKILL.md) |
 | 截图、OCR、像素标注、舰种与舰名数据、融合回放、决战采样 | [视觉诊断](.agents/skills/autowsgr-vision/SKILL.md) |
 | 分析公开 Issue、附件和日志 | [问题分析](.agents/skills/generic-issue-log-analysis/SKILL.md) |
