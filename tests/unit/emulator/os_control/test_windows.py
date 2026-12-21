@@ -2,15 +2,33 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
 from autowsgr.emulator import WindowsEmulatorManager
+from autowsgr.emulator.os_control.windows import WindowsInstance
 from autowsgr.infra import EmulatorConfig, EmulatorError, EmulatorNotFoundError
 from autowsgr.types import EmulatorType
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _mumu_info(index: int, port: int) -> dict[str, object]:
+    return {
+        'index': str(index),
+        'adb_host_ip': '127.0.0.1',
+        'adb_port': port,
+        'headless_pid': 700 + index,
+        'is_process_started': True,
+        'error_code': 0,
+    }
 
 
 class TestWindowsEmulatorManager:
@@ -234,13 +252,13 @@ class TestLdConsole:
                 return_value='/emu',
             ),
             patch(
-                'autowsgr.emulator.os_control.windows.subprocess.Popen',
-            ) as mock_popen,
+                'autowsgr.emulator.os_control.windows.subprocess.run',
+            ) as mock_run,
         ):
-            mock_popen.return_value.communicate.return_value = (b'ok', b'')
+            mock_run.return_value.stdout = b'ok'
             manager._ldconsole('launch')
-            mock_popen.assert_called_once()
-            cmd = mock_popen.call_args[0][0]
+            mock_run.assert_called_once()
+            cmd = mock_run.call_args[0][0]
             assert cmd == [
                 '/emu/ldconsole.exe',
                 'launch',
@@ -298,13 +316,13 @@ class TestMumuConsole:
                 return_value='/emu',
             ),
             patch(
-                'autowsgr.emulator.os_control.windows.subprocess.Popen',
-            ) as mock_popen,
+                'autowsgr.emulator.os_control.windows.subprocess.run',
+            ) as mock_run,
         ):
-            mock_popen.return_value.communicate.return_value = (b'ok', b'')
+            mock_run.return_value.stdout = b'ok'
             manager._mumuconsole('launch')
-            mock_popen.assert_called_once()
-            cmd = mock_popen.call_args[0][0]
+            mock_run.assert_called_once()
+            cmd = mock_run.call_args[0][0]
             assert cmd == [
                 '/emu/MuMuManager.exe',
                 'control',
@@ -374,22 +392,23 @@ class TestRunCmd:
     def test_returns_stdout_else_stderr(self) -> None:
         """_run_cmd returns stdout; falls back to stderr when stdout is empty."""
         with patch(
-            'autowsgr.emulator.os_control.windows.subprocess.Popen',
-        ) as mock_popen:
+            'autowsgr.emulator.os_control.windows.subprocess.run',
+        ) as mock_run:
             mock_proc = MagicMock()
-            mock_proc.communicate.return_value = (b'stdout content', b'stderr content')
-            mock_popen.return_value = mock_proc
+            mock_proc.stdout, mock_proc.stderr = b'stdout content', b'stderr content'
+            mock_run.return_value = mock_proc
 
             result = WindowsEmulatorManager._run_cmd(['echo', 'hello'])
             assert result == 'stdout content'
-            mock_popen.assert_called_once_with(
+            mock_run.assert_called_once_with(
                 ['echo', 'hello'],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
+                check=True,
+                timeout=15,
             )
 
-            mock_popen.reset_mock()
-            mock_proc.communicate.return_value = (b'', b'stderr only')
+            mock_run.reset_mock()
+            mock_proc.stdout, mock_proc.stderr = b'', b'stderr only'
             result = WindowsEmulatorManager._run_cmd(['echo', 'hello'])
             assert result == 'stderr only'
 
@@ -416,13 +435,13 @@ def test_leidian_running_and_not_running() -> None:
             return_value='/emu',
         ),
         patch(
-            'autowsgr.emulator.os_control.windows.subprocess.Popen',
-        ) as mock_popen,
+            'autowsgr.emulator.os_control.windows.subprocess.run',
+        ) as mock_run,
     ):
-        mock_popen.return_value.communicate.return_value = (b'running\n', b'')
+        mock_run.return_value.stdout = b'running\n'
         assert manager.is_running() is True
 
-        mock_popen.return_value.communicate.return_value = (b'stopped\n', b'')
+        mock_run.return_value.stdout = b'stopped\n'
         assert manager.is_running() is False
 
 
@@ -448,14 +467,169 @@ def test_mumu_started_and_parse_fail() -> None:
             return_value='/emu',
         ),
         patch(
-            'autowsgr.emulator.os_control.windows.subprocess.Popen',
-        ) as mock_popen,
+            'autowsgr.emulator.os_control.windows.subprocess.run',
+        ) as mock_run,
     ):
-        mock_popen.return_value.communicate.return_value = (
-            b'{"is_android_started": true}',
-            b'',
-        )
+        mock_run.return_value.stdout = b'{"is_android_started": true}'
         assert manager.is_running() is True
 
-        mock_popen.return_value.communicate.return_value = (b'bad json', b'')
+        mock_run.return_value.stdout = b'bad json'
         assert manager.is_running() is False
+
+
+class TestInstanceRestart:
+    """对照厂商 CLI 输出，确认只重启已绑定的实例。"""
+
+    @pytest.mark.parametrize(
+        'path', [r'\\example.invalid\install\player.exe', '//example.invalid/install/player.exe']
+    )
+    def test_remote_tools_are_rejected_before_lookup(self, path: str) -> None:
+        manager = WindowsEmulatorManager(
+            EmulatorConfig(
+                type=EmulatorType.leidian, path=path, serial='emulator-5554', auto_restart=True
+            )
+        )
+        with (
+            patch('os.path.isfile') as is_file,
+            patch.object(manager, '_run_cmd') as run,
+            pytest.raises(EmulatorError),
+        ):
+            manager.running_instance()
+        is_file.assert_not_called()
+        run.assert_not_called()
+
+    def test_redirected_tool_is_not_executed(self, tmp_path: Path) -> None:
+        tool = tmp_path / 'other.exe'
+        tool.touch()
+        try:
+            (tmp_path / 'ldconsole.exe').symlink_to(tool)
+        except OSError:
+            pytest.skip('当前用户不能创建符号链接')
+        manager = WindowsEmulatorManager(
+            EmulatorConfig(
+                type=EmulatorType.leidian,
+                path=str(tmp_path / 'dnplayer.exe'),
+                serial='emulator-5554',
+                auto_restart=True,
+            )
+        )
+        with (
+            patch.object(manager, '_run_cmd') as run,
+            pytest.raises(EmulatorError, match='其他位置'),
+        ):
+            manager.running_instance()
+        run.assert_not_called()
+
+    @pytest.mark.parametrize('serial', ['emulator-5556', '127.0.0.1:5557'])
+    @pytest.mark.parametrize('extra', ['', ',1280,720,240'])
+    def test_ldplayer_instance(self, tmp_path: Path, serial: str, extra: str) -> None:
+        console = tmp_path / 'ldconsole.exe'
+        console.touch()
+        manager = WindowsEmulatorManager(
+            EmulatorConfig(
+                type=EmulatorType.leidian, path=str(tmp_path / 'dnplayer.exe'), serial=serial
+            )
+        )
+        rows = f'0,雷电,1,2,1,300,301{extra}\n1,雷电1,3,4,1,400,401{extra}'
+        with patch.object(manager, '_run_cmd', return_value=rows) as run:
+            instance = manager.running_instance()
+            assert instance == WindowsInstance(1, 401)
+            manager.request_restart(instance, lambda: False)
+        query = call([str(console), 'list2'])
+        assert run.call_args_list == [query, query, call([str(console), 'reboot', '--index', '1'])]
+
+    @pytest.mark.parametrize(
+        'serial', [None, 'emulator-5555', '127.0.0.1:5554', '192.168.1.1:5555', 'usb']
+    )
+    def test_invalid_ldplayer_serial(self, tmp_path: Path, serial: str | None) -> None:
+        manager = WindowsEmulatorManager(
+            EmulatorConfig(
+                type=EmulatorType.leidian, path=str(tmp_path / 'dnplayer.exe'), serial=serial
+            )
+        )
+        with patch.object(manager, '_run_cmd') as run, pytest.raises(EmulatorError):
+            manager.running_instance()
+        run.assert_not_called()
+
+    @pytest.mark.parametrize('tool', ['MuMuManager.exe', 'mumu-cli.exe'])
+    def test_mumu_matches_actual_port(self, tmp_path: Path, tool: str) -> None:
+        console = tmp_path / tool
+        console.touch()
+        manager = WindowsEmulatorManager(
+            EmulatorConfig(
+                type=EmulatorType.mumu,
+                path=str(tmp_path / 'MuMuPlayer.exe'),
+                serial='127.0.0.1:16416',
+            )
+        )
+        rows = json.dumps({'1': _mumu_info(1, 16384), '7': _mumu_info(7, 16416)})
+        with patch.object(manager, '_run_cmd', return_value=rows) as run:
+            instance = manager.running_instance()
+            assert instance == WindowsInstance(7, 707)
+            manager.request_restart(instance, lambda: False)
+        query = call([str(console), 'info', '-v', 'all'])
+        assert run.call_args_list == [
+            query,
+            query,
+            call([str(console), 'control', '-v', '7', 'restart']),
+        ]
+
+    @pytest.mark.parametrize(
+        'rows',
+        [
+            'invalid',
+            '[]',
+            json.dumps(_mumu_info(1, 16416)),
+            json.dumps({**_mumu_info(1, 16384), 'is_process_started': False}),
+            json.dumps({**_mumu_info(1, 16384), 'error_code': 1}),
+            json.dumps({**_mumu_info(1, 16384), 'adb_host_ip': '192.168.1.1'}),
+            json.dumps({'1': _mumu_info(1, 16384), '2': _mumu_info(2, 16384)}),
+        ],
+    )
+    def test_mumu_unknown_or_ambiguous_target(self, tmp_path: Path, rows: str) -> None:
+        console = tmp_path / 'MuMuManager.exe'
+        console.touch()
+        manager = WindowsEmulatorManager(
+            EmulatorConfig(type=EmulatorType.mumu, path=str(console), serial='127.0.0.1:16384')
+        )
+        with (
+            patch.object(manager, '_run_cmd', return_value=rows) as run,
+            pytest.raises(EmulatorError),
+        ):
+            manager.request_restart(WindowsInstance(1, 701), lambda: False)
+        run.assert_called_once_with([str(console), 'info', '-v', 'all'])
+
+    @pytest.mark.parametrize(
+        ('rows', 'cancelled'),
+        [
+            ('0,LD,1,2,1,3,42', False),
+            ('1,LD,1,2,1,3,43', False),
+            ('1,LD,1,2,0,3,42', False),
+            ('1,LD,1,2,1,3,42\n1,LD,1,2,1,3,42', False),
+            ('1,LD,1,2,1,3,42', True),
+        ],
+    )
+    def test_ldplayer_rechecks_identity_and_cancel(
+        self, tmp_path: Path, rows: str, cancelled: bool
+    ) -> None:
+        console = tmp_path / 'ldconsole.exe'
+        console.touch()
+        manager = WindowsEmulatorManager(
+            EmulatorConfig(type=EmulatorType.leidian, path=str(console), serial='emulator-5556')
+        )
+        with (
+            patch.object(manager, '_run_cmd', return_value=rows) as run,
+            pytest.raises(EmulatorError),
+        ):
+            manager.request_restart(WindowsInstance(1, 42), lambda: cancelled)
+        run.assert_called_once_with([str(console), 'list2'])
+
+    @pytest.mark.parametrize(
+        'error', [subprocess.TimeoutExpired('tool', 15), subprocess.CalledProcessError(1, 'tool')]
+    )
+    def test_vendor_command_errors(self, error: Exception) -> None:
+        with (
+            patch('subprocess.run', side_effect=error),
+            pytest.raises(EmulatorError, match='管理命令失败'),
+        ):
+            WindowsEmulatorManager._run_cmd(['tool'])

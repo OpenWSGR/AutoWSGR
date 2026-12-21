@@ -16,6 +16,25 @@ Get-Process | Where-Object {
 | 雷电 | `LdVBoxHeadless`、`Ld9BoxHeadless`、`dnplayer` | 用安装目录下的 `ldconsole.exe list2` 查运行中的实例 |
 | 蓝叠 | `HD-Player`、`Bluestacks` | 在目标实例设置中查 Android 调试桥和端口 |
 
+## 运行中自动重启
+
+仅在用户允许中断目标实例时开启。把以下字段合入实际使用的 `emulator` 段，替换为核实过的厂商和序列号。
+
+```yaml
+emulator:
+  type: 雷电
+  serial: emulator-5556
+  auto_restart: true
+```
+
+- 支持 Windows 本机的雷电和 MuMu。雷电使用标准序列号或本机 ADB 端口，示例对应实例 1。
+  MuMu 填 `type: MuMu` 和实际地址，如 `127.0.0.1:16416`，用 `info -v all` 核对端口、实例编号和进程。
+  自动检测路径失败时，填写与厂商管理工具同目录的模拟器程序绝对路径 `path`。
+- 默认 `auto_restart: false`。启用后首次连接必须成功。运行中断流或长时间没有新帧才会探测，
+  静止画面、游戏卡住但 Android 正常响应、初连失败都不会单独触发重启。
+- 每次连接最多请求一次重启。看到 `EmulatorRestartedError` 表示新系统和视频流已就绪，原操作已中断。
+  分别核实设备、游戏页面和任务进度。若启动超时、身份变化或新首帧失败，核对目标后重新连接。
+
 ## 自动选择设备的顺序
 
 控制器优先使用显式传入的序列号。通过配置调用 `resolve_serial()` 时，按以下顺序处理。

@@ -5,8 +5,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from autowsgr.server.routes.system import _server_config_path
+
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from fastapi.testclient import TestClient
 
 
@@ -47,22 +53,96 @@ class TestSystemStart:
     @patch('autowsgr.scheduler.launch')
     @patch('autowsgr.server.routes.system._main')
     def test_start_with_custom_config(
-        self, mock_main: MagicMock, mock_launch: MagicMock, client: TestClient
+        self,
+        mock_main: MagicMock,
+        mock_launch: MagicMock,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
     ) -> None:
-        """支持通过请求体传入自定义配置路径。"""
+        """服务端显式允许的自定义目录支持绝对路径。"""
         mock_main._ctx = None
         mock_ctx = MagicMock()
         mock_launch.return_value = mock_ctx
+        folder = tmp_path.resolve() / 'settings'
+        monkeypatch.setenv('AUTOWSGR_CONFIG_DIR', str(folder))
+        config = str(folder / 'custom.yaml')
 
         response = client.post(
             '/api/system/start',
-            json={'config_path': '/custom/config.yaml'},
+            json={'config_path': config},
         )
         data = response.json()
 
         assert response.status_code == 200
         assert data['success'] is True
-        mock_launch.assert_called_once_with(config_path='/custom/config.yaml')
+        mock_launch.assert_called_once_with(config_path=config)
+
+    @pytest.mark.parametrize(
+        'config',
+        [
+            r'\\example.invalid\share\config.yaml',
+            '//example.invalid/share/config.yaml',
+            r'\\?\C:\settings\config.yml',
+            '../outside.yaml',
+            'notes.txt',
+        ],
+    )
+    def test_untrusted_config_does_not_reach_launcher(
+        self, client: TestClient, config: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.delenv('AUTOWSGR_CONFIG_DIR', raising=False)
+        monkeypatch.chdir(tmp_path)
+        with (
+            patch('autowsgr.server.routes.system._main') as main,
+            patch('autowsgr.scheduler.launch') as launch,
+        ):
+            main._ctx = None
+            response = client.post('/api/system/start', json={'config_path': config})
+        assert not response.json()['success']
+        launch.assert_not_called()
+
+    @pytest.mark.parametrize('product', ['AutoWSGR-GUI', 'wsgrgui'])
+    def test_gui_settings_allowed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, product: str
+    ) -> None:
+        monkeypatch.setattr('autowsgr.server.routes.system.sys.platform', 'win32')
+        monkeypatch.setenv('APPDATA', str(tmp_path.resolve()))
+        folder = tmp_path.resolve() / product
+        config = str(folder / 'usersettings.yaml')
+        assert _server_config_path(config) == config
+        with pytest.raises(ValueError, match='配置目录'):
+            _server_config_path(str(folder / 'other.yaml'))
+
+    def test_symlink_cannot_escape_server_config_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = tmp_path / 'server'
+        root.mkdir()
+        monkeypatch.chdir(root)
+        monkeypatch.delenv('AUTOWSGR_CONFIG_DIR', raising=False)
+        outside = tmp_path / 'outside.yml'
+        outside.touch()
+        try:
+            (root / 'inside.yml').symlink_to(outside)
+        except OSError:
+            pytest.skip('当前用户不能创建符号链接')
+        with pytest.raises(ValueError, match='配置目录'):
+            _server_config_path('inside.yml')
+
+    def test_windows_network_drive_is_rejected_before_resolving(self, tmp_path: Path) -> None:
+        from autowsgr.infra import local_path
+
+        with (
+            patch.object(local_path, 'os', name='nt') as windows,
+            patch('ctypes.windll', create=True) as windll,
+            patch('pathlib.Path.resolve') as resolve,
+        ):
+            windows.name = 'nt'
+            windll.kernel32.GetDriveTypeW.return_value = 4
+            with pytest.raises(ValueError, match='固定磁盘'):
+                local_path.resolve_local_path(tmp_path / 'settings.yaml')
+        resolve.assert_not_called()
 
     @patch('autowsgr.scheduler.launch')
     @patch('autowsgr.server.routes.system._main')

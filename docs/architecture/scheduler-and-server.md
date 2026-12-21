@@ -216,6 +216,12 @@ def get_context() -> Any:
 
 HTTP 服务使用全局 `_ctx` 保存 `GameContext`。通过 `POST /api/system/start` 初始化。
 
+`config_path` 可选择服务工作目录内的 YAML 或 GUI 用户数据目录下的 `usersettings.yaml`。
+服务端可在启动前设置 `AUTOWSGR_CONFIG_DIR` 额外允许一个受信任的本机配置目录。
+请限制这些目录的写入权限。开启模拟器自动重启的配置可以指定本机厂商管理工具的位置。
+HTTP 接口拒绝越出允许目录的链接和网络共享，Windows 还要求配置与自动重启工具位于本机固定磁盘。
+直接调用 Python 的 `launch()` 不受 HTTP 配置目录限制。
+
 ### 生命周期
 
 服务启动时将事件循环交给 `TaskManager`。调用 `POST /api/system/stop` 和退出 FastAPI 的 `lifespan` 时，都会通过 `shutdown_system()` 回收上下文。

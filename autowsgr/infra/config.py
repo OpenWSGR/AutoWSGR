@@ -77,6 +77,18 @@ class EmulatorConfig(BaseModel):
     """Android 显示屏编号。None = 按游戏包名自动检测；0 为默认显示屏。"""
     process_name: str | None = None
     """模拟器进程名。None = 自动推断"""
+    auto_restart: bool = Field(default=False, strict=True)
+    """运行中确认设备失去响应时，允许重启指定的 Windows 雷电或 MuMu 实例。"""
+
+    @model_validator(mode='after')
+    def _check_restart_target(self) -> EmulatorConfig:
+        # 在 UserConfig 补默认序列号之前检查，避免意外操作第一个实例。
+        if self.auto_restart:
+            if 'type' not in self.model_fields_set or not self.serial:
+                raise ValueError('开启自动重启需要显式指定 emulator.type 和 emulator.serial')
+            if self.type not in (EmulatorType.leidian, EmulatorType.mumu):
+                raise ValueError('自动重启仅支持 Windows 雷电和 MuMu')
+        return self
 
 
 class AccountConfig(BaseModel):

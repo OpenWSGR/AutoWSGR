@@ -6,6 +6,7 @@
     ├── ConfigError
     ├── EmulatorError
     │   ├── EmulatorConnectionError
+    │   │   └── EmulatorRestartedError
     │   └── EmulatorNotFoundError
     ├── VisionError
     │   ├── ImageNotFoundError
@@ -49,6 +50,10 @@ class EmulatorError(AutoWSGRError):
 
 class EmulatorConnectionError(EmulatorError):
     """模拟器连接失败。"""
+
+
+class EmulatorRestartedError(EmulatorConnectionError):
+    """模拟器已重启并重新连接。当前操作中断，后续步骤由调用方决定。"""
 
 
 class EmulatorNotFoundError(EmulatorError):

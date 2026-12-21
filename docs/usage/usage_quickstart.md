@@ -32,4 +32,8 @@ Windows 10/11 x64 也可选独立的 [AutoWSGR-GUI](https://github.com/yltx/Auto
 
 ## 常见问题
 
+Windows 雷电或 MuMu 长时间挂机时，可以要求「只在模拟器持续无响应时重启指定实例」。
+[自动重启](../../.agents/skills/emulator-debug/references/troubleshooting.md#运行中自动重启)默认关闭。
+开启后，每次连接最多重启一次。设备恢复后，能否重新进入游戏和继续任务取决于各流程的处理方式。
+
 连错实例、截图超时或运行慢时，请 Agent [排查连接和性能](../../.agents/skills/emulator-debug/SKILL.md)。有报错或误读时，说明出错阶段并提供脱敏材料。Agent 可检查[文字与舰船识别](../../.agents/skills/autowsgr-usage/references/recognition.md)或[离线分析截图](../../.agents/skills/autowsgr-vision/SKILL.md)。
