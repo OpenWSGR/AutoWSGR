@@ -17,6 +17,7 @@ permissions:
 
 env:
   TARGET_SHA: ${{ inputs.commit || github.sha }}
+  RELEASE_SCRIPT: .agents/skills/release-backend/scripts/release_backend.py
 
 jobs:
   build:
@@ -50,9 +51,17 @@ jobs:
           require-checksums: true
           enable-cache: false
 
-      - name: Check release notes, build and test the installed wheel
+      - name: Build and validate distributions
+        run: |
+          dist="$RUNNER_TEMP/release/dist"
+          uv build "$RUNNER_TEMP/source" --no-sources --no-create-gitignore --out-dir "$dist"
+          uv publish --dry-run --trusted-publishing never "$dist"/*
+
+      - name: Test the installed wheel and collect release notes
         id: build
-        run: uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py build
+        run: |
+          uv run --isolated --no-project --with "$RUNNER_TEMP"/release/dist/*.whl \
+            python -I "$RELEASE_SCRIPT" prepare
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
@@ -96,17 +105,22 @@ jobs:
           path: ${{ runner.temp }}/release
           digest-mismatch: error
 
-      - name: Check GitHub state before publishing
+      - name: Verify artifacts and check GitHub and PyPI
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py check
+        run: uv run --no-project python -I "$RELEASE_SCRIPT" check
 
-      - name: Publish missing files to PyPI
+      - name: Publish distributions to PyPI
+        if: steps.check.outputs.upload == 'true'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        run: uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py publish
+        run: |
+          : "${UV_PUBLISH_TOKEN:?Missing PYPI_API_TOKEN}"
+          uv publish --no-config --trusted-publishing never \
+            --check-url https://pypi.org/simple "$RUNNER_TEMP"/release/dist/*
 
-      - name: Verify PyPI, create missing tag and GitHub Release
+      - name: Verify PyPI and finalize GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py finalize
+        run: uv run --no-project python -I "$RELEASE_SCRIPT" finalize

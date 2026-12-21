@@ -1,6 +1,4 @@
-"""各阶段只补齐缺失的发布状态。由 release.yml 在隔离的构建和发布 job 中调用。"""
-
-from __future__ import annotations
+"""发布前核对版本与远端状态，PyPI 验收通过后再完成 GitHub Release。"""
 
 import hashlib
 import json
@@ -9,24 +7,19 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
 
-def run(*args: str, cwd: Path | None = None) -> str:
-    # 只调用固定的 CLI，参数以独立字符串传递，不经过 shell。
-    return subprocess.run(  # noqa: S603
-        args, cwd=cwd, check=True, stdout=subprocess.PIPE, text=True
-    ).stdout.strip()
+VERSION_PATTERN = r'[0-9][a-z0-9]*(?:\.[a-z0-9]+)*'
 
 
 def source_version(source: Path) -> str:
     init = (source / 'autowsgr/__init__.py').read_text(encoding='utf-8')
-    match = re.search(r"""^__version__\s*=\s*['"]([^'"]+)['"]""", init, re.MULTILINE)
+    match = re.search(rf"""^__version__\s*=\s*['"]({VERSION_PATTERN})['"]""", init, re.MULTILINE)
     if not match:
-        raise ValueError('Missing __version__ in autowsgr/__init__.py')
+        raise ValueError('Missing or invalid __version__ in autowsgr/__init__.py')
     return match[1]
 
 
@@ -38,233 +31,143 @@ def release_notes(source: Path, version: str) -> str:
     return text
 
 
-@dataclass(frozen=True)
-class Release:
-    version: str
-    sha: str
-    dist: Path
-
-    def __post_init__(self) -> None:
-        if not re.fullmatch(r'[0-9][a-z0-9]*(?:\.[a-z0-9]+)*', self.version):
-            raise ValueError(f'Invalid release version: {self.version!r}')
-        if not re.fullmatch(r'[0-9a-f]{40}', self.sha):
-            raise ValueError(f'Expected a full commit SHA: {self.sha!r}')
-
-    @property
-    def tag(self) -> str:
-        return f'v{self.version}'
-
-    @property
-    def wheel(self) -> str:
-        return f'autowsgr-{self.version}-py3-none-any.whl'
-
-    @property
-    def notes(self) -> Path:
-        return self.dist.parent / f'{self.tag}.md'
-
-    def artifact_hashes(self) -> dict[str, str]:
-        expected = {self.wheel, f'autowsgr-{self.version}.tar.gz'}
-        files = sorted(self.dist.iterdir())
-        if {path.name for path in files} != expected:
-            raise RuntimeError(f'Expected exactly {sorted(expected)} in {self.dist}')
-        if self.notes.is_file():
-            files.append(self.notes)
-        hashes = {}
-        for path in files:
-            with path.open('rb') as file:
-                hashes[path.name] = hashlib.file_digest(file, 'sha256').hexdigest()
-        return hashes
-
-    def check_tag(self) -> bool:
-        """ls-remote 无匹配时成功且输出为空。网络、权限等错误必须终止发布。"""
-        ref = f'refs/tags/{self.tag}'
-        output = run('git', 'ls-remote', '--tags', 'origin', ref, f'{ref}^{{}}')
-        if not output:
-            return False
-        refs = {name: oid for oid, name in (line.split() for line in output.splitlines())}
-        # annotated tag 的 ref 指向 tag 对象，^{} 才是实际提交。
-        commit = refs.get(f'{ref}^{{}}', refs[ref])
-        if commit != self.sha:
-            raise RuntimeError(f'{self.tag} points to {commit}, expected {self.sha}')
-        return True
-
-    def check_release(self) -> bool:
-        # 查询完整列表，包括草稿。只有成功查询且没有匹配项才允许创建。
-        state = run(
-            'gh',
-            'api',
-            '--paginate',
-            'repos/{owner}/{repo}/releases?per_page=100',
-            '--jq',
-            f'.[] | select(.tag_name == "{self.tag}") | {{draft, prerelease, target_commitish}}',
-        )
-        if not state:
-            return False
-        info = json.loads(state)
-        if info['draft'] or info['prerelease']:
-            raise RuntimeError(f'Found a draft or prerelease for {self.tag}')
-        # 旧流程通常记录分支名，新流程记录完整 SHA。不能用分支当前的 HEAD 替代旧标签。
-        target = info['target_commitish']
-        if re.fullmatch(r'[0-9a-f]{40}', target) and target != self.sha:
-            raise RuntimeError(f'GitHub Release {self.tag} targets {target}, expected {self.sha}')
-        return True
-
-    def missing_files(self, hashes: dict[str, str]) -> list[str]:
-        """先检查所有已有文件，避免上传一个文件后才发现另一个同名文件冲突。"""
-        url = f'https://pypi.org/pypi/autowsgr/{self.version}/json'
-        try:
-            with urlopen(url, timeout=30) as response:
-                data = json.load(response)
-        except HTTPError as exc:
-            if exc.code == 404:
-                return list(hashes)
-            raise
-
-        if (
-            data['info']['name'].lower() != 'autowsgr'
-            or data['info']['version'] != self.version
-            or not data['urls']
-        ):
-            raise RuntimeError(f'Unexpected PyPI response for {self.tag}')
-        missing = hashes.copy()
-        for file in data['urls']:
-            name = file['filename']
-            if file['yanked'] or name not in missing or file['digests']['sha256'] != missing[name]:
-                raise RuntimeError(f'Conflicting or yanked PyPI file: {name}')
-            del missing[name]
-        return list(missing)
-
-    def publish(self, hashes: dict[str, str]) -> None:
-        missing = self.missing_files(hashes)
-        if not missing:
-            print(f'PyPI already has both verified files for {self.tag}')
-            return
-        if not os.environ.get('UV_PUBLISH_TOKEN'):
-            raise RuntimeError('Missing PYPI_API_TOKEN')
-        for name in missing:
-            self.check_tag()
-            run(
-                'uv',
-                'publish',
-                '--no-config',
-                '--trusted-publishing',
-                'never',
-                '--check-url',
-                'https://pypi.org/simple',
-                str(self.dist / name),
-            )
-
-    def finalize(self, hashes: dict[str, str]) -> None:
-        # PyPI 的索引可能稍晚才更新。仅等待缺失文件，查询错误和冲突立即失败。
-        for delay in (0, 2, 4, 8, 16):
-            if delay:
-                time.sleep(delay)
-            if not (missing := self.missing_files(hashes)):
-                break
-        else:
-            raise RuntimeError(f'PyPI still missing {missing}')
-
-        released = self.check_release()
-        if not self.check_tag():
-            run(
-                'gh',
-                'api',
-                '--method',
-                'POST',
-                'repos/{owner}/{repo}/git/refs',
-                '-f',
-                f'ref=refs/tags/{self.tag}',
-                '-f',
-                f'sha={self.sha}',
-            )
-        if not self.check_tag():
-            raise RuntimeError(f'Cannot verify remote tag {self.tag}')
-        if not released:
-            notes = (
-                ('--notes-file', str(self.notes)) if self.notes.is_file() else ('--generate-notes',)
-            )
-            url = run(
-                'gh',
-                'release',
-                'create',
-                self.tag,
-                '--verify-tag',
-                '--target',
-                self.sha,
-                '--title',
-                f'AutoWSGR {self.version}',
-                *notes,
-            )
-            print(url)
-            if not self.check_release():
-                raise RuntimeError(f'Cannot verify GitHub Release for {self.tag}')
-        print(f'Verified PyPI files and completed GitHub release for {self.tag} ({self.sha})')
+def artifact_hashes(directory: Path, version: str) -> dict[str, str]:
+    files = sorted((directory / 'dist').iterdir())
+    expected = {f'autowsgr-{version}-py3-none-any.whl', f'autowsgr-{version}.tar.gz'}
+    if {path.name for path in files} != expected:
+        raise ValueError(f'Expected exactly {sorted(expected)} in dist')
+    notes = directory / f'v{version}.md'
+    if notes.is_file():
+        files.append(notes)
+    hashes = {}
+    for path in files:
+        with path.open('rb') as file:
+            hashes[path.name] = hashlib.file_digest(file, 'sha256').hexdigest()
+    return hashes
 
 
-def build(source: Path, dist: Path, sha: str) -> None:
-    release = Release(source_version(source), sha, dist)
-    # 仅手动补发尚未引入更新日志的历史提交时沿用 GitHub 自动生成的说明。
-    if sha == os.environ['GITHUB_SHA'] or (source / 'changelog').exists():
-        notes = release_notes(source, release.version)
-        release.notes.parent.mkdir(exist_ok=True)
-        release.notes.write_text(notes, encoding='utf-8', newline='\n')
-    run('uv', 'build', '--no-create-gitignore', '--out-dir', str(dist), cwd=source)
-    hashes = release.artifact_hashes()
-    run(
-        'uv',
-        'publish',
-        '--dry-run',
-        '--trusted-publishing',
-        'never',
-        *(str(path) for path in sorted(dist.iterdir())),
-    )
-    # -I 防止工作区源码遮蔽安装后的包。
-    run(
-        'uv',
-        'run',
-        '--isolated',
-        '--no-project',
-        '--with',
-        str(dist / release.wheel),
-        'python',
-        '-I',
-        '-c',
-        'import autowsgr, sys\n'
-        'from importlib.metadata import version\n'
-        'if not autowsgr.__version__ == version("autowsgr") == sys.argv[1]:\n'
-        '    sys.exit("Installed wheel version differs from the source version")',
-        release.version,
-    )
-    release.check_tag()
+def prepare(source: Path, directory: Path) -> None:
+    # 仅在只读构建任务的隔离环境中导入刚安装的 wheel。
+    from importlib.metadata import version as installed_version
+
+    import autowsgr
+
+    version = source_version(source)
+    if not autowsgr.__version__ == installed_version('autowsgr') == version:
+        raise ValueError('Installed wheel version differs from the source version')
+    if os.environ['TARGET_SHA'] == os.environ['GITHUB_SHA'] or (source / 'changelog').exists():
+        notes = release_notes(source, version)
+        (directory / f'v{version}.md').write_text(notes, encoding='utf-8', newline='\n')
+    hashes = artifact_hashes(directory, version)
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-        print(f'version={release.version}', file=output)
-        print(f'hashes={json.dumps(hashes)}', file=output)
+        print(f'version={version}', f'hashes={json.dumps(hashes)}', sep='\n', file=output)
+
+
+def pypi_complete(version: str, expected: dict[str, str]) -> bool:
+    """上传前一次核对所有已有文件，上传后要求两份发行文件均已可见。"""
+    try:
+        with urlopen(f'https://pypi.org/pypi/autowsgr/{version}/json', timeout=30) as response:
+            data = json.load(response)
+    except HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise
+
+    if (
+        data['info']['name'].lower() != 'autowsgr'
+        or data['info']['version'] != version
+        or not data['urls']
+    ):
+        raise RuntimeError(f'Unexpected PyPI response for {version}')
+    missing = expected.copy()
+    for file in data['urls']:
+        name = file['filename']
+        if file['yanked'] or name not in missing or file['digests']['sha256'] != missing[name]:
+            raise RuntimeError(f'Conflicting or yanked PyPI file: {name}')
+        del missing[name]
+    return not missing
+
+
+def run(*args: str) -> str:
+    return subprocess.check_output(args, text=True).strip()  # noqa: S603
+
+
+def github_state(tag: str, sha: str) -> tuple[bool, bool]:
+    """检查轻量或附注标签的实际提交，同时识别同名草稿。查询失败直接终止。"""
+    ref = f'refs/tags/{tag}'
+    raw = run('git', 'ls-remote', '--tags', 'origin', ref, f'{ref}^{{}}')
+    refs = {name: oid for oid, name in (line.split() for line in raw.splitlines())}
+    commit = refs.get(f'{ref}^{{}}', refs.get(ref))
+    if raw and commit != sha:
+        raise RuntimeError(f'{tag} points to {commit}, expected {sha}')
+    state = run(
+        'gh',
+        'api',
+        '--paginate',
+        'repos/{owner}/{repo}/releases?per_page=100',
+        '--jq',
+        f'.[] | select(.tag_name == "{tag}") | {{draft, prerelease, target_commitish}}',
+    )
+    if state:
+        info = json.loads(state)
+        target = info['target_commitish']
+        if (
+            info['draft']
+            or info['prerelease']
+            or (re.fullmatch(r'[0-9a-f]{40}', target) and target != sha)
+        ):
+            raise RuntimeError(f'Conflicting GitHub Release for {tag}')
+    return bool(commit), bool(state)
+
+
+def finalize(tag: str, sha: str, notes: Path) -> None:
+    tagged, released = github_state(tag, sha)
+    if tagged and released:
+        return
+    if not released:
+        # 只在补发尚无 changelog/ 的历史提交时由 GitHub 生成正文。
+        args = ('--notes-file', str(notes)) if notes.is_file() else ('--generate-notes',)
+        title = f'AutoWSGR {tag[1:]}'
+        url = run('gh', 'release', 'create', tag, '--target', sha, '--title', title, *args)
+        print(url)
+    else:
+        # 已有 Release 不改写正文，仅恢复缺失的标签。
+        ref = f'refs/tags/{tag}'
+        run('gh', 'api', 'repos/{owner}/{repo}/git/refs', '-f', f'ref={ref}', '-f', f'sha={sha}')
+    if not all(github_state(tag, sha)):
+        raise RuntimeError(f'Cannot verify GitHub Release and tag for {tag}')
 
 
 def main(stage: str) -> None:
     if stage == 'notes':
-        source = Path.cwd()
-        print(release_notes(source, source_version(source)), end='')
+        print(release_notes(Path.cwd(), source_version(Path.cwd())), end='')
         return
     temp = Path(os.environ['RUNNER_TEMP'])
-    dist = temp / 'release' / 'dist'
-    sha = os.environ['TARGET_SHA']
-    if stage == 'build':
-        build(temp / 'source', dist, sha)
+    directory = temp / 'release'
+    if stage == 'prepare':
+        prepare(temp / 'source', directory)
         return
-    release = Release(os.environ['VERSION'], sha, dist)
-    hashes = release.artifact_hashes()
+    version, sha = os.environ['VERSION'], os.environ['TARGET_SHA']
+    if not re.fullmatch(VERSION_PATTERN, version) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+        raise ValueError('Expected a valid version and a full commit SHA')
+    tag = f'v{version}'
+    notes = directory / f'{tag}.md'
+    hashes = artifact_hashes(directory, version)
     if hashes != json.loads(os.environ['HASHES']):
         raise RuntimeError('Downloaded artifacts differ from the verified build')
-    # 发布说明随包一起校验，但只有 dist 下的两个发行文件能进入 PyPI。
-    hashes.pop(release.notes.name, None)
+    hashes.pop(notes.name, None)
     if stage == 'check':
-        release.check_tag()
-        release.check_release()
-    elif stage == 'publish':
-        release.publish(hashes)
+        upload = not pypi_complete(version, hashes)
+        github_state(tag, sha)
+        with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+            print(f'upload={str(upload).lower()}', file=output)
     elif stage == 'finalize':
-        release.finalize(hashes)
+        for delay in (0, 2, 4, 8, 16):
+            time.sleep(delay)
+            if pypi_complete(version, hashes):
+                finalize(tag, sha, notes)
+                return
+        raise RuntimeError(f'PyPI still missing files for {tag}')
     else:
         raise ValueError(f'Unknown release stage: {stage}')
 
