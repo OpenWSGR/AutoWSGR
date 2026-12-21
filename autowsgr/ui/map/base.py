@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING
 
 from autowsgr.infra.logger import get_logger
@@ -32,7 +31,7 @@ from autowsgr.ui.tabbed_page import (
     get_active_tab_index,
     make_tab_checker,
 )
-from autowsgr.ui.utils import NavigationError, click_and_wait_for_page
+from autowsgr.ui.utils import NavConfig, click_and_wait_for_page
 from autowsgr.vision import OCREngine, PageMatch, PixelChecker
 
 
@@ -161,12 +160,15 @@ class BaseMapPage:
             self._ctrl,
             click_coord=CLICK_BACK,
             checker=MainPage.is_current_page,
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source=PageName.MAP,
             target=PageName.MAIN,
         )
 
-    _PANEL_SWITCH_MAX_RETRIES = 3
-    _PANEL_SWITCH_RETRY_DELAY = 1.0
+    def _on_panel(self, screen: np.ndarray, panel: MapPanel) -> bool:
+        """同时确认地图页和当前面板，避免在其他页面的相同标签位置补点。"""
+        return self.get_active_panel(screen) is panel and bool(self.is_current_page(screen))
 
     def switch_panel(self, panel: MapPanel) -> None:
         """切换到指定面板标签并验证到达。"""
@@ -176,47 +178,16 @@ class BaseMapPage:
             current.value if current else '未知',
             panel.value,
         )
-        target_idx = PANEL_TO_INDEX[panel]
-        source = f'地图-{current.value if current else "?"}'
-        target = f'地图-{panel.value}'
-        last_err: NavigationError | None = None
-
-        for attempt in range(1, self._PANEL_SWITCH_MAX_RETRIES + 1):
-            if attempt > 1:
-                _log.warning(
-                    '[UI] 面板切换重试 {}/{}: {} -> {} (等 {:.1f}s)',
-                    attempt,
-                    self._PANEL_SWITCH_MAX_RETRIES,
-                    source,
-                    target,
-                    self._PANEL_SWITCH_RETRY_DELAY,
-                )
-                time.sleep(self._PANEL_SWITCH_RETRY_DELAY)
-
-            try:
-                click_and_wait_for_page(
-                    self._ctrl,
-                    click_coord=CLICK_PANEL[panel],
-                    checker=make_tab_checker(TabbedPageType.MAP, target_idx),
-                    source=source,
-                    target=target,
-                )
-            except NavigationError as e:
-                last_err = e
-                _log.warning(
-                    '[UI] 面板切换失败 ({}/{}): {} -> {}',
-                    attempt,
-                    self._PANEL_SWITCH_MAX_RETRIES,
-                    source,
-                    target,
-                )
-            else:
-                return
-
-        raise NavigationError(
-            f'面板切换失败 (已重试 {self._PANEL_SWITCH_MAX_RETRIES} 次): {source} -> {target}',
-            screen=self._ctrl.screenshot(),
-        ) from last_err
+        click_and_wait_for_page(
+            self._ctrl,
+            click_coord=CLICK_PANEL[panel],
+            checker=make_tab_checker(TabbedPageType.MAP, PANEL_TO_INDEX[panel]),
+            retry_if=lambda s: current is not None and self._on_panel(s, current),
+            config=NavConfig(max_retries=3),
+            stop_event=self._ctx.stop_event,
+            source=f'地图-{current.value if current else "?"}',
+            target=f'地图-{panel.value}',
+        )
 
     def ensure_panel(self, panel: MapPanel) -> None:
         """确保当前处于指定面板，若不是则切换。"""

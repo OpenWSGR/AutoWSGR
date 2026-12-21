@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from autowsgr.emulator import AndroidController
+from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.types import ShipDamageState
 from autowsgr.ui.battle.constants import (
     AUTO_SUPPLY_PROBE,
@@ -290,9 +291,11 @@ class TestActions:
             staticmethod(lambda _s: PageMatch(name='map', matched=False, score=0.0)),
         )
         ctrl.screenshot.return_value = np.zeros((540, 960, 3), dtype=np.uint8)
+        ctrl.capture_frame.return_value = CapturedFrame(ctrl.screenshot.return_value, None, 6.0)
 
         with (
             patch('autowsgr.ui.utils.navigation.time', fake_clock),
+            patch.object(pg._ctx.stop_event, 'wait', fake_clock.sleep),
             patch('autowsgr.ui.page.get_current_page', return_value='准备页'),
             patch('autowsgr.infra.logger.save_image'),
             pytest.raises(NavigationError, match='超时'),

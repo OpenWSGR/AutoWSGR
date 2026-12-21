@@ -343,11 +343,24 @@ class BaseEventPage:
         else:
             coord = CLICK_FIGHT_BUTTON
             _log.warning('[UI] 活动地图: 未匹配到出击按钮, 回退固定坐标点击')
+
+        def can_retry(image: np.ndarray) -> bool:
+            # 节点浮层和答题弹窗都可能被识别为活动页，需确认原坐标仍在出击按钮内。
+            button = self._fight_button_detail(image)
+            return (
+                button is not None
+                and button.top_left[0] <= coord[0] <= button.bottom_right[0]
+                and button.top_left[1] <= coord[1] <= button.bottom_right[1]
+                and self._quiz_prompt_detail(image) is None
+            )
+
         _log.debug('[UI] 活动地图: 点击出击')
         click_and_wait_for_page(
             self._ctrl,
             click_coord=coord,
             checker=BattlePreparationPage.is_current_page,
+            retry_if=can_retry,
+            stop_event=self._ctx.stop_event,
             source=PageName.EVENT_MAP,
             target=PageName.BATTLE_PREP,
         )

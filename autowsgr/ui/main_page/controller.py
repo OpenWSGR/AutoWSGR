@@ -196,7 +196,16 @@ class MainPage:
 
     def _navigate_standard(self, target: Target) -> None:
         """通用单步导航 — 点击坐标 + 等待目标页面签名。"""
+        from autowsgr.ui.sidebar_page import SidebarPage
         from autowsgr.ui.utils import click_and_wait_for_page
+
+        def can_retry(screen: np.ndarray) -> bool:
+            # 侧边栏及登录浮层打开时，底下的主页面仍可能匹配。
+            return (
+                self.is_base_page(screen)
+                and not SidebarPage.is_current_page(screen)
+                and detect_overlay(screen) is None
+            )
 
         coord = NavCoord[target.name]
         _log.info('[UI] 主页面 → {}', target.value)
@@ -204,6 +213,8 @@ class MainPage:
             self._ctrl,
             click_coord=coord.xy,
             checker=_get_target_checker(target),
+            retry_if=can_retry,
+            stop_event=self._ctx.stop_event,
             source=PageName.MAIN,
             target=target.page_name,
         )

@@ -226,6 +226,7 @@ class DecisiveBattlePreparationPage(BattlePreparationPage):
             checker=is_decisive_map_page,
             config=NavConfig(timeout=10.0, interval=0.5),
             stop_event=self._ctx.stop_event,
+            retry_if=self.is_current_page,
             source='出征准备',
             target='决战地图',
         )

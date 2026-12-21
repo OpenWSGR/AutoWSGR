@@ -41,6 +41,8 @@ class DecisivePanelMixin(BaseMapPage):
             self._ctrl,
             click_coord=CLICK_ENTER_DECISIVE,
             checker=DecisiveBattlePage.is_current_page,
+            retry_if=lambda s: self._on_panel(s, MapPanel.DECISIVE),
+            stop_event=self._ctx.stop_event,
             source='地图-决战面板',
             target=PageName.DECISIVE_BATTLE,
         )

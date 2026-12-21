@@ -14,7 +14,7 @@
 ├──────────────────────────┤
 │  navigation.py           │  导航图: NavEdge 有向图 + BFS find_path
 ├──────────────────────────┤
-│  utils.py                │  等待工具: wait_for_page / click_and_wait_for_page
+│  utils/navigation.py     │  等待工具: wait_for_page / click_and_wait_for_page
 ├──────────────────────────┤
 │  pages/ (各页面控制器)    │  MainPage / MapPage / BathPage / ...
 └──────────────────────────┘
@@ -186,34 +186,42 @@ find_path(source: PageName, target: PageName) -> list[NavEdge] | None
 
 ## 等待工具
 
-**文件**: `autowsgr/ui/utils.py`
+[导航工具](../../autowsgr/ui/utils/navigation.py)接收设备控制器和页面识别函数。
+`wait_for_page` 只截图等待，成功时返回命中目标的画面。`wait_leave_page` 等待原页面消失，
+适用于没有目标页签名的场景。
 
-| 函数                                                      | 说明                           |
-|-----------------------------------------------------------|--------------------------------|
-| `wait_for_page(ctx, page, timeout) -> bool`               | 轮询直到当前页面匹配            |
-| `wait_leave_page(ctx, page, timeout) -> bool`             | 轮询直到离开当前页面            |
-| `click_and_wait_for_page(ctx, xy, target, timeout)`       | 点击坐标后等待目标页面出现       |
-| `click_and_wait_leave_page(ctx, xy, page, timeout)`       | 点击坐标后等待离开当前页面       |
-| `confirm_operation(ctx, description)`                     | 确认操作 (通用弹窗)            |
+### 点击与重试
 
-### NavigationError
-
-超时未到达目标页面时抛出：
+`click_and_wait_for_page` 先点击一次。需要在网络延迟吞掉点击时重试的入口，应传入
+`retry_if`，用复核截图确认原按钮仍可操作。例如从地图页返回主页面时，可以这样写。
 
 ```python
-class NavigationError(UIError):
-    # 继承自 UIError → AutoWSGRError
+click_and_wait_for_page(
+    ctx.ctrl,
+    CLICK_BACK,
+    checker=MainPage.is_current_page,
+    retry_if=MapPage.is_current_page,
+    stop_event=ctx.stop_event,
+    source=PageName.MAP,
+    target=PageName.MAIN,
+)
 ```
 
-### NavConfig
+- 默认每轮等待 5 秒，每 0.5 秒轮询一次。超时后等 1 秒再取帧，目标已到达就直接返回。
+- 复核时仍是点击前的缓存帧、视频流已更换、原操作条件不成立，或检测到网络错误、
+  异地登录、确认弹窗时，不补点。
+  同一页面内有多个面板或关卡时，还要核对原面板或目标关卡。
+- 切换战役难度和选关时设置 `verify_before_click=True`，首次点击前也检查目标和
+  `retry_if`。难度已经切换时跳过点击，选关前难度或面板变化时停止操作。
+- `NavConfig.max_retries` 包含首次点击，默认共 2 次，地图面板切换共 3 次。
+  `timeout`、`interval`、`retry_delay` 分别控制每轮等待、轮询间隔和超时后的复核延迟。
+  未传 `retry_if` 或设置 `max_retries=1` 时只点击一次。重置关卡等确认操作保持单击。
+- 传入 `stop_event` 后，停止请求可中断轮询和重试间隔。单步到达验证最终失败时，
+  保存一次现场截图并抛出 `NavigationError`。自定义 `timeout_error` 会保留原异常链。
 
-```python
-@dataclass
-class NavConfig:
-    timeout: float = 10.0        # 等待超时 (秒)
-    interval: float = 0.5        # 轮询间隔 (秒)
-    retry: int = 3               # 重试次数
-```
+跨页导航遇到已复核的单步超时时会重建导航栈。只有确认落到其他页面且无阻塞弹窗，
+才从新位置重新规划。停留在原页时直接报告失败，避免整段重试把点击次数翻倍。
+其他导航错误保留原有的一次整体重试。
 
 ---
 

@@ -5,16 +5,20 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
+from autowsgr.ui import BattlePreparationPage
 from autowsgr.ui.map.data import (
     CHAPTER_NAV_MAX_ATTEMPTS,
     CLICK_ENTER_SORTIE,
     CLICK_MAP_NEXT,
     CLICK_MAP_PREV,
+    MapPanel,
 )
 from autowsgr.ui.map.page import MapPage
 from autowsgr.ui.map.panels.sortie import recognize_loot_count, recognize_ship_count
 from autowsgr.ui.utils import NavigationError
 from autowsgr.vision import OCRResult
+
+from ._helpers import map_screen
 
 
 @pytest.mark.parametrize(
@@ -133,6 +137,34 @@ class TestNavigateToChapter:
 
 
 class TestEnterSortie:
+    @pytest.mark.parametrize('title', ['9-2', '9-3', '1-2', ''])
+    def test_retry_only_on_confirmed_chapter_and_map(
+        self, panel_ctx: MagicMock, title: str
+    ) -> None:
+        page = MapPage(panel_ctx)
+        ctrl = panel_ctx.ctrl
+        ctrl.screenshot.return_value = map_screen(MapPanel.SORTIE)
+        panel_ctx.ocr.recognize_maxlen.side_effect = chain(
+            repeat(OCRResult('9-2', 1.0), 6), repeat(OCRResult(title, 1.0))
+        )
+        with (
+            patch.object(page, 'ensure_panel'),
+            patch('autowsgr.ui.page.get_current_page', return_value=None),
+            patch('autowsgr.infra.logger.save_image'),
+            patch.object(
+                BattlePreparationPage,
+                'is_current_page',
+                side_effect=lambda _: ctrl.click.call_count == 2,
+            ),
+        ):
+            if title == '9-2':
+                page.enter_sortie('9', '2')
+                assert ctrl.click.call_args_list == [call(*CLICK_ENTER_SORTIE)] * 2
+            else:
+                with pytest.raises(NavigationError, match='9-2'):
+                    page.enter_sortie('9', '2')
+                ctrl.click.assert_called_once_with(*CLICK_ENTER_SORTIE)
+
     def test_numeric_strings_switch_chapter_and_retry_a_missed_page_turn(
         self, panel_ctx: MagicMock
     ) -> None:

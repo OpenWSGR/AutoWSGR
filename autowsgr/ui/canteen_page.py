@@ -155,6 +155,8 @@ class CanteenPage:
             self._ctrl,
             click_coord=CLICK_BACK,
             checker=BackyardPage.is_current_page,
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source='食堂',
             target='后院',
         )

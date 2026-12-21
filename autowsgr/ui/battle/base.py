@@ -185,6 +185,8 @@ class BaseBattlePreparation:
             self._ctrl,
             click_coord=CLICK_BACK,
             checker=MapPage.is_current_page,
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source=PageName.BATTLE_PREP,
             target=PageName.MAP,
         )

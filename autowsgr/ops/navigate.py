@@ -14,6 +14,11 @@ from autowsgr.ui.main_page import MainPage
 from autowsgr.ui.navigation import find_path
 from autowsgr.ui.page import get_current_page
 from autowsgr.ui.utils import NavigationError
+from autowsgr.ui.utils.navigation import (
+    NavigationClickTimeoutError,
+    check_stop,
+    has_blocking_dialog,
+)
 
 
 if TYPE_CHECKING:
@@ -159,7 +164,17 @@ def _goto_page(ctx: GameContext, target: str, *, dismiss_user_info: bool = True)
             edge.description,
         )
         stack.push(edge.target)
-        edge.action(ctx)
+        try:
+            edge.action(ctx)
+        except NavigationClickTimeoutError:
+            # 同一跳的补点由页面控制器负责。只有确认落到其他页面才重新寻路。
+            check_stop(ctx.stop_event)
+            screen = ctx.ctrl.screenshot()
+            check_stop(ctx.stop_event)
+            actual = stack.resync(screen)
+            if actual is None or actual == current or has_blocking_dialog(screen):
+                raise
+            _log.info('[OPS] 单步导航到达其他页面 {}，从这里重新规划', actual)
         candidates = stack.candidates(target) or None
 
     raise NavigationError(
@@ -169,16 +184,18 @@ def _goto_page(ctx: GameContext, target: str, *, dismiss_user_info: bool = True)
 
 
 def goto_page(ctx: GameContext, target: str, *, dismiss_user_info: bool = True) -> None:
-    """导航到目标页面，失败时自动重试一次。
+    """导航到目标页面。单步点击已复核的失败不再整段重试。
 
     目标为主页面时默认关闭误开的提督信息。需要保留浮层时传入
     ``dismiss_user_info=False``。登录浮层由启动流程另行处理。
 
-    首次失败时先用 ``ui_stack.resync`` 全量识别重建栈 (漂移后的栈
+    其他导航错误首次发生时先用 ``ui_stack.resync`` 全量识别重建栈 (漂移后的栈
     会把真实页面排除在候选外, 直接重试大概率再失败), 再重试导航。
     """
     try:
         _goto_page(ctx, target, dismiss_user_info=dismiss_user_info)
+    except NavigationClickTimeoutError:
+        raise
     except NavigationError as e:
         _log.error('[OPS] 导航失败: {}', e)
         resynced = ctx.ui_stack.resync(ctx.ctrl.screenshot())

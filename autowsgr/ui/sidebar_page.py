@@ -185,6 +185,8 @@ class SidebarPage:
                 self._ctrl,
                 click_coord=CLICK_NAV[target],
                 checker=target_checker[target],
+                retry_if=self.is_current_page,
+                stop_event=self._ctx.stop_event,
                 source=PageName.SIDEBAR,
                 target=target.value,
             )
@@ -278,7 +280,11 @@ class SidebarPage:
         click_and_wait_for_page(
             self._ctrl,
             click_coord=CLICK_CLOSE,
-            checker=MainPage.is_current_page,
+            checker=lambda screen: (
+                not self.is_current_page(screen) and MainPage.is_current_page(screen)
+            ),
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source=PageName.SIDEBAR,
             target=PageName.MAIN,
         )

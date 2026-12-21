@@ -160,6 +160,10 @@ class IntensifyPage:
             self._ctrl,
             click_coord=CLICK_TAB[tab],
             checker=make_tab_checker(TabbedPageType.INTENSIFY, target_idx),
+            retry_if=make_tab_checker(TabbedPageType.INTENSIFY, _TAB_TO_INDEX[current])
+            if current is not None
+            else None,
+            stop_event=self._ctx.stop_event,
             source=f'强化-{current.value if current else "?"}',
             target=f'强化-{tab.value}',
         )
@@ -181,6 +185,8 @@ class IntensifyPage:
             self._ctrl,
             click_coord=CLICK_BACK,
             checker=SidebarPage.is_current_page,
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source=PageName.INTENSIFY,
             target=PageName.SIDEBAR,
         )
