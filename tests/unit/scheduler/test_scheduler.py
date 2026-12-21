@@ -15,6 +15,7 @@ import pytest
 
 from autowsgr.combat import CombatResult
 from autowsgr.context import GameContext
+from autowsgr.infra import EmulatorConnectionError, EmulatorRestartedError
 from autowsgr.scheduler.scheduler import BatchRunnerAdapter, FightTask, TaskScheduler
 from autowsgr.scheduler.triggers import NormalFightPlan, NormalFightTrigger
 from autowsgr.types import ConditionFlag
@@ -70,6 +71,48 @@ class _FakeCtx(GameContext):
     def __init__(self) -> None:
         self.active_fight_tasks = 0
         self.stop_event = threading.Event()
+
+
+@pytest.mark.parametrize(
+    ('name', 'operation', 'error'),
+    [
+        ('远征', 'expedition.collect_expedition', EmulatorRestartedError('重启后操作中断')),
+        ('任务奖励', 'reward.collect_rewards', EmulatorConnectionError('重连失败')),
+        ('浴室修理', 'repair.repair_one_available', RuntimeError('页面识别失败')),
+    ],
+)
+def test_daily_operation_failure_waits_for_next_interval(
+    monkeypatch: pytest.MonkeyPatch, name: str, operation: str, error: Exception
+) -> None:
+    """异常记为失败，下一次定时检查正常返回 False 仍算检查成功。"""
+    from autowsgr.infra.config import DailyAutomationConfig
+    from autowsgr.scheduler import build_daily_plan, triggers
+
+    action = MagicMock(side_effect=[error, False])
+    monkeypatch.setattr(f'autowsgr.ops.{operation}', action)
+    clock = MagicMock()
+    clock.monotonic.return_value = 100.0
+    monkeypatch.setattr(triggers, 'time', clock)
+    cfg = DailyAutomationConfig(auto_battle=False, auto_exercise=False, auto_normal_fight=False)
+    ctx = GameContext(ctrl=MagicMock(), config=MagicMock(daily_automation=cfg))
+    scheduler = TaskScheduler(ctx)
+    build_daily_plan(scheduler, ctx, expedition_interval=60)
+    trigger = next(t for t in scheduler._triggers if t.name == name)
+
+    first = trigger.should_fire(ctx)
+    assert first is not None
+    scheduler._run_task(first, check_expedition=False)
+    assert [r.flag for r in first.results] == [ConditionFlag.ACTION_FAILED]
+    action.assert_called_once()
+    clock.monotonic.return_value += 59
+    assert trigger.should_fire(ctx) is None
+
+    clock.monotonic.return_value += 1
+    second = trigger.should_fire(ctx)
+    assert second is not None
+    scheduler._run_task(second, check_expedition=False)
+    assert [r.flag for r in second.results] == [ConditionFlag.OPERATION_SUCCESS]
+    assert action.call_count == 2
 
 
 # ── 每日主页面浮层检查 ──
