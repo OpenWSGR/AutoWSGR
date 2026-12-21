@@ -74,6 +74,7 @@ class CombatEngine(PhaseHandlersMixin):
         # 节点级临时状态
         self._formation_by_rule: Formation | None = None
         self._tracking: TrackingSession | None = None
+        self._detour_clicked_at: float | None = None
 
     # ═══════════════════════════════════════════════════════════════════════════
     # 公共接口
@@ -181,6 +182,7 @@ class CombatEngine(PhaseHandlersMixin):
         self._node_count = 0
         self._formation_by_rule = None
         self._tracking = None
+        self._detour_clicked_at = None
 
         self._phase = CombatPhase.START_FIGHT
         self._last_action = ''
@@ -195,6 +197,17 @@ class CombatEngine(PhaseHandlersMixin):
                 raise
             # 恢复得到的是仍待操作的当前页。直接等后继会跳过索敌、阵型或结算按钮。
             return self._make_decision(self._phase)
+
+    def _phase_allowed(self, phase: CombatPhase, frame: CapturedFrame) -> bool:
+        """迂回后过早重现的索敌页仍属原遭遇，不能再次执行规则。阵型页可能是迂回失败。"""
+        if (
+            phase is not CombatPhase.SPOT_ENEMY_SUCCESS
+            or self._detour_clicked_at is None
+            or self._tracking is None
+            or self._tracking.tracker is None
+        ):
+            return True
+        return self._tracking.tracker.profile.can_arrive(self._detour_clicked_at, frame.captured_at)
 
     def _update_state(self) -> CombatPhase:
         """等待并识别下一个状态。"""
@@ -218,6 +231,7 @@ class CombatEngine(PhaseHandlersMixin):
         new_phase = self._recognizer.wait_for_phase(
             candidates,
             poll_action=poll_action,
+            phase_allowed=self._phase_allowed,
         )
 
         self._phase = new_phase
@@ -314,6 +328,8 @@ class CombatEngine(PhaseHandlersMixin):
         page_left: bool | None = None,
         timestamp: float | None = None,
     ) -> None:
+        if action == 'detour':
+            self._detour_clicked_at = timestamp if clicked else None
         if self._tracking is not None:
             self._tracking.action(
                 action,
@@ -361,7 +377,7 @@ class CombatEngine(PhaseHandlersMixin):
         if end_phase is not None:
             candidates.append(end_phase)
         for phase in resolve_successors(self._plan.transitions, self._phase, self._last_action):
-            if phase not in candidates:
+            if phase not in candidates and self._phase_allowed(phase, frame):
                 candidates.append(phase)
 
         result = self._recognizer.identify_current(frame.image, candidates)

@@ -6,11 +6,19 @@ import numpy as np
 import pytest
 
 from autowsgr.combat.engine import CombatEngine, run_combat
+from autowsgr.combat.node_fusion.enemy import EnemyObservation
 from autowsgr.combat.node_fusion.integration import TrackingSession
 from autowsgr.combat.plan import CombatMode, CombatPlan
-from autowsgr.combat.recognizer import CombatRecognitionTimeoutError, CombatStopRequestedError
+from autowsgr.combat.recognizer import (
+    CombatRecognitionTimeoutError,
+    CombatRecognizer,
+    CombatStopRequestedError,
+    PhaseSignature,
+)
 from autowsgr.combat.state import CombatPhase
+from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
 from autowsgr.emulator.frame import CapturedFrame
+from autowsgr.ops.normal_fight import get_normal_fight_plan
 from autowsgr.types import ConditionFlag, Formation, ShipDamageState
 
 
@@ -18,6 +26,7 @@ from autowsgr.types import ConditionFlag, Formation, ShipDamageState
 def engine() -> CombatEngine:
     ctx = MagicMock()
     ctx.config.log.node_fusion_replay = False
+    ctx.stop_event.is_set.return_value = False
     return CombatEngine(ctx)
 
 
@@ -26,11 +35,13 @@ def test_reset_discards_previous_sortie(engine: CombatEngine) -> None:
     engine._node_count = 3
     engine._formation_by_rule = Formation.wedge
     engine._tracking = TrackingSession()
+    engine._detour_clicked_at = 1.0
     engine._reset()
     assert engine.current_node == '0'
     assert engine._node_count == 0
     assert engine._formation_by_rule is None
     assert engine._tracking is None
+    assert engine._detour_clicked_at is None
     assert engine._phase is CombatPhase.START_FIGHT
     assert engine._last_action == ''
 
@@ -90,6 +101,108 @@ def test_fight_period_throttles_polling(engine: CombatEngine) -> None:
     with patch('autowsgr.combat.engine.time.sleep') as sleep:
         poll(np.zeros((2, 2, 3), dtype=np.uint8))
     sleep.assert_called_once_with(0.5)
+
+
+def _enemy(codes: str, *, detour: bool | None) -> EnemyObservation:
+    slots = tuple(codes.split())
+    return EnemyObservation(
+        raw_slots=slots,
+        ships=tuple(map(ENEMY_VESSEL_LABELS.get, slots)),
+        formation=2 if detour else None,
+        formation_text='',
+        formation_confidence=None,
+        detour=detour,
+        detour_score=None,
+    )
+
+
+@pytest.mark.parametrize('next_phase', [CombatPhase.SPOT_ENEMY_SUCCESS, CombatPhase.FORMATION])
+def test_9_2_detour_does_not_reapply_rules_to_fading_spot_page(
+    engine: CombatEngine, next_phase: CombatPhase
+) -> None:
+    """#354 的 A 点在点击后 456 ms 再次命中索敌模板，只剩两个轻巡槽位。"""
+    engine._reset()
+    engine._plan = get_normal_fight_plan('9-2ADGHM')
+    engine._recognizer = CombatRecognizer(engine._ctx)
+    engine._start_tracking()
+    first, fading, following = (np.zeros((540, 960, 3), dtype=np.uint8) for _ in range(3))
+    success = next_phase is CombatPhase.SPOT_ENEMY_SUCCESS
+    frames = [
+        CapturedFrame(first, 1, 18.843),
+        CapturedFrame(fading, 2, 20.816),
+        CapturedFrame(following, 3, 21.6 if success else 20.95),
+    ]
+    observations = {
+        id(first): _enemy('BB BB CVL CA CL DD', detour=True),
+        id(fading): _enemy('NO NO CL NO CL NO', detour=None),
+        id(following): _enemy('BB BC BC DD DD DD', detour=True),
+    }
+
+    def matches(screen: np.ndarray, signature: PhaseSignature) -> bool:
+        phase = next_phase if screen is following else CombatPhase.SPOT_ENEMY_SUCCESS
+        return signature is CombatRecognizer.get_signature(phase)
+
+    with (
+        patch.object(engine._device, 'capture_frame', side_effect=frames),
+        patch.object(engine._recognizer, '_match_phase', side_effect=matches),
+        patch('autowsgr.combat.engine.click_speed_up'),
+        patch('autowsgr.combat.engine.dismiss_resource_confirm'),
+        patch(
+            'autowsgr.combat.node_fusion.integration.observe_enemy',
+            side_effect=lambda screen, *_a, **_k: observations[id(screen)],
+        ) as observe,
+        patch.object(
+            engine, '_click_detour_with_timestamp', side_effect=[(True, 20.36), (True, 22.5)]
+        ) as click,
+        # 离页检查短暂未命中模板，随后又读到同一索敌页的残影。
+        patch('autowsgr.combat.handlers.wait_leave_page', return_value=first.copy()),
+    ):
+        assert engine._step() is ConditionFlag.FIGHT_CONTINUE
+        assert engine.current_node == 'A'
+        assert engine._step() is (ConditionFlag.FIGHT_CONTINUE if success else ConditionFlag.SL)
+    assert engine._recognizer.last_match is frames[-1]
+    assert engine.current_node == ('D' if success else 'A')
+    assert observe.call_count == click.call_count == (2 if success else 1)
+    assert [e.node for e in engine.history.events if e.action == '迂回'] == (
+        ['A', 'D'] if success else ['A']
+    )
+
+
+@pytest.mark.parametrize(
+    ('mode', 'clicked', 'elapsed', 'allow_spot'),
+    [
+        (CombatMode.NORMAL, True, 0.949, False),
+        (CombatMode.NORMAL, True, 0.95, True),
+        (CombatMode.NORMAL, False, 0.2, True),
+        (CombatMode.EVENT, True, 0.2, True),
+    ],
+)
+def test_recovery_filters_only_early_spot_frames_after_real_normal_detour(
+    engine: CombatEngine, mode: str, clicked: bool, elapsed: float, allow_spot: bool
+) -> None:
+    engine._plan = (
+        CombatPlan(mode=mode, chapter=9, map_id=2)
+        if mode == CombatMode.NORMAL
+        else CombatPlan(mode=mode, event_name='20260930', chapter='H', map_id=1)
+    )
+    engine._start_tracking()
+    assert engine._tracking is not None
+    assert engine._tracking.tracker is not None
+    engine._phase = CombatPhase.SPOT_ENEMY_SUCCESS
+    engine._last_action = 'detour'
+    engine._tracking_action('detour', clicked=clicked, timestamp=2.0)
+    engine._recognizer = CombatRecognizer(engine._ctx)
+    frame = CapturedFrame(np.zeros((2, 2, 3), dtype=np.uint8), 1, 2.0 + elapsed)
+    with (
+        patch.object(engine._ctx.stop_event, 'wait', return_value=False),
+        patch.object(engine._recognizer, 'capture_frame', return_value=frame),
+        patch.object(engine._recognizer, 'identify_current', return_value=None) as identify,
+    ):
+        assert not engine._try_recovery()
+    candidates = identify.call_args.args[1]
+    assert (CombatPhase.SPOT_ENEMY_SUCCESS in candidates) is allow_spot
+    assert CombatPhase.FORMATION in candidates
+    assert CombatPhase.FIGHT_PERIOD in candidates
 
 
 @pytest.mark.parametrize(

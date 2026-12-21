@@ -40,7 +40,7 @@ fight(plan)
          │   ├─ _update_state()           # 等待+识别下一阶段
          │   │   ├─ resolve_successors()  # 查转移表 → 候选列表
          │   │   ├─ _get_poll_action()    # 构建轮询间动作
-         │   │   └─ recognizer.wait_for_phase(candidates, poll_action)
+         │   │   └─ recognizer.wait_for_phase(candidates, poll_action=..., phase_allowed=...)
          │   │
          │   └─ _make_decision(phase)     # 分发到对应 handler
          │       └─ _handle_*()           # 执行操作 → 返回 ConditionFlag
@@ -291,15 +291,21 @@ class PhaseSignature:
 
 签名注册表 `PHASE_SIGNATURES: dict[CombatPhase, PhaseSignature]` 定义了所有阶段的视觉特征。
 
-### wait_for_phase(candidates, poll_action)
+### wait_for_phase(candidates, *, poll_action=None, phase_allowed=None)
 
-核心轮询方法：
+引擎用 `phase_allowed` 按帧的采集时刻筛选候选阶段，超时恢复也做相同检查。
+常规图点击迂回后，航行时间未达到 `FusionProfile` 的下限时，重现的索敌页仍属于原遭遇。
+此时继续跟踪船位，允许识别迂回失败后的阵型页和战斗页。未点到按钮或活动图没有航行下限时，
+不跳过索敌。轮询期间的阶段筛选不延长超时。
 
 ```
 while not timeout:
-    screen = screenshot()
+    frame = capture_frame()
+    screen = frame.image
     if poll_action: poll_action(screen)    # 加速点击/节点追踪
     for phase in candidates:
+        if phase_allowed and not phase_allowed(phase, frame):
+            continue
         sig = PHASE_SIGNATURES[phase]
         if sig.template_key:
             match = ImageChecker.is_matching(screen, ...)
