@@ -568,6 +568,8 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
 
     def _wait_for_post_combat_page(self, session: DecisiveTrackingSession) -> None:
         """战果可能经过短暂地图后才显示选路或战备，等待控件稳定。"""
+        # 首帧可以识别地图和浮窗，但可能仍是战斗引擎刚点击的战果。
+        entry = None
         previous = None
         stable_map = None
         map_since = 0.0
@@ -583,6 +585,7 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
             if not frame.is_newer_than(previous, allow_static=stable_map is not None):
                 continue
             previous = frame.snapshot()
+            entry = entry or previous
             if self._map.is_stage_clear(frame.image):
                 if session.stage_clear(frame):
                     self._state.phase = DecisivePhase.STAGE_CLEAR
@@ -592,7 +595,10 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
             if phase != DecisivePhase.PREPARE_COMBAT:
                 stable_map = None
             if phase is None:
-                self._map.continue_combat_result(frame.image)
+                if frame.stream_id == entry.stream_id and (
+                    entry.sequence is None or frame.is_newer_than(entry, allow_static=False)
+                ):
+                    self._map.continue_combat_result(frame.image)
                 continue
             if phase == DecisivePhase.PREPARE_COMBAT:
                 if stable_map is None or not self._map.map_icon_is_stable(stable_map, frame):

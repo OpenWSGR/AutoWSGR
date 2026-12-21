@@ -254,10 +254,12 @@ def test_late_overlay_after_result_preempts_map(
     controller._ctx = cast('GameContext', SimpleNamespace(stop_event=threading.Event()))
     controller._state = DecisiveState(chapter=6, stage=1)
     controller._ctrl = MagicMock()
-    controller._ctrl.capture_frame.side_effect = [frame(i) for i in (1, 1, 2, 3)]
+    frames = [frame(i) for i in (0, 1, 1, 2, 3)]
+    controller._ctrl.capture_frame.side_effect = frames
     controller._map = MagicMock()
     controller._map.is_stage_clear.return_value = False
     controller._map.detect_decisive_phase.side_effect = [
+        None,
         None,
         DecisivePhase.PREPARE_COMBAT,
         overlay,
@@ -267,8 +269,47 @@ def test_late_overlay_after_result_preempts_map(
 
     assert controller.state.phase is overlay
     controller._map.continue_combat_result.assert_called_once()
+    assert controller._map.continue_combat_result.call_args.args[0] is frames[1].image
     session.map_ready.assert_called_once()
     assert session.map_ready.call_args.args[0].sequence == 3
+
+
+def test_decisive_handoff_never_replays_a_stalled_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    old = frame(10)
+    ctx = MagicMock()
+    ctx.stop_event.is_set.return_value = False
+    ctx.stop_event.wait.return_value = False
+    ctx.ctrl.capture_frame.side_effect = [old] * 7 + [frame(11)]
+    session = DecisiveTrackingSession(6, 1, known_start=True)
+    session.map_ready(frame(1), 'A')
+    engine = CombatEngine(ctx)
+
+    def result_page() -> CombatPhase:
+        engine._recognizer.last_match = old
+        return CombatPhase.RESULT
+
+    monkeypatch.setattr(engine, '_update_state', result_page)
+    monkeypatch.setattr('autowsgr.combat.handlers.detect_ship_stats', lambda *_: [])
+    result = engine.fight(CombatPlan(mode=CombatMode.DECISIVE), [], tracking_session=session)
+    assert result.flag is ConditionFlag.OPERATION_SUCCESS
+    ctx.ctrl.click.assert_called_once()
+
+    controller = DecisiveController.__new__(DecisiveController)
+    controller._ctx = ctx
+    controller._ctrl = ctx.ctrl
+    controller._state = DecisiveState(chapter=6, stage=1, node=session.current_node)
+    controller._tracking = session
+    controller._battle_encounter_id = session.encounter_id
+    controller._map = MagicMock()
+    controller._map.is_stage_clear.return_value = False
+    controller._map.detect_decisive_phase.side_effect = [None, DecisivePhase.CHOOSE_FLEET]
+    controller._POST_COMBAT_INTERVAL = 0
+    controller._handle_node_result()
+
+    assert controller.state.phase is DecisivePhase.CHOOSE_FLEET
+    controller._map.continue_combat_result.assert_not_called()
+    assert session.tracker is not None
+    assert sum(obs.action == 'encounter_complete' for obs in session.tracker.observations) == 1
 
 
 @pytest.mark.parametrize('real_clear', [False, True])
