@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING
 
-from autowsgr.combat.actions import click_speed_up, dismiss_resource_confirm
 from autowsgr.combat.handlers import PhaseHandlersMixin
 from autowsgr.combat.history import CombatHistory, CombatResult
 from autowsgr.combat.plan import MODE_CATEGORIES, CombatMode, CombatPlan, NodeDecision
+from autowsgr.combat.polling import MovementPoll
 from autowsgr.combat.recognizer import (
     CombatRecognitionTimeoutError,
     CombatRecognizer,
@@ -21,8 +20,6 @@ from autowsgr.types import ConditionFlag, Formation, ShipDamageState
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     import numpy as np
 
     from autowsgr.combat.node_fusion.enemy import EnemyObservation
@@ -226,44 +223,25 @@ class CombatEngine(PhaseHandlersMixin):
             [c.name for c in candidates],
         )
 
-        # 构建轮询间动作（加速点击 + 节点追踪）
-        poll_action = self._get_poll_action(last_phase)
         new_phase = self._recognizer.wait_for_phase(
             candidates,
-            poll_action=poll_action,
+            movement=self._movement_poll(last_phase),
+            match_interval=0.5 if last_phase is CombatPhase.FIGHT_PERIOD else 0.0,
             phase_allowed=self._phase_allowed,
         )
 
         self._phase = new_phase
         return new_phase
 
-    def _get_poll_action(self, last_phase: CombatPhase) -> Callable[[np.ndarray], None] | None:
-        """根据当前状态和模式大类，返回每轮匹配前执行的动作。
-
-        MAP 模式下，地图移动期间执行加速点击、节点追踪、资源弹窗点掉；
-        SINGLE 模式下仅加速点击。
-        """
+    def _movement_poll(self, last_phase: CombatPhase) -> MovementPoll | None:
+        """地图移动观察船位和弹窗，单点战仅在开场加速。"""
+        if last_phase is CombatPhase.FIGHT_PERIOD:
+            return None
         category = MODE_CATEGORIES.get(self._plan.mode)
-        if self._phase is CombatPhase.FIGHT_PERIOD:
-            return lambda _: time.sleep(0.5)
-        if category is ModeCategory.MAP:
-            if self._is_map_routing_phase(last_phase):
-                device = self._device
-
-                def _poll_map(screen: np.ndarray) -> None:
-                    click_speed_up(device)
-                    self._tracking_motion(screen)
-                    dismiss_resource_confirm(device, screen)
-
-                return _poll_map
-
-        elif category is ModeCategory.SINGLE and last_phase is CombatPhase.START_FIGHT:
-
-            def _poll_single(_: np.ndarray) -> None:
-                click_speed_up(self._device)
-
-            return _poll_single
-
+        if category is ModeCategory.MAP and self._is_map_routing_phase(last_phase):
+            return MovementPoll(self._device, track=self._tracking_motion)
+        if category is ModeCategory.SINGLE and last_phase is CombatPhase.START_FIGHT:
+            return MovementPoll(self._device)
         return None
 
     def _start_tracking(self) -> None:

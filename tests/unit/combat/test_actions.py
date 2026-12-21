@@ -141,6 +141,12 @@ class TestClickFunctions:
             click_speed_up(device, battle_mode=False)
         device.click.assert_called_once_with(*Coords.SPEED_UP_NORMAL, delay=False)
 
+    def test_timed_speed_up_does_not_wait_twice(self, device: MagicMock) -> None:
+        with patch('autowsgr.combat.actions.time.sleep') as sleep:
+            click_speed_up(device, wait_before=False)
+        sleep.assert_not_called()
+        device.click.assert_called_once_with(*Coords.SPEED_UP_NORMAL, delay=False)
+
     def test_click_speed_up_battle(self, device: MagicMock) -> None:
         with patch('autowsgr.combat.actions.time.sleep'):
             click_speed_up(device, battle_mode=True)

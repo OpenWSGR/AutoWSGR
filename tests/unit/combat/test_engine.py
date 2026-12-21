@@ -1,5 +1,6 @@
 """战斗循环与单次出征的追踪会话。"""
 
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -73,34 +74,39 @@ def test_poll_routes_only_current_frame(
     engine._tracking = tracking
     frame = CapturedFrame(np.zeros((2, 2, 3), dtype=np.uint8), 7, 1.0)
     engine._recognizer = MagicMock(last_frame=frame)
-    poll = engine._get_poll_action(phase)
+    poll = engine._movement_poll(phase)
     if not accelerate:
         assert poll is None
         return
     assert poll is not None
-    with (
-        patch('autowsgr.combat.engine.click_speed_up') as speed_up,
-        patch('autowsgr.combat.engine.dismiss_resource_confirm') as dismiss,
-    ):
-        poll(frame.image.copy())
+    with patch('autowsgr.combat.polling.find_resource_confirm', return_value=None) as confirm:
+        poll.observe(replace(frame, image=frame.image.copy()), None)
         tracking.motion.assert_not_called()
-        poll(frame.image)
-    assert speed_up.call_count == 2
+        poll.observe(frame, None)
+        poll.unmatched(frame)
     if track:
         tracking.motion.assert_called_once_with(frame, 'A')
-        dismiss.assert_called_with(engine._device, frame.image)
+        confirm.assert_called_once_with(frame.image)
     else:
         tracking.motion.assert_not_called()
-        dismiss.assert_not_called()
+        confirm.assert_not_called()
 
 
 def test_fight_period_throttles_polling(engine: CombatEngine) -> None:
     engine._phase = CombatPhase.FIGHT_PERIOD
-    poll = engine._get_poll_action(engine._phase)
-    assert poll is not None
-    with patch('autowsgr.combat.engine.time.sleep') as sleep:
-        poll(np.zeros((2, 2, 3), dtype=np.uint8))
-    sleep.assert_called_once_with(0.5)
+    engine._recognizer = CombatRecognizer(engine._ctx)
+    frame = CapturedFrame(np.zeros((2, 2, 3), dtype=np.uint8), 7, 1.0)
+    actions = []
+    with (
+        patch.object(engine._ctx.stop_event, 'wait', side_effect=actions.append),
+        patch.object(
+            engine._device, 'capture_frame', side_effect=lambda: actions.append('read') or frame
+        ),
+        patch.object(engine._recognizer, '_match_phase', side_effect=[False, True]),
+    ):
+        assert engine._update_state() is CombatPhase.RESULT
+    assert actions == [0.5, 'read']
+    assert engine._recognizer.last_match is frame
 
 
 def _enemy(codes: str, *, detour: bool | None) -> EnemyObservation:
@@ -145,8 +151,8 @@ def test_9_2_detour_does_not_reapply_rules_to_fading_spot_page(
     with (
         patch.object(engine._device, 'capture_frame', side_effect=frames),
         patch.object(engine._recognizer, '_match_phase', side_effect=matches),
-        patch('autowsgr.combat.engine.click_speed_up'),
-        patch('autowsgr.combat.engine.dismiss_resource_confirm'),
+        patch('autowsgr.combat.polling.click_speed_up'),
+        patch('autowsgr.combat.polling.find_resource_confirm', return_value=None),
         patch(
             'autowsgr.combat.node_fusion.integration.observe_enemy',
             side_effect=lambda screen, *_a, **_k: observations[id(screen)],
