@@ -69,10 +69,9 @@ _AUTO_CAMPAIGN_RETRY_SECONDS = 60.0
 
 
 class _FunctionRunner:
-    """把任意 ``fn(ctx)`` 包成 ``run() -> CombatResult`` 的 runner。
+    """将远征、领奖和浴室修理的检查结果交给调度器。
 
-    远征等非战斗任务没有 CombatResult 语义, 这里统一返回 ``OPERATION_SUCCESS``;
-    异常被吞掉并记录 (远征失败不应中断整日挂机)。
+    正常返回 False 表示本次无事可做。异常只标记本次检查失败，后续仍按原间隔调度。
     """
 
     def __init__(self, fn: Callable[[], object], name: str = '远征') -> None:
@@ -84,6 +83,7 @@ class _FunctionRunner:
             self._fn()
         except Exception as exc:
             _log.opt(exception=True).warning('[daily] {} 执行异常: {}', self._name, exc)
+            return CombatResult(flag=ConditionFlag.ACTION_FAILED)
         return CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
 
 
