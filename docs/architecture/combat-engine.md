@@ -306,9 +306,15 @@ class PhaseSignature:
 此时继续跟踪船位，允许识别迂回失败后的阵型页和战斗页。未点到按钮或活动图没有航行下限时，
 不跳过索敌。轮询期间的阶段筛选不延长超时。
 
+每次调用独立使用单调时钟截止时间。没有轮询动作时先读缓存，未命中再等待
+下一帧，同一视频流的已知序号只匹配一次。新调用和新流重新判断。无序号时
+短暂等待后继续截图。命中时 `last_match` 和 `last_frame` 保留原帧及原始采集时间。
+
 ```
 while not timeout:
-    frame = capture_frame()
+    frame = capture_frame() if poll_action else next_frame(previous, deadline)
+    if frame is None: break
+    previous = frame
     screen = frame.image
     if poll_action: poll_action(screen)    # 加速点击/节点追踪
     for phase in candidates:
