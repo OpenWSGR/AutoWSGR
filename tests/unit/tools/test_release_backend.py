@@ -283,8 +283,13 @@ def test_workflow_separates_build_from_privileged_release() -> None:
     publish_job = config['jobs']['release']
     assert config['permissions'] == {'contents': 'read'}
     assert 'permissions' not in build
-    assert 'secrets.' not in str(build)
-    assert publish_job['permissions'] == {'contents': 'write'}
+    assert 'environment' not in build
+    assert 'secrets.' not in str(config)
+    assert publish_job['if'] == (
+        "github.repository == 'OpenWSGR/AutoWSGR' && github.ref == 'refs/heads/main'"
+    )
+    assert publish_job['environment'] == 'pypi'
+    assert publish_job['permissions'] == {'contents': 'write', 'id-token': 'write'}
     assert publish_job['needs'] == 'build'
     assert 'needs.build.outputs.version' in publish_job['concurrency']['group']
     assert publish_job['concurrency']['cancel-in-progress'] is False
@@ -299,7 +304,7 @@ def test_workflow_separates_build_from_privileged_release() -> None:
     build_commands = [step['run'] for step in build['steps'] if 'run' in step]
     assert 'git merge-base --is-ancestor' in build_commands[0]
     assert 'uv build' in build_commands[1]
-    assert 'uv publish --dry-run' in build_commands[1]
+    assert 'uv publish --dry-run --trusted-publishing never' in build_commands[1]
     assert '--isolated' in build_commands[2]
     assert 'python -I "$RELEASE_SCRIPT" prepare' in build_commands[2]
     checkout = publish_job['steps'][0]['with']
@@ -310,7 +315,7 @@ def test_workflow_separates_build_from_privileged_release() -> None:
     assert finish['run'].endswith('python -I "$RELEASE_SCRIPT" finalize')
     assert check['env'] == finish['env'] == {'GH_TOKEN': '${{ github.token }}'}
     assert upload['if'] == "steps.check.outputs.upload == 'true'"
-    assert set(upload['env']) == {'UV_PUBLISH_TOKEN'}
-    assert 'secrets.PYPI_API_TOKEN' in upload['env']['UV_PUBLISH_TOKEN']
-    assert 'uv publish --no-config --trusted-publishing never' in upload['run']
+    assert 'UV_PUBLISH_TOKEN' not in str(config)
+    assert not upload.get('continue-on-error')
+    assert 'uv publish --no-config --trusted-publishing always' in upload['run']
     assert '--check-url https://pypi.org/simple "$RUNNER_TEMP"/release/dist/*' in upload['run']
