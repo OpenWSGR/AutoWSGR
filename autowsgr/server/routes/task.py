@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException
 from pydantic import Discriminator
 
+from autowsgr.emulator import ScrcpyController
 from autowsgr.infra.logger import get_logger
 from autowsgr.server.device_lease import DeviceOperationBusyError
 from autowsgr.server.main import get_context, lifecycle_lock
@@ -52,6 +53,9 @@ async def task_start(request: TaskRequestUnion) -> ApiResponse:
             raise HTTPException(status_code=503, detail=str(e)) from e
 
         ctx.stop_event = task_manager.stop_event
+        ctrl = getattr(ctx, 'ctrl', None)
+        if isinstance(ctrl, ScrcpyController) and ctrl.stop_requested is not None:
+            ctrl.stop_requested = task_manager.device_stop_requested
 
         try:
             if isinstance(request, NormalFightRequest):

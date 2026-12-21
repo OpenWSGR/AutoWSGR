@@ -140,6 +140,24 @@ ScrcpyController(serial, config)
 - `scroll()` 的两个轴仍限制在 `[-1, 1]`。5.1 服务端使用 `[-16, 16]` 的量程，
   发送前先除以 16 再编码为有符号定点数，确保库存扫描等操作的滚动幅度不变。
 
+### 运行中自动重启指定实例
+
+`emulator.auto_restart` 默认关闭。启用时必须明确填写厂商和序列号，使用本机 Windows ADB。
+首次成功解码后，[EmulatorRestart](../../autowsgr/emulator/restart.py) 记录 Android 启动标识、
+厂商实例编号和虚拟机 PID。无法验证时连接报错，初连失败不会重启模拟器。
+
+1. 截图或输入时发现断流、控制写入失败，或超过 `screenshot_timeout`（默认 10 秒）未收到新帧，
+   再探测 Android。静止画面且 ADB 正常时继续使用当前帧。单纯断流沿用 scrcpy 重连逻辑。
+2. 连续三次探测无响应后检查宿主 ADB 服务、停止信号和实例身份。仅当目标仍是原进程时，
+   通过[雷电](https://help.ldmnq.com/docs/LDPlayer-ming-ling-hang-kai-fa-zhe-shi-yong-shuo-ming)
+   `reboot --index N` 或 [MuMu](https://mumu.163.com/help/20240726/35047_1170006.html)
+   `control -v N restart` 请求重启。每次连接最多尝试一次。
+3. 轮询原序列号，等待新的 `boot_id` 和 `sys.boot_completed=1`，启动等待期限为 120 秒。
+   复核实例编号后重新绑定 ADB 和 scrcpy。此路径不重启共享 ADB 服务，不重新选择设备。
+4. 收到新首帧后，原请求抛出 `EmulatorRestartedError`（继承 `EmulatorConnectionError`）。
+   控制器可接受新请求，旧操作不会自动重放。设备层不启动游戏、不推断任务进度。
+   由调用流程决定退出、核对游戏状态或重试。重启或重连失败时抛出连接错误。
+
 ---
 
 ## 设备检测
@@ -223,6 +241,6 @@ create_emulator_manager(emulator_type, os_type) -> EmulatorProcessManager
 ## 开发注意事项
 
 1. **截图性能**: scrcpy 视频流解码有一定延迟，`screenshot()` 返回的是最近一帧。测量方式见[模拟器性能诊断](../../.agents/skills/emulator-debug/references/performance.md)。
-2. **连接稳定性**: 模拟器重启后 ADB 连接可能断开，需重新 `connect()`
+2. **连接稳定性**: 手动重启模拟器或自动重启失败后，断开旧连接并重新 `connect()`。
 3. **坐标转换**: 所有上层代码使用归一化坐标 (0-1)，`ScrcpyController` 内部按实际分辨率转换为像素坐标
 4. **二进制资源**: `scrcpy-server.jar` 打包在 `data/bin/` 中，`pip install` 时随包分发

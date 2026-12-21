@@ -179,6 +179,14 @@ class TaskManager:
         """任务执行使用的协作式停止信号。"""
         return self._stop_event
 
+    def device_stop_requested(self) -> bool:
+        """任务释放设备后，保留的停止信号不能影响下一次单独操作。"""
+        if not self._stop_event.is_set():
+            return False
+        with self._lock:
+            task = self._current_task
+            return task is not None and self._device_lease.owner == f'task:{task.task_id}'
+
     def set_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         """设置事件循环引用，用于从线程中调用 async 函数。"""
         self._loop = loop

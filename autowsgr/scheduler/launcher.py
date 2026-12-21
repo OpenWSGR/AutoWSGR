@@ -201,6 +201,12 @@ class Launcher:
             config=self.config,
             ocr=self._ocr,
         )
+        if ctx.config.emulator.auto_restart and isinstance(ctx.ctrl, ScrcpyController):
+            # 脚本使用上下文的当前停止信号。API 任务另按设备占用时间限定信号作用域。
+            def stop_requested() -> bool:
+                return ctx.stop_event.is_set()
+
+            ctx.ctrl.stop_requested = stop_requested
         _log.info('[Launcher] GameContext 已构建')
         return ctx
 

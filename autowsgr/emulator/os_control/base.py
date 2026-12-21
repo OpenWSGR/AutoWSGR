@@ -4,8 +4,26 @@ from __future__ import annotations
 
 import time
 from abc import ABC, abstractmethod
+from pathlib import Path
 
-from autowsgr.infra import EmulatorConfig, EmulatorError
+from autowsgr.infra import EmulatorConfig, EmulatorError, EmulatorNotFoundError
+from autowsgr.infra.local_path import resolve_local_path
+
+
+def local_restart_tool(value: str) -> str:
+    """只运行本机安装目录内指定名称的工具，不跟随指向其他程序的链接。"""
+    path = Path(value)
+    if not path.is_absolute():
+        raise EmulatorError('自动重启需要模拟器绝对路径')
+    try:
+        tool = resolve_local_path(value)
+        if tool != resolve_local_path(path.parent) / path.name:
+            raise EmulatorError('模拟器管理工具指向其他位置')
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise EmulatorError('自动重启需要本机安装的模拟器管理工具') from exc
+    if not tool.is_file():
+        raise EmulatorNotFoundError(f'找不到模拟器管理工具 {path.name}')
+    return str(tool)
 
 
 class EmulatorProcessManager(ABC):

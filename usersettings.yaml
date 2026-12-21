@@ -17,6 +17,7 @@ emulator:
   serial: null                     # ADB serial 地址; null = 自动检测
   display_id: null                 # Android 逻辑显示屏编号，null 按游戏包名自动选择，0 固定主屏
   process_name: null               # 模拟器进程名; null = 自动推断
+  auto_restart: false              # Windows 雷电或 MuMu 无响应时重启指定实例，需明确填写 type 和 serial
 
 # ═══════════════════════════════════════════
 # 游戏账号

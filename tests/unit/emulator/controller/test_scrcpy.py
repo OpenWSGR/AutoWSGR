@@ -129,8 +129,8 @@ class TestScrcpyControllerControlFlow:
         ctrl._inject_touch = MagicMock()
         ctrl.click(0.5, 0.5, delay=False)
         assert ctrl._inject_touch.call_args_list == [
-            call(0, 0.5, 0.5, pressure=1.0, display_id=0),  # ACTION_DOWN
-            call(1, 0.5, 0.5, pressure=0.0, display_id=0),  # ACTION_UP
+            call(0, 0.5, 0.5, pressure=1.0, target=(None, 0)),  # ACTION_DOWN
+            call(1, 0.5, 0.5, pressure=0.0, target=(None, 0)),  # ACTION_UP
         ]
 
     def test_swipe_down_moves_up(self, ctrl: ScrcpyController):
@@ -168,8 +168,8 @@ class TestScrcpyControllerControlFlow:
         ctrl._inject_keycode = MagicMock()
         ctrl.key_event(4, delay=False)  # KEYCODE_BACK
         assert ctrl._inject_keycode.call_args_list == [
-            call(4, action=0, display_id=0),  # ACTION_DOWN
-            call(4, action=1, display_id=0),  # ACTION_UP
+            call(4, action=0, target=(None, 0)),  # ACTION_DOWN
+            call(4, action=1, target=(None, 0)),  # ACTION_UP
         ]
 
     def test_text_ascii_uses_inject_text(self, ctrl: ScrcpyController):

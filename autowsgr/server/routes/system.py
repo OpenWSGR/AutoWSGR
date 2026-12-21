@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from autowsgr.infra.local_path import resolve_local_path
 from autowsgr.infra.logger import get_logger
 from autowsgr.server import main as _main
 from autowsgr.server.device_lease import (
@@ -31,6 +35,27 @@ class SystemStartRequest(BaseModel):
     config_path: str | None = None
 
 
+def _server_config_path(value: str) -> str:
+    """HTTP 请求只能选择服务端信任的配置。GUI 的用户目录与后端工作目录不同。"""
+    path = resolve_local_path(value)
+    if path.suffix.lower() not in ('.yaml', '.yml'):
+        raise ValueError('服务配置需要 YAML 文件')
+    cwd = Path.cwd().resolve()
+    if path.is_relative_to(cwd):
+        return str(path if Path(value).is_absolute() else path.relative_to(cwd))
+    extra = os.environ.get('AUTOWSGR_CONFIG_DIR')
+    if extra and path.is_relative_to(resolve_local_path(extra)):
+        return str(path)
+    if sys.platform == 'darwin':
+        data = Path.home() / 'Library' / 'Application Support'
+    else:
+        data = Path(os.environ.get('APPDATA') or Path.home() / '.config')
+    # Electron 开发版和打包版的目录名可能不同。只放行 GUI 自己保存的配置文件。
+    if any(path == data / name / 'usersettings.yaml' for name in ('wsgrgui', 'AutoWSGR-GUI')):
+        return str(path)
+    raise ValueError('配置文件不在服务工作目录或允许的配置目录内')
+
+
 @router.post('/start', response_model=ApiResponse)
 @exclusive_device_operation('api:system-start')
 async def system_start(request: SystemStartRequest) -> ApiResponse:
@@ -42,7 +67,7 @@ async def system_start(request: SystemStartRequest) -> ApiResponse:
         try:
             from autowsgr.scheduler import launch
 
-            config_path = request.config_path or 'usersettings.yaml'
+            config_path = _server_config_path(request.config_path or 'usersettings.yaml')
             _log.info('[System] 正在启动, 配置: {}', config_path)
             _main._ctx = await asyncio.to_thread(launch, config_path=config_path)
             _log.info('[System] 启动成功')
