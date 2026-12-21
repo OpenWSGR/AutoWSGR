@@ -62,31 +62,26 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
         self,
         fallback_score: int | None,
         attempts: int = 3,
-    ) -> tuple[np.ndarray, int, dict[str, FleetSelection]]:
-        """仅在购买界面内重试 OCR；若界面已关闭则不再尝试回到该界面。"""
-        screen = self._map.wait_for_fleet_overlay_stable()
-        last_score = fallback_score or 0
-        last_selections: dict[str, FleetSelection] = {}
-
+    ) -> tuple[np.ndarray, int, dict[str, FleetSelection]] | None:
+        """仅在确认的战备页重试。返回 None 表示已转到地图或选路阶段。"""
+        score = fallback_score or 0
         for attempt in range(1, attempts + 1):
+            phase, screen = self._map.wait_for_fleet_page(timeout=8.0 if attempt == 1 else 3.0)
+            if phase is not DecisivePhase.CHOOSE_FLEET:
+                _log.info('[决战] 战备舰队已关闭，继续 {}', phase.name)
+                self._fallback_leaves = 0
+                self._state.phase = phase
+                return None
             score, selections = self._map.recognize_fleet_options(
                 screen,
-                fallback_score=last_score,
+                fallback_score=score,
             )
-            last_score = score
-            last_selections = selections
-            if selections:
-                return screen, last_score, selections
-            if not self._map.is_fleet_overlay_open():
-                raise RuntimeError('战备舰队界面已关闭，无法继续在该界面重试 OCR')
-            if attempt < attempts:
-                _log.warning(
-                    '[决战] 战备舰队 OCR 无结果，第 {} 次重试',
-                    attempt,
-                )
-                screen = self._map.wait_for_fleet_overlay_stable(timeout=3.0)
+            self._state.score = score
+            if selections or attempt == attempts:
+                return screen, score, selections
+            _log.warning('[决战] 未读到可购买的战备选项，第 {} 次重试', attempt)
 
-        return screen, last_score, last_selections
+        raise ValueError('战备舰队 OCR 尝试次数必须为正数')
 
     # ── 进入与等待 ────────────────────────────────────────────────────────
 
@@ -213,14 +208,14 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
     def _handle_choose_fleet(self) -> None:
         """战备舰队获取：OCR 识别选项 → 购买决策 → 关闭弹窗。"""
         self._has_chosen_fleet = True
+        self._inventory_refresh_required = True
 
         _log.info('[决战] 战备舰队获取')
-        screen, score, selections = self._recognize_fleet_options_with_retry(
-            fallback_score=self._state.score,
-        )
-        self._state.score = score
+        offers = self._recognize_fleet_options_with_retry(fallback_score=self._state.score)
+        if offers is None:
+            return
+        screen, _, selections = offers
 
-        self._inventory_refresh_required = True
         attempted: set[str] = set()
         if selections:
             first_node = self._state.is_begin()
@@ -235,10 +230,10 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
             if not to_buy:
                 check_stop(self._ctx.stop_event)
                 self._map.refresh_fleet()
-                screen, score, selections = self._recognize_fleet_options_with_retry(
-                    fallback_score=self._state.score,
-                )
-                self._state.score = score
+                offers = self._recognize_fleet_options_with_retry(fallback_score=self._state.score)
+                if offers is None:
+                    return
+                _, _, selections = offers
                 to_buy = self._logic.choose_ships(
                     selections,
                     first_node=first_node,
@@ -264,8 +259,10 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
             return
 
         # 重新读取卡面和余额，避免按旧截图购买已经消费的卡或超支。
-        _, score, remaining = self._recognize_fleet_options_with_retry(fallback_score=0)
-        self._state.score = score
+        offers = self._recognize_fleet_options_with_retry(fallback_score=0)
+        if offers is None:
+            return
+        _, score, remaining = offers
         affordable = [
             offer
             for name, offer in remaining.items()

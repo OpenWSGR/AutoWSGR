@@ -57,6 +57,7 @@ def _stub_pages(
         DecisivePhase.PREPARE_COMBAT,
     ]
     offer = FleetSelection('肌肉记忆', 3, (0.8, 0.5))
+    map_page.wait_for_fleet_page.return_value = (DecisivePhase.CHOOSE_FLEET, screen)
     map_page.recognize_fleet_options.return_value = (3, {offer.name: offer})
     map_page.buy_fleet_option.side_effect = record('购买肌肉记忆')
     map_page.close_fleet_overlay.side_effect = record('关闭战备', True)
