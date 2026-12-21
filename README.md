@@ -25,6 +25,8 @@
 
 [选模拟器或使用 Windows 图形界面](docs/usage/usage_quickstart.md) · [更多任务示例](docs/usage/tasks.md) · [查看 Agent 会做什么](docs/usage/README.md)
 
+[各版本更新日志](changelog/) · [全部历史发布](https://github.com/OpenWSGR/AutoWSGR/releases)
+
 ## 参与开发
 
 欢迎有一定 Python 基础的同学加入开发，共同完善这个项目。

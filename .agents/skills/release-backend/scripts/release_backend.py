@@ -22,6 +22,22 @@ def run(*args: str, cwd: Path | None = None) -> str:
     ).stdout.strip()
 
 
+def source_version(source: Path) -> str:
+    init = (source / 'autowsgr/__init__.py').read_text(encoding='utf-8')
+    match = re.search(r"""^__version__\s*=\s*['"]([^'"]+)['"]""", init, re.MULTILINE)
+    if not match:
+        raise ValueError('Missing __version__ in autowsgr/__init__.py')
+    return match[1]
+
+
+def release_notes(source: Path, version: str) -> str:
+    path = source / 'changelog' / f'v{version}.md'
+    text = path.read_text(encoding='utf-8')
+    if not text.strip():
+        raise ValueError(f'Empty release notes: {path}')
+    return text
+
+
 @dataclass(frozen=True)
 class Release:
     version: str
@@ -42,14 +58,21 @@ class Release:
     def wheel(self) -> str:
         return f'autowsgr-{self.version}-py3-none-any.whl'
 
-    def hashes(self) -> dict[str, str]:
+    @property
+    def notes(self) -> Path:
+        return self.dist.parent / f'{self.tag}.md'
+
+    def artifact_hashes(self) -> dict[str, str]:
         expected = {self.wheel, f'autowsgr-{self.version}.tar.gz'}
-        if {path.name for path in self.dist.iterdir()} != expected:
+        files = sorted(self.dist.iterdir())
+        if {path.name for path in files} != expected:
             raise RuntimeError(f'Expected exactly {sorted(expected)} in {self.dist}')
+        if self.notes.is_file():
+            files.append(self.notes)
         hashes = {}
-        for name in sorted(expected):
-            with (self.dist / name).open('rb') as file:
-                hashes[name] = hashlib.file_digest(file, 'sha256').hexdigest()
+        for path in files:
+            with path.open('rb') as file:
+                hashes[path.name] = hashlib.file_digest(file, 'sha256').hexdigest()
         return hashes
 
     def check_tag(self) -> bool:
@@ -157,6 +180,9 @@ class Release:
         if not self.check_tag():
             raise RuntimeError(f'Cannot verify remote tag {self.tag}')
         if not released:
+            notes = (
+                ('--notes-file', str(self.notes)) if self.notes.is_file() else ('--generate-notes',)
+            )
             url = run(
                 'gh',
                 'release',
@@ -167,7 +193,7 @@ class Release:
                 self.sha,
                 '--title',
                 f'AutoWSGR {self.version}',
-                '--generate-notes',
+                *notes,
             )
             print(url)
             if not self.check_release():
@@ -176,20 +202,21 @@ class Release:
 
 
 def build(source: Path, dist: Path, sha: str) -> None:
-    init = (source / 'autowsgr/__init__.py').read_text(encoding='utf-8')
-    match = re.search(r"""^__version__\s*=\s*['"]([^'"]+)['"]""", init, re.MULTILINE)
-    if not match:
-        raise ValueError('Missing __version__ in autowsgr/__init__.py')
-    release = Release(match[1], sha, dist)
+    release = Release(source_version(source), sha, dist)
+    # 仅手动补发尚未引入更新日志的历史提交时沿用 GitHub 自动生成的说明。
+    if sha == os.environ['GITHUB_SHA'] or (source / 'changelog').exists():
+        notes = release_notes(source, release.version)
+        release.notes.parent.mkdir(exist_ok=True)
+        release.notes.write_text(notes, encoding='utf-8', newline='\n')
     run('uv', 'build', '--no-create-gitignore', '--out-dir', str(dist), cwd=source)
-    hashes = release.hashes()
+    hashes = release.artifact_hashes()
     run(
         'uv',
         'publish',
         '--dry-run',
         '--trusted-publishing',
         'never',
-        *(str(dist / name) for name in hashes),
+        *(str(path) for path in sorted(dist.iterdir())),
     )
     # -I 防止工作区源码遮蔽安装后的包。
     run(
@@ -215,16 +242,22 @@ def build(source: Path, dist: Path, sha: str) -> None:
 
 
 def main(stage: str) -> None:
+    if stage == 'notes':
+        source = Path.cwd()
+        print(release_notes(source, source_version(source)), end='')
+        return
     temp = Path(os.environ['RUNNER_TEMP'])
-    dist = temp / 'dist'
+    dist = temp / 'release' / 'dist'
     sha = os.environ['TARGET_SHA']
     if stage == 'build':
         build(temp / 'source', dist, sha)
         return
     release = Release(os.environ['VERSION'], sha, dist)
-    hashes = release.hashes()
+    hashes = release.artifact_hashes()
     if hashes != json.loads(os.environ['HASHES']):
-        raise RuntimeError('Downloaded distributions differ from the verified build')
+        raise RuntimeError('Downloaded artifacts differ from the verified build')
+    # 发布说明随包一起校验，但只有 dist 下的两个发行文件能进入 PyPI。
+    hashes.pop(release.notes.name, None)
     if stage == 'check':
         release.check_tag()
         release.check_release()

@@ -11,7 +11,7 @@
 | 连接或首帧失败、多开连错实例、模拟器测速 | [连接与性能](.agents/skills/emulator-debug/SKILL.md) |
 | 截图、OCR、像素标注、舰种与舰名数据、融合回放、决战采样 | [视觉诊断](.agents/skills/autowsgr-vision/SKILL.md) |
 | 分析公开 Issue、附件和日志 | [问题分析](.agents/skills/generic-issue-log-analysis/SKILL.md) |
-| 发布 Python 后端、核验或恢复 PyPI 与 GitHub Release | [后端发布](.agents/skills/release-backend/SKILL.md) |
+| “发个版”、发布 AutoWSGR Python 后端、编写更新日志、准备 Release PR、核验或恢复发布 | [后端发布](.agents/skills/release-backend/SKILL.md) |
 
 只改配置或分析现成材料时不连设备。区分查看画面与操作游戏，区分本机升级与公开发布。交付时说明实际执行范围、结果与尚未验证的部分。不要在仓库或回复中写入账号凭据。
 
