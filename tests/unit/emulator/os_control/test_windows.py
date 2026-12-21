@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 
 from autowsgr.emulator import WindowsEmulatorManager
-from autowsgr.emulator.os_control.windows import WindowsInstance
+from autowsgr.emulator.os_control.base import RunningInstance
 from autowsgr.infra import EmulatorConfig, EmulatorError, EmulatorNotFoundError
 from autowsgr.types import EmulatorType
 
@@ -531,9 +531,19 @@ class TestInstanceRestart:
             )
         )
         rows = f'0,雷电,1,2,1,300,301{extra}\n1,雷电1,3,4,1,400,401{extra}'
-        with patch.object(manager, '_run_cmd', return_value=rows) as run:
+        with (
+            patch.object(manager, '_run_cmd', return_value=rows) as run,
+            patch('psutil.Process') as process,
+        ):
+            proc = process.return_value
+            proc.create_time.return_value = 100.0
+            conn = MagicMock(status='LISTEN')
+            conn.laddr.ip = '127.0.0.1'
+            conn.laddr.port = 5557
+            proc.net_connections.return_value = [conn]
             instance = manager.running_instance()
-            assert instance == WindowsInstance(1, 401)
+            assert instance == RunningInstance(1, 401, 100.0)
+            process.assert_called_once_with(401)
             manager.request_restart(instance, lambda: False)
         query = call([str(console), 'list2'])
         assert run.call_args_list == [query, query, call([str(console), 'reboot', '--index', '1'])]
@@ -565,7 +575,7 @@ class TestInstanceRestart:
         rows = json.dumps({'1': _mumu_info(1, 16384), '7': _mumu_info(7, 16416)})
         with patch.object(manager, '_run_cmd', return_value=rows) as run:
             instance = manager.running_instance()
-            assert instance == WindowsInstance(7, 707)
+            assert instance == RunningInstance(7, 707)
             manager.request_restart(instance, lambda: False)
         query = call([str(console), 'info', '-v', 'all'])
         assert run.call_args_list == [
@@ -596,7 +606,7 @@ class TestInstanceRestart:
             patch.object(manager, '_run_cmd', return_value=rows) as run,
             pytest.raises(EmulatorError),
         ):
-            manager.request_restart(WindowsInstance(1, 701), lambda: False)
+            manager.request_restart(RunningInstance(1, 701), lambda: False)
         run.assert_called_once_with([str(console), 'info', '-v', 'all'])
 
     @pytest.mark.parametrize(
@@ -607,6 +617,7 @@ class TestInstanceRestart:
             ('1,LD,1,2,0,3,42', False),
             ('1,LD,1,2,1,3,42\n1,LD,1,2,1,3,42', False),
             ('1,LD,1,2,1,3,42', True),
+            ('1,LD,1,2,1,3,42', False),
         ],
     )
     def test_ldplayer_rechecks_identity_and_cancel(
@@ -619,9 +630,16 @@ class TestInstanceRestart:
         )
         with (
             patch.object(manager, '_run_cmd', return_value=rows) as run,
+            patch('psutil.Process') as process,
             pytest.raises(EmulatorError),
         ):
-            manager.request_restart(WindowsInstance(1, 42), lambda: cancelled)
+            proc = process.return_value
+            proc.create_time.return_value = 100.0
+            conn = MagicMock(status='LISTEN')
+            conn.laddr.ip = '127.0.0.1'
+            conn.laddr.port = 5555 if rows == '1,LD,1,2,1,3,42' and not cancelled else 5557
+            proc.net_connections.return_value = [conn]
+            manager.request_restart(RunningInstance(1, 42, 100.0), lambda: cancelled)
         run.assert_called_once_with([str(console), 'list2'])
 
     @pytest.mark.parametrize(

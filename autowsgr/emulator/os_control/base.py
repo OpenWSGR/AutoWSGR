@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
 
 from autowsgr.infra import EmulatorConfig, EmulatorError, EmulatorNotFoundError
@@ -24,6 +25,15 @@ def local_restart_tool(value: str) -> str:
     if not tool.is_file():
         raise EmulatorNotFoundError(f'找不到模拟器管理工具 {path.name}')
     return str(tool)
+
+
+@dataclass(frozen=True, slots=True)
+class RunningInstance:
+    """同一编号的实例重开后，进程标识也必须重新核实。"""
+
+    index: int | str
+    pid: int
+    created_at: float | None = None
 
 
 class EmulatorProcessManager(ABC):

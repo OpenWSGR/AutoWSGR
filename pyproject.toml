@@ -30,6 +30,7 @@ dependencies = [
     "loguru",
     "maafw>=6,<6.1",
     "adbutils>=2.0,<3.0",
+    "psutil>=6.0",
     "autowsgr_native==0.4.0",
     "av>=12.0",
     # RuleSpec uses a Python 3.12 type alias (pydantic/pydantic#10713).

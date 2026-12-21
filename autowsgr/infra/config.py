@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import os
 import random
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -78,7 +79,7 @@ class EmulatorConfig(BaseModel):
     process_name: str | None = None
     """模拟器进程名。None = 自动推断"""
     auto_restart: bool = Field(default=False, strict=True)
-    """运行中确认设备失去响应时，允许重启指定的 Windows 雷电或 MuMu 实例。"""
+    """运行中确认设备失去响应时，允许重启明确指定且已核实的本机模拟器实例。"""
 
     @model_validator(mode='after')
     def _check_restart_target(self) -> EmulatorConfig:
@@ -86,9 +87,33 @@ class EmulatorConfig(BaseModel):
         if self.auto_restart:
             if 'type' not in self.model_fields_set or not self.serial:
                 raise ValueError('开启自动重启需要显式指定 emulator.type 和 emulator.serial')
-            if self.type not in (EmulatorType.leidian, EmulatorType.mumu):
-                raise ValueError('自动重启仅支持 Windows 雷电和 MuMu')
+            if self.type == EmulatorType.others:
+                if self.avd_port is None:
+                    raise ValueError('其他类型仅支持本机 Android Emulator 自动重启')
+            elif self.type in (EmulatorType.bluestacks, EmulatorType.mumu):
+                if self.local_adb_port is None:
+                    raise ValueError('MuMu 和蓝叠自动重启需要本机 ADB 地址')
+            elif self.type != EmulatorType.leidian:
+                raise ValueError('自动重启仅支持本机模拟器')
         return self
+
+    @property
+    def local_adb_port(self) -> int | None:
+        """解析显式指定的本机 ADB 地址，不推断默认端口。"""
+        match = re.fullmatch(r'127\.0\.0\.1:([1-9][0-9]{0,4})', self.serial or '')
+        if match and int(match[1]) <= 65535:
+            return int(match[1])
+        return None
+
+    @property
+    def avd_port(self) -> int | None:
+        """Android Emulator 使用偶数控制台端口，后一个端口留给 ADB。"""
+        match = re.fullmatch(r'emulator-([1-9][0-9]{3,4})', self.serial or '')
+        if match:
+            port = int(match[1])
+            if 5554 <= port <= 5682 and port % 2 == 0:
+                return port
+        return None
 
 
 class AccountConfig(BaseModel):

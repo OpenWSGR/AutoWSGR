@@ -27,9 +27,17 @@ emulator:
   auto_restart: true
 ```
 
-- 支持 Windows 本机的雷电和 MuMu。雷电使用标准序列号或本机 ADB 端口，示例对应实例 1。
-  MuMu 填 `type: MuMu` 和实际地址，如 `127.0.0.1:16416`，用 `info -v all` 核对端口、实例编号和进程。
-  自动检测路径失败时，填写与厂商管理工具同目录的模拟器程序绝对路径 `path`。
+| 平台与类型 | `serial` 示例 | 核对条件 |
+| --- | --- | --- |
+| Windows 雷电，`type: 雷电` | `emulator-5556` 或 `127.0.0.1:5557` | 标准端口对应实例 1，用 `ldconsole.exe list2` 核对编号，虚拟机进程须监听对应的 ADB 端口 |
+| Windows MuMu，`type: MuMu` | `127.0.0.1:16416` | 用 `MuMuManager.exe info -v all` 或 `mumu-cli.exe info -v all` 确认实际端口、编号和进程 |
+| macOS MuMu，`type: MuMu` | `127.0.0.1:16384` | 用应用包内的 `Contents/MacOS/mumutool info all` 核对 `adb_port`、`index`、`pid` 和运行状态 |
+| Windows 或 macOS 的 Google AVD，`type: 其他` | `emulator-5578` | 确认本机 QEMU 持有控制台端口，`adb -s emulator-5578 emu avd name` 返回目标实例名和 `OK` |
+| Windows 蓝叠 5 或 macOS 蓝叠 Air，`type: 蓝叠` | `127.0.0.1:5555` | 播放器进程必须带唯一的 `--instance` 名称，且自己监听指定 ADB 端口 |
+
+- 仅使用本机 ADB 服务。自动检测路径失败时，Windows 的 `path` 填与管理工具同目录的程序绝对路径，蓝叠填 `HD-Player.exe` 的绝对路径。Mac 填包含工具的 `.app` 绝对路径。AVD 无需填写路径。
+- 蓝叠会结束指定播放器进程再按原实例名启动，未保存的内容可能丢失。端口由辅助进程代理、权限不足、实例不明确时，保持关闭。禁止按进程名批量结束。
+- 云手机、真机、远程 ADB 和 WSL 不支持自动重启。多开时请按[平台说明](../../autowsgr-setup/references/platforms.md)核实厂商和序列号，避免将同名端口当作设备身份。重启前后须保持序列号不变。
 - 默认 `auto_restart: false`。启用后首次连接必须成功。运行中断流或长时间没有新帧才会探测，
   静止画面、游戏卡住但 Android 正常响应、初连失败都不会单独触发重启。
 - 每次连接最多请求一次重启。看到 `EmulatorRestartedError` 表示新系统和视频流已就绪，原操作已中断。

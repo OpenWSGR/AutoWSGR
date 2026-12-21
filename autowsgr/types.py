@@ -130,11 +130,14 @@ class EmulatorType(StrEnum):
                             path, _ = winreg.QueryValueEx(sub, 'InstallDir')
                             return os.path.join(path, 'dnplayer.exe')
                 case EmulatorType.bluestacks:
-                    with winreg.OpenKey(
-                        winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\BlueStacks_nxt_cn'
-                    ) as key:
-                        path, _ = winreg.QueryValueEx(key, 'InstallDir')
-                        return os.path.join(path, 'HD-Player.exe')
+                    for name in (r'SOFTWARE\BlueStacks_nxt_cn', r'SOFTWARE\BlueStacks_nxt'):
+                        try:
+                            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, name) as key:
+                                path, _ = winreg.QueryValueEx(key, 'InstallDir')
+                                return os.path.join(path, 'HD-Player.exe')
+                        except FileNotFoundError:
+                            continue
+                    raise FileNotFoundError
                 case EmulatorType.mumu:
                     try:
                         with winreg.OpenKey(
