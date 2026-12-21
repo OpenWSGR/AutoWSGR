@@ -24,7 +24,7 @@ uv run --extra dev --frozen pre-commit run --all-files
 uv run --extra dev --frozen pytest -q
 git diff --check
 git diff --cached --check
-uv build
+uv build --no-sources
 ```
 
 4. 创建或更新单提交的 `chore(release): 发布 vX.Y.Z` PR。说明上一个标签、本次基线提交、版本选择依据、日志预览和检查结果。未授权正式发布时交付草稿链接，不合并、不创建标签。

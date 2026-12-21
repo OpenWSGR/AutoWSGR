@@ -6,14 +6,14 @@
 
 ## 查中断位置
 
-用原 Actions 运行、目标提交和构建产物定位。[工作流](../../../../.github/workflows/release.yml)调用[发布工具](../scripts/release_backend.py)。本地 `notes` 只预览当前源码对应的正文。其余阶段依赖工作流环境，`publish` 和 `finalize` 都可能产生外部写入。勿在本地模拟令牌，日志和报告不含密钥。
+用原 Actions 运行、目标提交和构建产物定位。[工作流](../../../../.github/workflows/release.yml)直接调用 uv 构建和上传，[发布脚本](../scripts/release_backend.py)核对状态并完成 GitHub Release。本地 `notes` 只预览正文。上传和 `finalize` 都可能产生外部写入。勿在本地模拟令牌，日志和报告不含密钥。
 
 | 阶段 | 成功信号 | 失败时检查 |
 | --- | --- | --- |
-| `build` | 读取目标提交的日志，构建 wheel 和 sdist，检查元数据、隔离安装版本与远程标签 | 目标是否在 main 历史上、`changelog/vX.Y.Z.md` 是否匹配且非空、构建依赖与包内版本 |
-| `check` | 正文和两个发行文件的 SHA-256 与构建输出一致，远程标签和发布状态无冲突 | 比较原运行产物、实际标签所指提交及草稿或预发布 |
-| `publish` | 先核对 PyPI 已有文件，只补传缺失文件 | 同名文件、已撤回文件、版本、网络和仓库的发布凭据配置 |
-| `finalize` | PyPI 两个文件都一致，再补建缺失的标签并用已校验的正文创建缺失的 Release | PyPI 可见性、标签目标、原始正文与 GitHub 写权限 |
+| `uv build`、`uv publish --dry-run`、`prepare` | wheel 和 sdist 通过预检，隔离安装后版本与源码一致，已收集正文 | 目标是否在 main 历史上、`changelog/vX.Y.Z.md` 是否匹配且非空、构建依赖与包内版本 |
+| `check` | 正文和两个发行文件的 SHA-256 与构建输出一致，GitHub 和 PyPI 无冲突 | 标签目标、草稿或预发布、同名文件哈希和撤回状态 |
+| `uv publish --check-url` | 只补传缺失文件。两个文件都已核验时跳过整个上传步骤 | PyPI 索引、网络和仓库的发布凭据配置 |
+| `finalize` | 确认 PyPI 两个文件都可见且一致后，用 `gh release create --target` 创建 Release 和标签。已有 Release 时仅补缺失标签 | PyPI 可见性、标签目标、原始正文与 GitHub 写权限 |
 
 只读核对时，在临时目录下载原运行的构建产物，逐个计算 SHA-256，对照 `https://pypi.org/pypi/autowsgr/X.Y.Z/json` 中 `urls` 的文件名、`digests.sha256` 和 `yanked`。核对标签用 `git ls-remote --tags origin "refs/tags/vX.Y.Z" "refs/tags/vX.Y.Z^{}"`，先确保 origin 指向上游。附注标签看解引用后的提交。查询失败无法证明远端缺失。
 
