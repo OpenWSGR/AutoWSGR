@@ -49,6 +49,7 @@ from autowsgr.ui.decisive.overlay import (
 from autowsgr.ui.decisive.preparation import DecisiveBattlePreparationPage, read_complete_fleet
 from autowsgr.ui.utils.navigation import (
     NavConfig,
+    NavigationError,
     check_stop,
     click_and_wait_for_page,
     wait_for_page,
@@ -484,23 +485,47 @@ class DecisiveMapController:
             fallback_score=fallback_score,
         )
 
+    def wait_for_fleet_page(
+        self,
+        *,
+        timeout: float = 8.0,
+        allow_next: bool = True,
+    ) -> tuple[DecisivePhase, np.ndarray]:
+        """连续两帧确认战备弹窗或其后继页面，单帧漏检不能证明弹窗已关闭。"""
+        stop = self._ctx.stop_event
+        deadline = time.monotonic() + timeout
+        allowed = {DecisivePhase.CHOOSE_FLEET}
+        if allow_next:
+            allowed.update((DecisivePhase.PREPARE_COMBAT, DecisivePhase.ADVANCE_CHOICE))
+        previous = None
+        candidate = None
+        while True:
+            check_stop(stop)
+            frame = self._ctrl.capture_frame()
+            check_stop(stop)
+            if frame.is_newer_than(previous, allow_static=True):
+                phase = self._phase_on_screen(frame.image)
+                if phase in allowed and phase is candidate:
+                    check_stop(stop)
+                    return phase, frame.image
+                candidate = phase
+                previous = frame.snapshot()
+            if time.monotonic() >= deadline:
+                msg = '等待战备舰队页面稳定超时，保留现场'
+                raise TimeoutError(msg) from NavigationError(msg, screen=frame.image)
+            stop.wait(0.3)  # 卡片文字有展开动画
+
     def wait_for_fleet_overlay_stable(
         self,
         screen: np.ndarray | None = None,
         timeout: float = 8.0,
     ) -> np.ndarray:
-        """等待购买浮窗，给卡片文字留出展开时间。"""
+        """直接读取战备选项时，只接受购买浮窗。"""
         if screen is not None and (
             self._has_stage_clear_choices(screen) or self._has_reward_drop(screen)
         ):
             raise TimeoutError('通关或奖励页面不能作为战备舰队读取')
-        if screen is None or not is_fleet_acquisition(screen):
-            self.wait_for_overlay(DecisiveOverlay.FLEET_ACQUISITION, timeout=timeout)
-        self._ctx.stop_event.wait(0.3)
-        check_stop(self._ctx.stop_event)
-        screen = self._ctrl.screenshot()
-        if not is_fleet_acquisition(screen):
-            raise TimeoutError('读取战备舰队时购买浮窗已关闭')
+        _, screen = self.wait_for_fleet_page(timeout=timeout, allow_next=False)
         return screen
 
     def detect_last_offer_name(
@@ -526,37 +551,21 @@ class DecisiveMapController:
         time.sleep(1.5)
 
     def close_fleet_overlay(self) -> bool:
-        """关闭战备舰队获取 overlay，并确认已离开该弹窗。
-
-        每轮点击一次关闭按钮后最多识别 3 次截图确认是否回到地图；
-        未确认则再点击重试，最多循环 3 轮，以规避网络波动导致
-        单次点击无效的情况。
-        """
-        target_phases = {DecisivePhase.PREPARE_COMBAT, DecisivePhase.ADVANCE_CHOICE}
+        """确认仍在战备页才点击关闭，最多三次。只有弹窗始终未关才需要兜底购买。"""
+        phase, _ = self.wait_for_fleet_page(timeout=3.0)
         for round_no in range(1, 4):
+            if phase is not DecisivePhase.CHOOSE_FLEET:
+                return True
             check_stop(self._ctx.stop_event)
             self._ctrl.click(*CLICK_FLEET_CLOSE)
-            for attempt in range(1, 4):
-                check_stop(self._ctx.stop_event)
-                screen = self._ctrl.screenshot()
-                if self._phase_on_screen(screen) in target_phases:
-                    _log.debug(
-                        '[地图控制器] 关闭战备舰队弹窗: 第 {} 轮第 {} 次识别确认已返回地图',
-                        round_no,
-                        attempt,
-                    )
-                    return True
-                _log.debug(
-                    '[地图控制器] 关闭战备舰队弹窗: 第 {} 轮第 {} 次识别未确认返回地图',
-                    round_no,
-                    attempt,
-                )
-                time.sleep(0.3)
-        _log.warning('[地图控制器] 关闭战备舰队弹窗后未确认返回地图或前进点')
-        return False
+            # 加上两帧之间的 0.3 秒，保留原来至少 0.9 秒的关闭重试间隔。
+            self._ctx.stop_event.wait(0.6)
+            phase, _ = self.wait_for_fleet_page(timeout=3.0)
+            _log.debug('[地图控制器] 第 {} 次点击关闭战备舰队后确认 {}', round_no, phase.name)
+        return phase is not DecisivePhase.CHOOSE_FLEET
 
     def is_fleet_overlay_open(self) -> bool:
-        """当前是否仍停留在战备舰队获取界面。"""
+        """仅检查当前帧的战备模板。判断是否离开弹窗请用 wait_for_fleet_page。"""
         check_stop(self._ctx.stop_event)
         return is_fleet_acquisition(self._ctrl.capture_frame().image)
 

@@ -113,8 +113,7 @@ def test_zero_budget_replaces_previous_budget(after_refresh: bool) -> None:
     controller = _controller()
     screen = np.zeros((54, 96, 3), dtype=np.uint8)
     offer = {'not_a_configured_ship': FleetSelection('not_a_configured_ship', 3, (0.25, 0.5))}
-    controller._map.wait_for_fleet_overlay_stable.return_value = screen
-    controller._map.is_fleet_overlay_open.return_value = True
+    controller._map.wait_for_fleet_page.return_value = (DecisivePhase.CHOOSE_FLEET, screen)
     controller._map.recognize_fleet_options.side_effect = (
         [(3, offer)] if after_refresh else []
     ) + [(0, {})] * 3
@@ -131,12 +130,13 @@ def test_zero_budget_survives_later_ocr_failure_during_retry() -> None:
     ocr = MagicMock()
     ocr.recognize_number.side_effect = [0, None, None]
     ocr.recognize.return_value = []
-    controller._map.wait_for_fleet_overlay_stable.return_value = screen
-    controller._map.is_fleet_overlay_open.return_value = True
+    controller._map.wait_for_fleet_page.return_value = (DecisivePhase.CHOOSE_FLEET, screen)
     controller._map.recognize_fleet_options.side_effect = lambda image, **kwargs: (
         recognize_fleet_options(ocr, image, **kwargs)
     )
-    _, score, selections = controller._recognize_fleet_options_with_retry(fallback_score=9)
+    result = controller._recognize_fleet_options_with_retry(fallback_score=9)
+    assert result is not None
+    _, score, selections = result
     assert score == 0
     assert selections == {}
     assert ocr.recognize_number.call_count == 3
