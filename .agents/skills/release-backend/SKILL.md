@@ -31,6 +31,8 @@ uv build --no-sources
 
 ## 发布与验收
 
+发布任务通过 GitHub 的 `pypi` 环境向 PyPI 申请短期上传凭据。首次启用、调整发布来源或遇到授权失败时，先[核对 Trusted Publishing 配置](references/recovery.md#pypi-发布授权)。
+
 1. 自审完整 diff，核对版本、日志、目标仓库和分支。若 `main` 前进，更新基线、补审新增变更并重新验证。确认最终提交的 [Lint](../../../.github/workflows/lint.yml) 和 [Pytest](../../../.github/workflows/pytest.yml) 必过项全绿，转为就绪并 squash 合入上游 `main`。记录合入 SHA，跟踪该提交的 [Release & Publish](../../../.github/workflows/release.yml)。由流水线创建标签及 Release。
 2. 核对 [PyPI](https://pypi.org/project/autowsgr/) 的 wheel、sdist 文件名和 SHA-256 与已验证产物一致，检查 [GitHub Releases](https://github.com/OpenWSGR/AutoWSGR/releases) 的正式版标签指向合入 SHA，正文与该提交的 `changelog/vX.Y.Z.md` 一致。出现不一致先读[恢复说明](references/recovery.md)，不要手动补传。
 3. 将下方版本替换为已发布版本，隔离安装并比对两处输出。汇报版本、实际提交、检查结果、发布链接和任何未完成项。

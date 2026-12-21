@@ -75,11 +75,13 @@ jobs:
     needs: build
     if: github.repository == 'OpenWSGR/AutoWSGR' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: pypi
     concurrency:
       group: autowsgr-release-${{ needs.build.outputs.version }}
       cancel-in-progress: false
     permissions:
       contents: write
+      id-token: write
     env:
       VERSION: ${{ needs.build.outputs.version }}
       HASHES: ${{ needs.build.outputs.hashes }}
@@ -113,11 +115,8 @@ jobs:
 
       - name: Publish distributions to PyPI
         if: steps.check.outputs.upload == 'true'
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: |
-          : "${UV_PUBLISH_TOKEN:?Missing PYPI_API_TOKEN}"
-          uv publish --no-config --trusted-publishing never \
+          uv publish --no-config --trusted-publishing always \
             --check-url https://pypi.org/simple "$RUNNER_TEMP"/release/dist/*
 
       - name: Verify PyPI and finalize GitHub Release
