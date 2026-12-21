@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING
+from unittest.mock import call, patch
 
 import pytest
 
 from autowsgr.emulator import MacEmulatorManager
+from autowsgr.emulator.os_control.base import RunningInstance
 from autowsgr.infra import EmulatorConfig, EmulatorError, EmulatorNotFoundError
 from autowsgr.types import EmulatorType
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class TestMacEmulatorManager:
@@ -141,152 +148,106 @@ def test_stop_non_mumu_success() -> None:
         )
 
 
-def test_get_mumu_info_valid_json() -> None:
-    """_get_mumu_info returns parsed dict for valid JSON output."""
-    config = EmulatorConfig(type=EmulatorType.mumu, path='/App')
-    manager = MacEmulatorManager(config)
-    mock_proc = MagicMock()
-    mock_proc.communicate.return_value = (b'{"return":{"results":[]}}', b'')
-    with (
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.join',
-            return_value='/App/Contents/MacOS/mumutool',
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.isfile',
-            return_value=True,
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.subprocess.Popen',
-            return_value=mock_proc,
-        ) as mock_popen,
-    ):
-        result = manager._get_mumu_info()
-        assert result == {'return': {'results': []}}
-        mock_popen.assert_called_once_with(
-            ['/App/Contents/MacOS/mumutool', 'info', 'all'],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+@pytest.fixture
+def manager(tmp_path: Path) -> MacEmulatorManager:
+    tool = tmp_path / 'MuMu.app' / 'Contents' / 'MacOS' / 'mumutool'
+    tool.parent.mkdir(parents=True)
+    tool.touch()
+    return MacEmulatorManager(
+        EmulatorConfig(
+            type=EmulatorType.mumu, path=str(tmp_path / 'MuMu.app'), serial='127.0.0.1:5555'
         )
-
-
-def test_get_mumu_info_invalid_json() -> None:
-    """_get_mumu_info returns {} when mumutool output is not valid JSON."""
-    config = EmulatorConfig(type=EmulatorType.mumu, path='/App')
-    manager = MacEmulatorManager(config)
-    mock_proc = MagicMock()
-    mock_proc.communicate.return_value = (b'not json', b'')
-    with (
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.join',
-            return_value='/App/Contents/MacOS/mumutool',
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.isfile',
-            return_value=True,
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.subprocess.Popen',
-            return_value=mock_proc,
-        ) as mock_popen,
-    ):
-        result = manager._get_mumu_info()
-        assert result == {}
-        mock_popen.assert_called_once_with(
-            ['/App/Contents/MacOS/mumutool', 'info', 'all'],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-
-
-def test_get_mumu_info_missing_tool() -> None:
-    """_get_mumu_info returns {} when mumutool executable does not exist."""
-    config = EmulatorConfig(type=EmulatorType.mumu, path='/App')
-    manager = MacEmulatorManager(config)
-    with (
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.join',
-            return_value='/App/Contents/MacOS/mumutool',
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.isfile',
-            return_value=False,
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.subprocess.Popen',
-        ) as mock_popen,
-    ):
-        result = manager._get_mumu_info()
-        assert result == {}
-        mock_popen.assert_not_called()
-
-
-def test_mumu_restart_instance_matching_port() -> None:
-    """_mumu_restart_instance calls mumutool restart with correct idx."""
-    config = EmulatorConfig(
-        type=EmulatorType.mumu,
-        path='/App',
-        serial='127.0.0.1:5555',
     )
-    manager = MacEmulatorManager(config)
-    with (
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.join',
-            return_value='/App/Contents/MacOS/mumutool',
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.isfile',
-            return_value=True,
-        ),
-        patch.object(
-            manager,
-            '_get_mumu_info',
-            return_value={
-                'return': {
-                    'results': [
-                        {'adb_port': '5555'},
-                        {'adb_port': '5556'},
-                    ],
-                },
-            },
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.subprocess.Popen',
-        ) as mock_popen,
-    ):
-        manager._mumu_restart_instance()
-        mock_popen.assert_called_once_with(
-            ['/App/Contents/MacOS/mumutool', 'restart', '0'],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
 
 
-def test_mumu_restart_instance_no_match() -> None:
-    """_mumu_restart_instance does nothing when no adb_port matches."""
-    config = EmulatorConfig(
-        type=EmulatorType.mumu,
-        path='/App',
-        serial='127.0.0.1:5555',
+def _response(*rows: dict) -> subprocess.CompletedProcess:
+    result = {'errcode': 0, 'return': {'results': rows}}
+    return subprocess.CompletedProcess([], 0, json.dumps(result).encode())
+
+
+@pytest.mark.parametrize('port', ['5555', 5555])
+def test_mumu_restart_uses_device_index_not_position(
+    manager: MacEmulatorManager, port: str | int
+) -> None:
+    info = _response(
+        {'index': 4, 'adb_port': 6666},
+        {'index': 9, 'state': 'running', 'adb_port': port, 'pid': '812'},
     )
-    manager = MacEmulatorManager(config)
+    with patch('subprocess.run', side_effect=[info, info, _response()]) as run:
+        instance = manager.running_instance()
+        assert instance == RunningInstance(9, 812)
+        manager.request_restart(instance, lambda: False)
+    tool = manager._mumu_tool
+    assert run.call_args_list == [
+        call([tool, 'info', 'all'], capture_output=True, timeout=15, check=True),
+        call([tool, 'info', 'all'], capture_output=True, timeout=15, check=True),
+        call([tool, 'restart', '9'], capture_output=True, timeout=15, check=True),
+    ]
+
+
+@pytest.mark.parametrize(
+    'output',
+    [
+        b'not json',
+        b'[]',
+        b'{"return":null}',
+        b'{"errcode":5}',
+        subprocess.TimeoutExpired('mumutool', 15),
+        subprocess.CalledProcessError(1, 'mumutool'),
+    ],
+)
+def test_mumu_invalid_or_missing_info_never_restarts(
+    manager: MacEmulatorManager, output: bytes | Exception
+) -> None:
+    result = subprocess.CompletedProcess([], 0, output) if isinstance(output, bytes) else output
+    with patch('subprocess.run', side_effect=[result]) as run, pytest.raises(EmulatorError):
+        manager.running_instance()
+    run.assert_called_once()
+
+
+def test_get_mumu_info_missing_tool(manager: MacEmulatorManager) -> None:
+    with patch('os.path.isfile', return_value=False), patch('subprocess.run') as run:
+        assert manager._get_mumu_info() == {}
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'pid': 813},
+        {'pid': 0},
+        {'index': None},
+        {'index': 11},
+        {'state': 'stopped'},
+        {'adb_port': 5556},
+        {'adb_host_ip': '10.0.0.2'},
+        {'duplicate': True},
+        {'cancelled': True},
+    ],
+)
+def test_mac_unconfirmed_or_changed_instance_is_not_restarted(
+    manager: MacEmulatorManager, change: dict
+) -> None:
+    row = {'index': 9, 'state': 'running', 'adb_port': 5555, 'pid': 812}
+    rows = [row, row] if 'duplicate' in change else [{**row, **change}]
     with (
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.join',
-            return_value='/App/Contents/MacOS/mumutool',
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.os.path.isfile',
-            return_value=True,
-        ),
-        patch.object(
-            manager,
-            '_get_mumu_info',
-            return_value={'return': {'results': [{'adb_port': '5556'}]}},
-        ),
-        patch(
-            'autowsgr.emulator.os_control.macos.subprocess.Popen',
-        ) as mock_popen,
+        patch('subprocess.run', side_effect=[_response(*rows)]) as run,
+        pytest.raises(EmulatorError),
     ):
+        manager.request_restart(RunningInstance(9, 812), lambda: 'cancelled' in change)
+    run.assert_called_once()
+
+
+def test_mumu_manual_start_uses_sparse_index(manager: MacEmulatorManager) -> None:
+    with patch(
+        'subprocess.run', side_effect=[_response({'adb_port': '5555', 'index': 9}), _response()]
+    ) as run:
         manager._mumu_restart_instance()
-        mock_popen.assert_not_called()
+    assert run.call_args.args[0] == [manager._mumu_tool, 'restart', '9']
+
+
+@pytest.mark.parametrize('row', [{'adb_port': 5556, 'index': 1}, {'adb_port': '5555'}])
+def test_mumu_manual_start_never_guesses_index(manager: MacEmulatorManager, row: dict) -> None:
+    with patch('subprocess.run', side_effect=[_response(row)]) as run:
+        manager._mumu_restart_instance()
+    run.assert_called_once()

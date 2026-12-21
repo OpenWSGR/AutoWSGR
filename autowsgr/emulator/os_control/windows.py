@@ -6,14 +6,13 @@ import json
 import os
 import re
 import subprocess
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from autowsgr.infra import EmulatorError, EmulatorNotFoundError
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import EmulatorType
 
-from .base import EmulatorProcessManager, local_restart_tool
+from .base import EmulatorProcessManager, RunningInstance, local_restart_tool
 
 
 if TYPE_CHECKING:
@@ -21,14 +20,6 @@ if TYPE_CHECKING:
 
 
 _log = get_logger('emulator')
-
-
-@dataclass(frozen=True, slots=True)
-class WindowsInstance:
-    """厂商报告的实例编号与虚拟机进程，供重启前复核。"""
-
-    index: int
-    pid: int
 
 
 def _ld_index(serial: str) -> int:
@@ -130,7 +121,7 @@ class WindowsEmulatorManager(EmulatorProcessManager):
         except Exception as exc:
             raise EmulatorError(f'停止模拟器失败: {exc}') from exc
 
-    def running_instance(self) -> WindowsInstance:
+    def running_instance(self) -> RunningInstance:
         """自动重启只接受厂商确认的单个本地实例，不按进程名操作。"""
         if not self._serial or not self._path or not os.path.isabs(self._path):
             raise EmulatorError('自动重启需要指定本地序列号和模拟器绝对路径')
@@ -139,7 +130,7 @@ class WindowsEmulatorManager(EmulatorProcessManager):
             rows = self._run_cmd([self._console('ldconsole.exe'), 'list2'])
             # list2 的前七列是编号、名称、两个窗口句柄、启动状态、前端和虚拟机 PID。
             matches = [
-                WindowsInstance(index, int(fields[6]))
+                RunningInstance(index, int(fields[6]))
                 for line in rows.splitlines()
                 if len(fields := line.split(',')) in (7, 10)
                 and fields[0] == str(index)
@@ -152,9 +143,13 @@ class WindowsEmulatorManager(EmulatorProcessManager):
             raise EmulatorError('仅支持按实例自动重启雷电或 MuMu')
         if len(matches) != 1 or matches[0].pid <= 0:
             raise EmulatorError('无法唯一确认运行中的模拟器实例')
+        if self._emulator_type == EmulatorType.leidian:
+            from .local import verify_ld_player
+
+            return verify_ld_player(matches[0], 5555 + 2 * _ld_index(self._serial))
         return matches[0]
 
-    def request_restart(self, instance: WindowsInstance, cancelled: Callable[[], bool]) -> None:
+    def request_restart(self, instance: RunningInstance, cancelled: Callable[[], bool]) -> None:
         """仅向指定实例发一次重启请求。由控制器检查 Android 和新视频流。"""
         if self.running_instance() != instance:
             raise EmulatorError('模拟器实例或进程已变化，取消自动重启')
@@ -196,12 +191,9 @@ class WindowsEmulatorManager(EmulatorProcessManager):
         except EmulatorNotFoundError:
             return self._console('mumu-cli.exe')
 
-    def _mumu_instances(self, serial: str) -> list[WindowsInstance]:
+    def _mumu_instances(self, serial: str) -> list[RunningInstance]:
         # 多开端口可以自定义，以厂商实际报告的端口对应实例编号。
-        if (
-            not re.fullmatch(r'127\.0\.0\.1:[1-9][0-9]{0,4}', serial)
-            or int(serial.split(':')[1]) > 65535
-        ):
+        if self._config.local_adb_port is None:
             raise EmulatorError('MuMu 自动重启需要本地 ADB 端口')
         raw = self._run_cmd([self._mumu_tool(), 'info', '-v', 'all'])
         try:
@@ -212,7 +204,7 @@ class WindowsEmulatorManager(EmulatorProcessManager):
             raise EmulatorError('MuMu 实例列表格式错误')
         rows = [info] if 'index' in info else info.values()
         return [
-            WindowsInstance(int(row['index']), int(row['headless_pid']))
+            RunningInstance(int(row['index']), int(row['headless_pid']))
             for row in rows
             if isinstance(row, dict)
             and f'{row.get("adb_host_ip")}:{row.get("adb_port")}' == serial

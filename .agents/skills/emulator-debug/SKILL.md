@@ -53,7 +53,7 @@ emulator:
 ## 4. 按目标验证
 
 - 设备离线、连错实例、缺少依赖或收不到首帧时，查[选择顺序、错误表和连接链路](references/troubleshooting.md#按报错定位故障)。连接失败时控制器可能重启共享 ADB 服务，避免打断其他会话。
-- Windows 雷电或 MuMu 运行中持续无响应时，按[运行中自动重启](references/troubleshooting.md#运行中自动重启)核对适用条件、配置和中断结果。只做连接诊断时保持该功能关闭。
+- Windows 或 macOS 本机模拟器运行中持续无响应时，按[运行中自动重启](references/troubleshooting.md#运行中自动重启)核对适用条件、配置和中断结果。只做连接诊断时保持该功能关闭。
 - 测速或对比模拟器时按[性能测量](references/performance.md)运行[无触控脚本](scripts/measure.py)。原基准程序默认会点击和滑动。
 - 已能截图但认错页面或文字时，交给[视觉诊断](../autowsgr-vision/SKILL.md)。
 

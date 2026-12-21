@@ -142,18 +142,24 @@ ScrcpyController(serial, config)
 
 ### 运行中自动重启指定实例
 
-`emulator.auto_restart` 默认关闭。启用时必须明确填写厂商和序列号，使用本机 Windows ADB。
+`emulator.auto_restart` 默认关闭。启用时必须明确填写类型和序列号，使用 Windows 或 macOS 本机 ADB。
 首次成功解码后，[EmulatorRestart](../../autowsgr/emulator/restart.py) 记录 Android 启动标识、
-厂商实例编号和虚拟机 PID。无法验证时连接报错，初连失败不会重启模拟器。
+实例编号或名称和宿主进程 PID。无法验证时连接报错，初连失败不会重启模拟器。
+
+| 模拟器 | 识别和重启方式 |
+| --- | --- |
+| [Windows 雷电](https://help.ldmnq.com/docs/LDPlayer-ming-ling-hang-kai-fa-zhe-shi-yong-shuo-ming) | 通过 `list2` 确认编号和虚拟机进程，核实 ADB 端口归属后执行 `reboot --index N` |
+| [Windows MuMu](https://mumu.163.com/help/20240726/35047_1170006.html) | 查询实际 ADB 端口和进程，执行 `control -v N restart` |
+| [macOS MuMu](https://www.mumuplayer.com/help/mac/developer-support-function.html) | 从 `mumutool info all` 取实际编号和进程，执行 `mumutool restart N` |
+| [Google Android Emulator](https://developer.android.com/studio/run/emulator-console) | 核对本地 QEMU 进程、控制台端口与 AVD 名称，执行 `adb -s emulator-N emu restart` |
+| 蓝叠 5 和蓝叠 Air | 核对播放程序路径、实例参数、进程创建时间和 ADB 监听端口。只结束原进程，确认退出后只传原 `--instance` 名称启动，不附带应用参数 |
 
 1. 截图或输入时发现断流、控制写入失败，或超过 `screenshot_timeout`（默认 10 秒）未收到新帧，
    再探测 Android。静止画面且 ADB 正常时继续使用当前帧。单纯断流沿用 scrcpy 重连逻辑。
 2. 连续三次探测无响应后检查宿主 ADB 服务、停止信号和实例身份。仅当目标仍是原进程时，
-   通过[雷电](https://help.ldmnq.com/docs/LDPlayer-ming-ling-hang-kai-fa-zhe-shi-yong-shuo-ming)
-   `reboot --index N` 或 [MuMu](https://mumu.163.com/help/20240726/35047_1170006.html)
-   `control -v N restart` 请求重启。每次连接最多尝试一次。
+   按上表请求重启。每次连接最多尝试一次。没有通用的按进程名结束或设备重启兜底。
 3. 轮询原序列号，等待新的 `boot_id` 和 `sys.boot_completed=1`，启动等待期限为 120 秒。
-   复核实例编号后重新绑定 ADB 和 scrcpy。此路径不重启共享 ADB 服务，不重新选择设备。
+   复核实例编号或名称后重新绑定 ADB 和 scrcpy，按配置重新选屏。此路径不重启共享 ADB 服务，不重新选择设备。
 4. 收到新首帧后，原请求抛出 `EmulatorRestartedError`（继承 `EmulatorConnectionError`）。
    控制器可接受新请求，旧操作不会自动重放。设备层不启动游戏、不推断任务进度。
    由调用流程决定退出、核对游戏状态或重试。重启或重连失败时抛出连接错误。
@@ -212,7 +218,7 @@ config.serial 已指定？ → 直接使用
 Windows 注册表路径示例：
 
 - 雷电: `HKLM\SOFTWARE\leidian\{version}\InstallDir`
-- 蓝叠: `HKLM\SOFTWARE\BlueStacks_nxt_cn\InstallDir`
+- 蓝叠: `HKLM\SOFTWARE\BlueStacks_nxt_cn\InstallDir` 或 `HKLM\SOFTWARE\BlueStacks_nxt\InstallDir`
 - MuMu: `HKLM\SOFTWARE\...\Uninstall\MuMuPlayer-12.0\UninstallString`
 
 ### EmulatorProcessManager 接口

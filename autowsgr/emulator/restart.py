@@ -1,4 +1,4 @@
-"""已连接的 Windows 模拟器失去响应时，按实例重启一次。"""
+"""已连接的本机模拟器失去响应时，按实例重启一次。"""
 
 from __future__ import annotations
 
@@ -8,14 +8,17 @@ import time
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import UUID
 
+from autowsgr.emulator.os_control.macos import MacEmulatorManager
 from autowsgr.emulator.os_control.windows import WindowsEmulatorManager
 from autowsgr.infra import EmulatorConnectionError
 from autowsgr.infra.logger import get_logger
+from autowsgr.types import EmulatorType
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from autowsgr.emulator.os_control.local import AvdManager, BlueStacksManager
     from autowsgr.infra import EmulatorConfig
 
 
@@ -36,20 +39,40 @@ class EmulatorRestart:
     def __init__(self, config: EmulatorConfig, serial: str) -> None:
         import adbutils
 
-        if sys.platform != 'win32' or adbutils.adb.host not in ('localhost', '127.0.0.1'):
-            raise EmulatorConnectionError('自动重启需要 Windows 本机的 ADB 服务')
+        if sys.platform not in ('darwin', 'win32') or adbutils.adb.host not in (
+            'localhost',
+            '127.0.0.1',
+        ):
+            raise EmulatorConnectionError('自动重启需要 Windows 或 macOS 本机的 ADB 服务')
         if serial != config.serial:
             raise EmulatorConnectionError('已连接设备与自动重启目标不一致')
         self.serial = serial
-        self.manager = WindowsEmulatorManager(config)
-        self.instance = self.manager.running_instance()
         self._adb = [adbutils.adb_path(), '-H', adbutils.adb.host, '-P', str(adbutils.adb.port)]
+        self.manager = self._manager(config)
+        self.instance = self.manager.running_instance()
         state = self._probe()
         if state is None or not state.completed:
             raise EmulatorConnectionError('启用自动重启前无法确认 Android 已就绪')
         self.boot_id = state.boot_id
         self.attempted = False
         self.last_check = time.monotonic()
+
+    def _manager(
+        self, config: EmulatorConfig
+    ) -> WindowsEmulatorManager | MacEmulatorManager | AvdManager | BlueStacksManager:
+        if config.type == EmulatorType.others:
+            from autowsgr.emulator.os_control.local import AvdManager
+
+            return AvdManager(config, self._run_adb)
+        if config.type == EmulatorType.bluestacks:
+            from autowsgr.emulator.os_control.local import BlueStacksManager
+
+            return BlueStacksManager(config, sys.platform)
+        if sys.platform == 'win32' and config.type in (EmulatorType.leidian, EmulatorType.mumu):
+            return WindowsEmulatorManager(config)
+        if sys.platform == 'darwin' and config.type == EmulatorType.mumu:
+            return MacEmulatorManager(config)
+        raise EmulatorConnectionError('当前平台不支持该模拟器自动重启')
 
     def _run_adb(self, *args: str) -> str:
         # 对整个命令设置超时，包含建立 transport 和等待 shell 响应的时间。

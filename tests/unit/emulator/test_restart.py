@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from autowsgr.emulator import ScrcpyController
 from autowsgr.emulator import restart as recovery
-from autowsgr.emulator.os_control.windows import WindowsInstance
+from autowsgr.emulator.os_control.base import RunningInstance
 from autowsgr.infra import (
     EmulatorConfig,
     EmulatorConnectionError,
@@ -37,9 +37,15 @@ _OFFLINE = subprocess.CalledProcessError(1, ['adb'], stderr=b'error: device offl
     [
         {'type': '雷电'},
         {'serial': 'emulator-5554'},
-        {'type': '其他', 'serial': 'emulator-5554'},
+        {'type': '其他', 'serial': 'emulator-5555'},
+        {'type': '其他', 'serial': 'emulator-5684'},
+        {'type': '其他', 'serial': '127.0.0.1:5555'},
+        {'type': '其他', 'serial': 'physical-device'},
         {'type': '云手机', 'serial': '127.0.0.1:5555'},
-        {'type': '蓝叠', 'serial': '127.0.0.1:5555'},
+        {'type': '蓝叠', 'serial': 'emulator-5554'},
+        {'type': '蓝叠', 'serial': '127.0.0.1:0'},
+        {'type': 'MuMu', 'serial': '127.0.0.1:65536'},
+        {'type': 'MuMu', 'serial': '192.168.1.3:16384'},
     ],
 )
 def test_restart_requires_explicit_target(fields: dict[str, str]) -> None:
@@ -63,7 +69,7 @@ class _Session:
         self.time.monotonic.return_value = time.monotonic() - 20
         monkeypatch.setattr(recovery, 'time', self.time)
         self.manager = MagicMock()
-        self.manager.running_instance.return_value = WindowsInstance(1, 42)
+        self.manager.running_instance.return_value = RunningInstance(1, 42)
         monkeypatch.setattr(recovery, 'WindowsEmulatorManager', lambda _: self.manager)
         self.adb_cmd = MagicMock(return_value=_BEFORE)
         monkeypatch.setattr(recovery.EmulatorRestart, '_run_adb', self.adb_cmd)
@@ -283,6 +289,55 @@ def test_tcp_probe_only_reconnects_target(session: _Session) -> None:
     session.manager.request_restart.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ('platform', 'kind', 'serial', 'manager'),
+    [
+        ('darwin', EmulatorType.mumu, '127.0.0.1:16416', 'restart.MacEmulatorManager'),
+        ('darwin', EmulatorType.others, 'emulator-5578', 'os_control.local.AvdManager'),
+        ('win32', EmulatorType.others, 'emulator-5554', 'os_control.local.AvdManager'),
+        ('darwin', EmulatorType.bluestacks, '127.0.0.1:5555', 'os_control.local.BlueStacksManager'),
+        ('win32', EmulatorType.bluestacks, '127.0.0.1:5565', 'os_control.local.BlueStacksManager'),
+    ],
+)
+def test_platform_restart_returns_new_frame_without_replaying_input(
+    session: _Session,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    kind: EmulatorType,
+    serial: str,
+    manager: str,
+) -> None:
+    monkeypatch.setattr(recovery.sys, 'platform', platform)
+    ctrl = session.ctrl
+    ctrl._config = EmulatorConfig(type=kind, serial=serial, auto_restart=True)
+    with patch(f'autowsgr.emulator.{manager}', return_value=session.manager) as factory:
+        session.connect()
+        factory.assert_called_once()
+        assert factory.call_args.args[0] is ctrl._config
+
+    ctrl._alive = False
+    states = iter([_OFFLINE, _OFFLINE, _OFFLINE, _AFTER])
+
+    def run(*args: str) -> str:
+        if args == ('devices',):
+            return f'List of devices attached\n{serial}\toffline'
+        if args == ('connect', serial) and ':' in serial:
+            return 'connected'
+        assert args == ('-s', serial, 'shell', recovery._BOOT_STATE)
+        result = next(states)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    session.adb_cmd.side_effect = run
+    with pytest.raises(EmulatorRestartedError):
+        ctrl.click(0.5, 0.5)
+    session.manager.request_restart.assert_called_once()
+    session.adb.device.assert_called_with(serial=serial)
+    session.sockets[1].sendall.assert_not_called()
+    assert np.all(ctrl.screenshot() == 2)
+
+
 def test_late_frame_cancels_reboot(session: _Session) -> None:
     session.connect()
     session.lose_device()
@@ -353,7 +408,7 @@ def test_stopped_api_task_does_not_cancel_standalone_reconnect(
 def test_other_instance_after_reboot_is_not_used(session: _Session) -> None:
     session.connect()
     session.lose_device(_AFTER)
-    session.manager.running_instance.return_value = WindowsInstance(2, 104)
+    session.manager.running_instance.return_value = RunningInstance(2, 104)
     with pytest.raises(EmulatorConnectionError, match='实例编号'):
         session.ctrl.screenshot()
     session.channels.assert_called_once()

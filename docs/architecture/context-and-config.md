@@ -111,7 +111,7 @@ UserConfig (顶层)
 | `path`         | `str \| None`      | `None` (自动检测)   | 可执行文件路径       |
 | `serial`       | `str \| None`      | `None` (自动检测)   | ADB serial 地址    |
 | `process_name` | `str \| None`      | `None` (自动推断)   | 进程名             |
-| `auto_restart` | `bool`             | `False`            | [运行中自动重启指定实例](emulator.md#运行中自动重启指定实例)，仅限 Windows 雷电和 MuMu |
+| `auto_restart` | `bool`             | `False`            | [运行中自动重启指定实例](emulator.md#运行中自动重启指定实例)，限 Windows 或 macOS 本机模拟器 |
 
 #### LogConfig
 

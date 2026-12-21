@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+import os
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -55,6 +56,19 @@ def test_emulator_type_default_name_macos() -> None:
     """macOS 下蓝叠模拟器默认 serial 应正确。"""
     serial = EmulatorType.bluestacks.default_emulator_name(OSType.macos)
     assert serial == '127.0.0.1:5555'
+
+
+def test_windows_bluestacks_international_registry_fallback() -> None:
+    registry = MagicMock()
+    registry.OpenKey.side_effect = [FileNotFoundError, MagicMock()]
+    registry.QueryValueEx.return_value = ('BlueStacks', 1)
+    with patch.dict('sys.modules', winreg=registry):
+        path = EmulatorType.bluestacks.auto_emulator_path(OSType.windows)
+    assert path == os.path.join('BlueStacks', 'HD-Player.exe')
+    assert [c.args[1] for c in registry.OpenKey.call_args_list] == [
+        r'SOFTWARE\BlueStacks_nxt_cn',
+        r'SOFTWARE\BlueStacks_nxt',
+    ]
 
 
 def test_game_app_package_names() -> None:

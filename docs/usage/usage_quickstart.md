@@ -32,7 +32,8 @@ Windows 10/11 x64 也可选独立的 [AutoWSGR-GUI](https://github.com/yltx/Auto
 
 ## 常见问题
 
-Windows 雷电或 MuMu 长时间挂机时，可以要求「只在模拟器持续无响应时重启指定实例」。
+使用 Windows 雷电、Windows 或 macOS 上的 MuMu、Google Android Emulator 或蓝叠时，
+可以要求「只在模拟器持续无响应时重启指定实例」。蓝叠会先结束目标进程，可能丢失未保存的内容。
 [自动重启](../../.agents/skills/emulator-debug/references/troubleshooting.md#运行中自动重启)默认关闭。
 开启后，每次连接最多重启一次。设备恢复后，能否重新进入游戏和继续任务取决于各流程的处理方式。
 
