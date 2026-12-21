@@ -22,7 +22,7 @@ import cv2
 from autowsgr.constants import SHIPNAMES
 from autowsgr.infra.logger import get_logger
 from autowsgr.ui.bath_page.page import RepairShipInfo
-from autowsgr.vision.ocr import _fuzzy_match, apply_ship_patches
+from autowsgr.vision.ocr import _fuzzy_match, apply_ship_patches, merge_ship_name_fragments
 
 
 if TYPE_CHECKING:
@@ -201,22 +201,20 @@ def _ocr_card(
     bottom = card_img[half_y:, :]
 
     # ── 名称识别: 在原始图像上进行 ──
-    results = ocr.recognize(bottom)
-
+    results = [
+        r
+        for r in ocr.recognize(bottom)
+        if r.bbox is not None
+        and _NAME_Y_MIN < (r.bbox[1] + r.bbox[3]) / 2 < _NAME_Y_MAX
+        and r.confidence >= _NAME_CONF_MIN
+    ]
     name: str | None = None
-
-    for r in results:
-        if r.bbox is None:
-            continue
-        mid_y = (r.bbox[1] + r.bbox[3]) / 2
-
-        # 名称区域: 先应用集中登记的舰名误读规则，再做模糊匹配
-        if _NAME_Y_MIN < mid_y < _NAME_Y_MAX:
-            text = apply_ship_patches(r.text.strip())
-            if text and name is None and r.confidence >= _NAME_CONF_MIN:
-                matched = _fuzzy_match(text, SHIPNAMES, threshold=3)
-                if matched:
-                    name = matched
+    for r in merge_ship_name_fragments(results, SHIPNAMES, single_name=True):
+        text = apply_ship_patches(r.text.strip())
+        if text:
+            name = _fuzzy_match(text, SHIPNAMES, threshold=3)
+            if name is not None:
+                break
 
     # ── 时间识别: 裁剪时间区域并 2x 放大 ──
     time_roi = bottom[_TIME_CROP_Y:, :]

@@ -19,6 +19,49 @@ from tests.unit.ui.battle._helpers import _make_ctx, _snapshot
 
 
 class TestContextShipNameMatch:
+    def test_split_ship_name_keeps_all_six_slots(self):
+        """#141 原日志的中心横坐标和置信度，框宽按文字长度估算。"""
+        ocr = MagicMock()
+        ocr.recognize.return_value = [
+            OCRResult('无敌', 0.975, (111, 4, 147, 24)),
+            OCRResult('前卫', 0.996, (260, 3, 296, 23)),
+            OCRResult('胜利', 0.029, (408, 2, 444, 22)),
+            OCRResult('彼得', 0.993, (512, 3, 548, 23)),
+            OCRResult('', 0, (548, 4, 554, 24)),
+            OCRResult('施持拉塞尔', 0.594, (550, 3, 640, 23)),
+            OCRResult('克劳塞维茨', 0.949, (679, 3, 769, 23)),
+            OCRResult('宁海', 0.975, (856, 3, 892, 23)),
+        ]
+        page = BattlePreparationPage(_make_ctx(MagicMock(), ocr))
+
+        names = page.detect_fleet(np.zeros((720, 1280, 3), dtype=np.uint8))
+
+        assert names == ['无敌', '前卫', '胜利', '彼得·施特拉塞尔', '克劳塞维茨', '宁海']
+        ocr.recognize.assert_called_once()
+
+    def test_split_name_retry_uses_both_parts_before_confidence(self):
+        ocr = MagicMock()
+        ocr.recognize.return_value = [
+            OCRResult('施持拉塞尔', 0.594, (44, 2, 134, 22)),
+            OCRResult('彼得', 0.993, (2, 3, 38, 23)),
+        ]
+        page = BattlePreparationPage(_make_ctx(MagicMock(), ocr))
+
+        names = page._recognize_fleet_names_at_slots(np.zeros((720, 1280, 3), np.uint8), [3])
+
+        assert names == {3: '彼得·施特拉塞尔'}
+        ocr.recognize.assert_called_once()
+
+    def test_split_name_never_joins_across_slot_boundary(self):
+        ocr = MagicMock()
+        ocr.recognize.return_value = [
+            OCRResult('彼得', 0.99, (180, 3, 216, 23)),
+            OCRResult('施持拉塞尔', 0.8, (224, 3, 314, 23)),
+        ]
+        page = BattlePreparationPage(_make_ctx(MagicMock(), ocr))
+
+        assert page.detect_fleet(np.zeros((720, 1280, 3), np.uint8)) == [None] * 6
+
     def test_unique_nearest_target_matches(self):
         expected = ['Z1', 'Z16', 'Z17', 'Z21', '克劳塞维茨', '契卡洛夫']
         assert BattlePreparationPage._match_context_ship_name('71', expected) == 'Z1'

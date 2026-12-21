@@ -16,7 +16,7 @@ from autowsgr.constants import SHIPNAMES
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import ShipType
 from autowsgr.vision import apply_ship_patches, get_api_dll
-from autowsgr.vision.ocr import OCRResult, _fuzzy_match
+from autowsgr.vision.ocr import OCRResult, _fuzzy_match, merge_ship_name_fragments
 from autowsgr.vision.ocr_rules import (
     LEVEL_DIGIT_CONFUSABLES,
     LEVEL_OCR_ALLOWLIST,
@@ -93,10 +93,13 @@ def to_legacy_format(screen: np.ndarray) -> tuple[np.ndarray, float, float]:
     return bgr, scale_y, scale_x
 
 
-def _match_ship_results(results: list[OCRResult]) -> list[tuple[OCRResult, str]]:
+def _match_ship_results(results: list[OCRResult], screen_width: int) -> list[tuple[OCRResult, str]]:
     """返回 OCR 结果中能够安全映射到唯一标准舰名的项目。"""
+    from autowsgr.ui.utils.ship_list_geometry import ShipListGeometryReader
+
+    columns = ShipListGeometryReader.column_bounds(screen_width)
     matches: list[tuple[OCRResult, str]] = []
-    for result in results:
+    for result in merge_ship_name_fragments(results, SHIPNAMES, columns=columns):
         text = result.text.strip()
         if not text:
             continue
@@ -170,7 +173,7 @@ def locate_ship_rows(
 
         # 对齐 legacy: recognize(multiple=True) -- 同一 DLL 行可含多个舰船名
         results = ocr.recognize(row_img)
-        matched_results = _match_ship_results(results)
+        matched_results = _match_ship_results(results, w)
         upscaled_results: list[OCRResult] = []
         result_scale = 1.0
 
@@ -184,7 +187,7 @@ def locate_ship_rows(
                 interpolation=cv2.INTER_CUBIC,
             )
             upscaled_results = ocr.recognize(upscaled)
-            matched_results = _match_ship_results(upscaled_results)
+            matched_results = _match_ship_results(upscaled_results, w * 2)
             result_scale = 2.0
 
         _log.debug(
@@ -467,7 +470,7 @@ def read_ship_levels(
 
         name_hits = [
             (name, _center_x(result.bbox, row_img.shape[1]))
-            for result, name in _match_ship_results(results)
+            for result, name in _match_ship_results(results, w)
         ]
 
         # 等级约束路径也仅在原图舰名失败时执行一次 2x 放大。
@@ -482,7 +485,7 @@ def read_ship_levels(
             upscaled_results = ocr.recognize(upscaled)
             name_hits = [
                 (name, _center_x(result.bbox, upscaled.shape[1]) / 2)
-                for result, name in _match_ship_results(upscaled_results)
+                for result, name in _match_ship_results(upscaled_results, w * 2)
             ]
             if not name_hits:
                 continue

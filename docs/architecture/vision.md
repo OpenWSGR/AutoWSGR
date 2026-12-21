@@ -200,12 +200,16 @@ class OCRResult:
 
 ### 舰船名模糊匹配
 
-`recognize_ship_name()` 使用 Levenshtein 编辑距离在 `SHIPNAMES` 数据库中查找最接近的候选：
+OCR 有时会将带间隔号的舰名拆成多个文本框。例如，同一艘船可能先后读出
+`彼得`、空文本和 `施持拉塞尔`。`merge_ship_name_fragments()` 先按横坐标还原顺序，
+仅在拼接文本与带间隔号的候选有唯一最近匹配且编辑距离不超过 1 时合框。
+准备页和选船列表要求各框中心位于同一列，选船点击和等级识别共用合框后的中心。
+无固定列的多舰区域要求文本框同行且相邻。单舰裁图缺少坐标时可按输入顺序尝试拼接。
 
-- 编辑距离 <= 阈值 → 返回候选名
-- 编辑距离 > 阈值 → 抛出 `ShipNameMismatchError`
-
-全局替换规则 `REPLACE_RULE` 处理常见 OCR 错误（如 `'鲍鱼' → '鲃鱼'`）。
+合框后仍使用 `ocr_rules.py` 中的舰名纠错和别名规则，再在候选池中匹配。
+`recognize_ship_name()` 未命中时返回 `None`。`recognize_ship_names()` 按顺序去重，
+默认跳过未命中文本，仅在指定 `max_threshold` 且距离超过该上限时抛出
+`ShipNameMismatchError`。
 
 ---
 

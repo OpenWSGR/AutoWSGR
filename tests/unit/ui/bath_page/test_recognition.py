@@ -109,6 +109,21 @@ def test_low_confidence_misread_name_uses_registered_correction() -> None:
     assert (card.name, card.repair_time) == ('鲃鱼', '00:29:59')
 
 
+def test_card_joins_split_name_before_matching_a_shorter_ship() -> None:
+    ocr = MagicMock()
+    ocr.recognize.side_effect = [
+        [
+            OCRResult('波特', 0.99, (114, 120, 150, 144)),
+            OCRResult('威廉', 0.91, (20, 122, 56, 146)),
+            OCRResult('D', 0.80, (76, 122, 94, 146)),
+        ],
+        [OCRResult('01:02:03', 1, (0, 0, 80, 12))],
+    ]
+    card = recognition._ocr_card(np.zeros((514, 174, 3), np.uint8), ocr, 100, 174, 1280)
+    assert card is not None
+    assert (card.name, card.repair_time) == ('威廉·D·波特', '01:02:03')
+
+
 def test_low_confidence_noise_inside_name_band_is_rejected() -> None:
     """降低置信度门槛后，名称带内的无关文本不得被猜成舰名。"""
     ocr = MagicMock()
