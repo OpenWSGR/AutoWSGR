@@ -24,6 +24,8 @@ TAG = f'v{VERSION}'
 WHEEL = f'autowsgr-{VERSION}-py3-none-any.whl'
 SDIST = f'autowsgr-{VERSION}.tar.gz'
 HASHES = {name: hashlib.sha256(name.encode()).hexdigest() for name in (WHEEL, SDIST)}
+NOTES = '## 升级注意事项\n\n- 请检查 `config.yaml`。\n\n## 修复\n\n- 修复识别问题。\n'
+ARTIFACT_HASHES = {**HASHES, f'{TAG}.md': hashlib.sha256(NOTES.encode()).hexdigest()}
 WRITES = [WHEEL, SDIST, 'tag', 'release']
 
 
@@ -38,6 +40,7 @@ class Registry:
     writes: list[str] = field(default_factory=list)
     fail: str = ''
     lost_response: str = ''
+    notes: str | None = NOTES
 
     def query(self, url: str, *, timeout: int) -> BytesIO:
         assert url == f'https://pypi.org/pypi/autowsgr/{VERSION}/json'
@@ -88,12 +91,14 @@ class Registry:
 
     def classify(self, args: tuple[str, ...], cwd: Path | None) -> str:
         if args[:2] == ('uv', 'build'):
-            assert cwd == self.dist.parent / 'source'
-            self.dist.mkdir(exist_ok=True)
+            assert cwd == self.dist.parents[1] / 'source'
+            self.dist.mkdir(parents=True, exist_ok=True)
             for name in HASHES:
                 (self.dist / name).write_bytes(name.encode())
             return 'build'
         if args[:3] == ('uv', 'publish', '--dry-run'):
+            assert {Path(name).name for name in args[-2:]} == set(HASHES)
+            assert not any(arg.endswith('.md') for arg in args)
             return 'validate'
         if args[:2] == ('uv', 'run'):
             assert '--isolated' in args
@@ -115,6 +120,13 @@ class Registry:
         assert args[:4] == ('gh', 'release', 'create', TAG)
         assert '--verify-tag' in args
         assert args[args.index('--target') + 1] == SHA
+        if self.notes is None:
+            assert '--generate-notes' in args
+            assert '--notes-file' not in args
+        else:
+            assert '--generate-notes' not in args
+            path = Path(args[args.index('--notes-file') + 1])
+            assert path.read_text(encoding='utf-8') == self.notes
         assert self.tag == SHA
         assert self.files == HASHES
         assert not self.released
@@ -123,18 +135,22 @@ class Registry:
 
 @pytest.fixture
 def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Registry:
-    registry = Registry(tmp_path / 'dist')
+    registry = Registry(tmp_path / 'release' / 'dist')
     source = tmp_path / 'source' / 'autowsgr'
     source.mkdir(parents=True)
     (source / '__init__.py').write_text(f'__version__ = "{VERSION}"', encoding='utf-8')
+    changelog = tmp_path / 'source' / 'changelog'
+    changelog.mkdir()
+    (changelog / f'{TAG}.md').write_text(NOTES, encoding='utf-8')
     monkeypatch.setattr(release, 'run', registry.run)
     monkeypatch.setattr(release, 'urlopen', registry.query)
     monkeypatch.setattr(release.time, 'sleep', lambda _: None)
     monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
     monkeypatch.setenv('GITHUB_OUTPUT', str(tmp_path / 'outputs'))
     monkeypatch.setenv('TARGET_SHA', SHA)
+    monkeypatch.setenv('GITHUB_SHA', SHA)
     monkeypatch.setenv('VERSION', VERSION)
-    monkeypatch.setenv('HASHES', json.dumps(HASHES))
+    monkeypatch.setenv('HASHES', json.dumps(ARTIFACT_HASHES))
     monkeypatch.setenv('UV_PUBLISH_TOKEN', 'test-only')
     return registry
 
@@ -144,15 +160,81 @@ def publish() -> None:
         release.main(stage)
 
 
+def test_repository_release_notes(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 合入前就检查真实源码版本和日志，预览不依赖 Actions 环境。"""
+    root = Path(__file__).resolve().parents[3]
+    monkeypatch.chdir(root)
+    release.main('notes')
+    path = root / 'changelog' / f'v{release.source_version(root)}.md'
+    assert capsys.readouterr().out == path.read_text(encoding='utf-8')
+
+
 def test_first_release_and_noop_retry(registry: Registry, tmp_path: Path) -> None:
+    changelog = tmp_path / 'source' / 'changelog'
+    (changelog / 'v2.1.9.md').write_text('上个版本', encoding='utf-8')
     release.main('build')
     outputs = dict(line.split('=', 1) for line in (tmp_path / 'outputs').read_text().splitlines())
     assert outputs['version'] == VERSION
-    assert json.loads(outputs['hashes']) == HASHES
+    assert json.loads(outputs['hashes']) == ARTIFACT_HASHES
+    # 发布任务只读下载的产物，不依赖当前工作树的正文。
+    (changelog / f'{TAG}.md').unlink()
     publish()
     assert registry.writes == WRITES
     registry.writes.clear()
     publish()
+    assert not registry.writes
+
+
+@pytest.mark.parametrize('problem', ['empty', 'wrong-version', 'missing-directory'])
+def test_invalid_notes_stop_before_publication(
+    registry: Registry, tmp_path: Path, problem: str
+) -> None:
+    path = tmp_path / 'source' / 'changelog' / f'{TAG}.md'
+    if problem == 'empty':
+        path.write_text(' \n', encoding='utf-8')
+    elif problem == 'wrong-version':
+        path.rename(path.with_name('v2.1.9.md'))
+    else:
+        path.unlink()
+        path.parent.rmdir()
+    with pytest.raises((ValueError, FileNotFoundError), match=TAG):
+        release.main('build')
+    assert not (tmp_path / 'outputs').exists()
+    assert not registry.writes
+
+
+def test_repair_release_before_changelog(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('GITHUB_SHA', OTHER)
+    path = tmp_path / 'source' / 'changelog' / f'{TAG}.md'
+    path.unlink()
+    # 新流程下的历史版本仍必须有对应日志。
+    with pytest.raises(FileNotFoundError):
+        release.main('build')
+    path.parent.rmdir()
+    registry.notes = None
+    registry.tag = SHA
+    registry.files.update(HASHES)
+    release.main('build')
+    outputs = dict(line.split('=', 1) for line in (tmp_path / 'outputs').read_text().splitlines())
+    monkeypatch.setenv('HASHES', outputs['hashes'])
+    publish()
+    assert registry.writes == ['release']
+
+
+@pytest.mark.parametrize('remove', [True, False])
+def test_modified_notes_stop_all_writes(registry: Registry, remove: bool) -> None:
+    release.main('build')
+    path = registry.dist.parent / f'{TAG}.md'
+    if remove:
+        path.unlink()
+    else:
+        path.write_text('已修改', encoding='utf-8')
+    with pytest.raises(RuntimeError, match='differ'):
+        publish()
     assert not registry.writes
 
 
@@ -299,6 +381,11 @@ def test_workflow_separates_build_from_privileged_release() -> None:
     assert 'needs.build.outputs.version' in publish_job['concurrency']['group']
     assert publish_job['concurrency']['cancel-in-progress'] is False
     assert 'needs.build.outputs.artifact' in str(publish_job['steps'])
+    upload = next(step for step in build['steps'] if step.get('id') == 'upload')
+    download = next(
+        step for step in publish_job['steps'] if 'download-artifact' in step.get('uses', '')
+    )
+    assert upload['with']['path'] == download['with']['path'] == '${{ runner.temp }}/release'
     # 有写权限的任务只检出解释器版本和实际测试的发布脚本，四个阶段都用隔离模式。
     checkout = next(
         step

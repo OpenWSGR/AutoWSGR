@@ -1,29 +1,38 @@
 ---
 name: release-backend
-description: 为 AutoWSGR Python 后端准备版本变更、通过上游 main 发布到 PyPI 和 GitHub Release、验证产物或恢复中断的发布。适用于后端发版、补发、版本号升级和发布故障。用户在本机更新安装时使用 autowsgr-setup。
+description: 处理 AutoWSGR 的“发个版”、升级后端版本号、编写中文更新日志（Changelog、Release Notes）、准备 Release PR、发布到 PyPI 和 GitHub Releases、验收或补发。本机安装升级使用 autowsgr-setup。
 ---
 
 # 发布 AutoWSGR 后端
 
-区分准备版本、实际发布、查状态与补发。只做用户请求的阶段。上游 `OpenWSGR/AutoWSGR` 的 `main` 变更 [autowsgr/__init__.py](../../../autowsgr/__init__.py) 会触发公开发布。未授权发布时不要合入这个文件的变更、重跑发布任务或创建标签。
+上游 `OpenWSGR/AutoWSGR` 的 `main` 变更 [autowsgr/__init__.py](../../../autowsgr/__init__.py) 会触发公开发布。先按用户请求确定终点。
 
-## 准备版本
+- 用户在本仓库直接说“发个版”时，发布 AutoWSGR Python 后端。未指定版本号就按变更范围选择，准备 Release PR、自审合入并跟进到验收完成。用户保留审核权时等待其审核。
+- 询问发版流程或版本、查看未发布变更或试写说明时，只读核对并返回结果。
+- 只要求准备发版或开 Release PR 时，完成下方准备步骤，停在草稿 PR。若用户指定只改本地文件，按指定范围操作。
+- 检查或恢复已有版本时，先读[恢复说明](references/recovery.md)。仅在获准补发时重跑任务，不另升版本。
 
-1. 核对上游、分支、目标提交和版本范围。待发布功能应已进入上游 `main`。从最新主线建独立分支，按[仓库约定](../../../AGENTS.md)准备开发环境与提交钩子。
-2. 新版只修改 `autowsgr/__init__.py` 的 `__version__`。[Hatch 配置](../../../pyproject.toml)动态读取该值。修复升补丁位，新功能升次版本，破坏兼容升主版本。已存在的同版本发布先走[状态核对与补发](references/recovery.md)。
-3. 推送前在仓库根目录完成所有检查。自动修复后复核、重新暂存并复跑。另查 `git diff --cached --check` 和相对目标分支的完整差异。
+## 准备 Release PR
+
+1. 核对上游、最近一次成功发布的标签、最新 `main` 提交和已有 Release PR。按[撰写更新日志](references/release-notes.md)逐项核对变更、选定版本并撰写中文正文。遇到同版本已发布或发布中断，转到[状态核对与补发](references/recovery.md)。
+2. 按[仓库约定](../../../AGENTS.md)从最新主线准备独立分支和工作区。同一 PR 只修改 `autowsgr/__init__.py` 的 `__version__`，新增 [changelog/](../../../changelog/) 下的 `vX.Y.Z.md`。保留历次日志。[Hatch](../../../pyproject.toml) 动态读取版本号。
+3. 从仓库根目录运行下列检查。第一条命令只预览本次 GitHub Release 正文。若检查自动修复了文件，复核、重新暂存并复跑。
 
 ```sh
+uv run --no-project python -I .agents/skills/release-backend/scripts/release_backend.py notes
 uv run --extra dev --frozen pre-commit run --all-files
 uv run --extra dev --frozen pytest -q
 git diff --check
+git diff --cached --check
 uv build
 ```
 
+4. 创建或更新单提交的 `chore(release): 发布 vX.Y.Z` PR。说明上一个标签、本次基线提交、版本选择依据、日志预览和检查结果。未授权正式发布时交付草稿链接，不合并、不创建标签。
+
 ## 发布与验收
 
-1. 通过 PR 合入上游 `main`，先确认 [Lint](../../../.github/workflows/lint.yml) 和 [Pytest](../../../.github/workflows/pytest.yml) 已通过。[发布流程](../../../.github/workflows/release.yml)独立触发，记录实际合入 SHA，跟踪对应的 `Release & Publish` 运行。标签与 Release 由流水线创建。
-2. 核对 [PyPI](https://pypi.org/project/autowsgr/) 的 wheel、sdist 文件名和 SHA-256 与已验证产物一致，检查 [GitHub Releases](https://github.com/OpenWSGR/AutoWSGR/releases) 的 `vX.Y.Z` 正式发布及其标签所指提交。出现不一致先读[恢复说明](references/recovery.md)，不要手动补传。
+1. 自审完整 diff，核对版本、日志、目标仓库和分支。若 `main` 前进，更新基线、补审新增变更并重新验证。确认最终提交的 [Lint](../../../.github/workflows/lint.yml) 和 [Pytest](../../../.github/workflows/pytest.yml) 必过项全绿，转为就绪并 squash 合入上游 `main`。记录合入 SHA，跟踪该提交的 [Release & Publish](../../../.github/workflows/release.yml)。由流水线创建标签及 Release。
+2. 核对 [PyPI](https://pypi.org/project/autowsgr/) 的 wheel、sdist 文件名和 SHA-256 与已验证产物一致，检查 [GitHub Releases](https://github.com/OpenWSGR/AutoWSGR/releases) 的正式版标签指向合入 SHA，正文与该提交的 `changelog/vX.Y.Z.md` 一致。出现不一致先读[恢复说明](references/recovery.md)，不要手动补传。
 3. 将下方版本替换为已发布版本，隔离安装并比对两处输出。汇报版本、实际提交、检查结果、发布链接和任何未完成项。
 
 ```sh
