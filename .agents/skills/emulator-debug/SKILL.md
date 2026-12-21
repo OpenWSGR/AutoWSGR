@@ -1,6 +1,6 @@
 ---
 name: emulator-debug
-description: 测量 AutoWSGR 模拟器的连接、截图和 ADB 耗时，排查无法识别模拟器、ADB 连错实例、scrcpy 连接失败、截图超时和缺少依赖等问题。也用于诊断 Windows 和 macOS 上 Google Android Emulator（AVD）的启动、显示和存储问题。
+description: 测量 AutoWSGR 模拟器的连接、截图和 ADB 耗时，排查无法识别模拟器、ADB 连错实例、MuMu 保活时只截到桌面、scrcpy 连接失败、截图超时和缺少依赖等问题。也用于诊断 Windows 和 macOS 上 Google Android Emulator（AVD）的启动、显示和存储问题。
 ---
 
 # 核对模拟器连接和性能
@@ -47,6 +47,8 @@ emulator:
 其他可选类型为 `MuMu`、`雷电`、`蓝叠`、`云手机`。MuMu 等使用 TCP 时，`serial` 填完整地址，如 `127.0.0.1:16384`。
 在 Windows 和 macOS 上，`UserConfig` 会尝试补全厂商模拟器的默认序列号、程序路径 `path` 和进程名 `process_name`。
 多开时不要依赖默认端口。WSL 下需要同时填写可访问的 `serial` 和 `path`。
+
+游戏已经运行却只截到桌面时，核对渠道包名和[游戏所在的显示屏](references/troubleshooting.md#游戏所在的显示屏)。
 
 ## 4. 按目标验证
 

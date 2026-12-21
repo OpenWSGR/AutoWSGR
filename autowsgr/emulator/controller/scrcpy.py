@@ -3,7 +3,7 @@
 通过 scrcpy 协议获取 H264 视频流并解码为截图；触控（click/swipe/long_tap）、
 按键和文本输入通过 scrcpy 控制流（INJECT_TOUCH_EVENT / INJECT_KEYCODE /
 INJECT_TEXT）实现，延迟远低于 ``adb shell input``。仅应用启停、运行检测等
-非实时操作仍走 ADB。
+非实时操作和显示屏查询仍走 ADB。
 
 使用方式::
 
@@ -18,6 +18,7 @@ INJECT_TEXT）实现，延迟远低于 ``adb shell input``。仅应用启停、�
 
 from __future__ import annotations
 
+import secrets
 import socket
 import struct
 import threading
@@ -26,6 +27,7 @@ from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from autowsgr.emulator.controller.display import find_package_display
 from autowsgr.emulator.controller.protocol import AndroidController, DeviceInfo
 from autowsgr.emulator.detector import (
     _find_adb,
@@ -86,6 +88,8 @@ _POINTER_ID_FINGER = -2
 
 # 同一手势内相邻控制消息（如 DOWN→UP、按键 DOWN→UP）之间的最小间隔。
 _MIN_GESTURE_INTERVAL = 0.01  # 10 毫秒
+_DISPLAY_CHECK_INTERVAL = 2.0
+_DISPLAY_QUERY_TIMEOUT = 2.0
 
 # 视频流标识不会复用，其他控制器重连后也不会与旧标识冲突。
 _STREAM_IDS = count(1)
@@ -125,7 +129,7 @@ class ScrcpyController(AndroidController):
 
     截图通过 scrcpy-server 提供的 H264 视频流解码获得（30+ fps）；
     触控（click/swipe/long_tap）、按键与文本输入通过 scrcpy 控制流实现，
-    相比 ``adb shell input`` 显著降低延迟。仅应用管理类操作仍走 ADB。
+    相比 ``adb shell input`` 显著降低延迟。应用管理和显示屏查询仍走 ADB。
 
     Parameters
     ----------
@@ -142,6 +146,8 @@ class ScrcpyController(AndroidController):
         视频流最大帧率（0 = 不限制）。
     screenshot_timeout:
         截图超时（秒），超过仍无帧时抛出异常。
+    package_name:
+        用于自动跟踪游戏显示屏的包名。也可由 start_app() 设置。
     """
 
     def __init__(
@@ -152,6 +158,8 @@ class ScrcpyController(AndroidController):
         bitrate: int = 8_000_000,
         max_fps: int = 0,
         screenshot_timeout: float = 10.0,
+        *,
+        package_name: str | None = None,
     ) -> None:
         self._serial = serial
         self._config = config
@@ -159,6 +167,11 @@ class ScrcpyController(AndroidController):
         self._bitrate = bitrate
         self._max_fps = max_fps
         self._screenshot_timeout = screenshot_timeout
+        self._package_name = package_name
+        self._fixed_display = config.display_id if config is not None else None
+        self._display_id = 0
+        self._last_display_check = float('-inf')
+        self._socket_name = 'scrcpy'
 
         self._device: AdbDevice | None = None
         self._resolution: tuple[int, int] = (0, 0)
@@ -175,8 +188,8 @@ class ScrcpyController(AndroidController):
         self._decode_thread: threading.Thread | None = None
         self._frame_ready = threading.Event()  # 首帧就绪或解码线程已退出
         self._frame_lock = threading.Lock()
-        self._reconnect_lock = threading.Lock()
-        self._control_lock = threading.Lock()  # 控制流写串行化
+        # 发送控制消息时也可能重连，切屏不能在编码坐标和写入之间替换 socket。
+        self._reconnect_lock = threading.RLock()
 
     # ── 连接 ──
 
@@ -210,12 +223,15 @@ class ScrcpyController(AndroidController):
             _log.warning('[Emulator] 无法获取设备分辨率，使用默认值 960x540')
 
         # ── 部署并启动 scrcpy-server ──
-        self._open_video_channel()
+        with self._reconnect_lock:
+            self._close_video_channel()
+            self._open_video_channel()
 
         _log.info(
-            '[Emulator] 已连接设备 (scrcpy): {} ({}x{})',
+            '[Emulator] 已连接设备 (scrcpy): {} ({}x{}, display_id={})',
             self._serial or 'auto',
             *self._resolution,
+            self._display_id,
         )
         return DeviceInfo(
             serial=self._serial or 'auto',
@@ -283,6 +299,9 @@ class ScrcpyController(AndroidController):
 
     def _start_server(self) -> None:
         """在设备上启动 scrcpy-server 进程。"""
+        # 旧服务端可能尚未退出。新视频和控制通道必须连到同一个新服务端。
+        scid = secrets.randbits(31)
+        self._socket_name = f'scrcpy_{scid:08x}'
         cmd = [
             f'CLASSPATH={_DEVICE_JAR_PATH}',
             'app_process',
@@ -294,6 +313,8 @@ class ScrcpyController(AndroidController):
             'video=true',
             'audio=false',
             'control=true',
+            f'display_id={self._display_id}',
+            f'scid={scid:08x}',
             f'max_size={self._max_size}',
             f'video_bit_rate={self._bitrate}',
             f'max_fps={self._max_fps}',
@@ -318,7 +339,7 @@ class ScrcpyController(AndroidController):
             try:
                 self._video_socket = dev.create_connection(
                     adbutils.Network.LOCAL_ABSTRACT,
-                    'scrcpy',
+                    self._socket_name,
                 )
                 break
             except Exception:
@@ -353,7 +374,7 @@ class ScrcpyController(AndroidController):
             try:
                 self._control_socket = dev.create_connection(
                     adbutils.Network.LOCAL_ABSTRACT,
-                    'scrcpy',
+                    self._socket_name,
                 )
                 break
             except Exception:
@@ -368,8 +389,33 @@ class ScrcpyController(AndroidController):
             pass
         _log.debug('[Emulator] scrcpy 控制通道已连接')
 
-    def _open_video_channel(self) -> None:
+    def _resolve_display_id(self) -> int:
+        """应用已退出时回到主屏。查询失败时保留当前屏，避免把操作发给桌面。"""
+        if self._fixed_display is not None:
+            return self._fixed_display
+        if not self._package_name:
+            return self._display_id
+
+        dev = self._require_device()
+        try:
+            # force-stop 后 dumpsys 可能短暂保留已停止应用的 Resumed 记录。
+            pids = dev.shell(['pidof', self._package_name], timeout=_DISPLAY_QUERY_TIMEOUT).strip()
+            if not pids:
+                return 0
+            if not all(pid.isdecimal() for pid in pids.split()):
+                raise ValueError('无法解析 pidof 返回的进程号')
+            dump = dev.shell('dumpsys activity activities', timeout=_DISPLAY_QUERY_TIMEOUT)
+            display = find_package_display(dump, self._package_name)
+        except Exception as exc:
+            _log.debug('[Emulator] 无法检测游戏显示屏，保留 {}: {}', self._display_id, exc)
+            return self._display_id
+        finally:
+            self._last_display_check = time.monotonic()
+        return 0 if display is None else display
+
+    def _open_video_channel(self, display_id: int | None = None) -> None:
         """初连和重连共用同一握手流程，只有成功解码首帧才返回。"""
+        self._display_id = self._resolve_display_id() if display_id is None else display_id
         self._deploy_server()
         try:
             self._start_server()
@@ -472,15 +518,22 @@ class ScrcpyController(AndroidController):
 
     def disconnect(self) -> None:
         serial = self._serial or 'auto'
-        self._close_video_channel()
-
-        self._device = None
-        self._resolution = (0, 0)
+        with self._reconnect_lock:
+            self._close_video_channel()
+            self._device = None
+            self._resolution = (0, 0)
+            self._display_id = 0
+            self._last_display_check = float('-inf')
         _log.info('[Emulator] 已断开设备连接: {}', serial)
 
     @property
     def resolution(self) -> tuple[int, int]:
         return self._resolution
+
+    @property
+    def display_id(self) -> int:
+        """视频和触控连接共同指向的 Android 逻辑显示屏。"""
+        return self._display_id
 
     def _require_device(self) -> AdbDevice:
         """返回已连接的设备实例，未连接时抛出异常。"""
@@ -533,24 +586,26 @@ class ScrcpyController(AndroidController):
                 _log.debug('[Scrcpy] 关闭 server stream 失败: {}', exc)
             self._server_stream = None
 
-    def _reopen_stream(self) -> None:
+    def _reopen_stream(self, display_id: int | None = None) -> None:
         """在保持 ADB 设备连接的前提下重建 scrcpy 视频流与控制流。"""
         self._close_video_channel()
-        self._open_video_channel()
-        _log.info('[Emulator] scrcpy 视频流已重连')
+        self._open_video_channel(display_id)
+        _log.info('[Emulator] scrcpy 视频和触控已重连 (display_id={})', self._display_id)
 
-    def _ensure_stream_alive(self) -> None:
-        """确保视频流可用，不可用时尝试一次重连。"""
-        # 另一个调用者可能已启动重连的解码线程，仍在等首帧更新分辨率。
-        if self._alive and self._frame_ready.is_set():
-            return
-
+    def _ensure_stream_alive(self, *, check_display: bool = False) -> None:
+        """断流时立即重新选屏。正常时只在截图前轮询，避免在手势中途换屏。"""
         with self._reconnect_lock:
-            if self._alive:
+            if not self._alive:
+                _log.warning('[Emulator] 检测到视频流未运行，尝试自动重连')
+                self._reopen_stream()
                 return
-
-            _log.warning('[Emulator] 检测到视频流未运行，尝试自动重连')
-            self._reopen_stream()
+            if not check_display or self._fixed_display is not None or not self._package_name:
+                return
+            if time.monotonic() - self._last_display_check >= _DISPLAY_CHECK_INTERVAL:
+                display_id = self._resolve_display_id()
+                if display_id != self._display_id:
+                    _log.info('[Emulator] 游戏显示屏变化: {} → {}', self._display_id, display_id)
+                    self._reopen_stream(display_id)
 
     # ── 控制流消息发送 ──
 
@@ -561,13 +616,21 @@ class ScrcpyController(AndroidController):
             raise EmulatorConnectionError('scrcpy 控制通道未连接')
         return self._control_socket
 
-    def _send_control(self, data: bytes | Callable[[], bytes]) -> None:
-        """串行写入控制消息。带坐标的消息要在重连完成后按最新尺寸编码。"""
+    def _send_control(
+        self, data: bytes | Callable[[], bytes], *, display_id: int | None = None
+    ) -> None:
+        """只在原屏重试，并在重连后按最新尺寸编码坐标。"""
+        target = self._display_id if display_id is None else display_id
 
         def message() -> bytes:
+            # 排队或重连期间游戏可能已退出，不能向桌面重放旧操作。
+            if self._display_id != target:
+                raise EmulatorConnectionError(
+                    f'显示屏已切换 ({target} → {self._display_id})，取消原屏输入'
+                )
             return data if isinstance(data, bytes) else data()
 
-        with self._control_lock:
+        with self._reconnect_lock:
             sock = self._require_control_socket()
             try:
                 sock.sendall(message())
@@ -605,6 +668,8 @@ class ScrcpyController(AndroidController):
         y: float,
         pressure: float = 1.0,
         pointer_id: int = _POINTER_ID_FINGER,
+        *,
+        display_id: int | None = None,
     ) -> None:
         """发送 INJECT_TOUCH_EVENT 控制消息（32 字节）。
 
@@ -624,9 +689,11 @@ class ScrcpyController(AndroidController):
                 0,  # buttons（触摸事件为 0）
             )
 
-        self._send_control(encode)
+        self._send_control(encode, display_id=display_id)
 
-    def _inject_keycode(self, key_code: int, action: int = _KEY_ACTION_UP) -> None:
+    def _inject_keycode(
+        self, key_code: int, action: int = _KEY_ACTION_UP, *, display_id: int | None = None
+    ) -> None:
         """发送 INJECT_KEYCODE 控制消息（14 字节）。
 
         布局：type(1) | action(1) | keycode(4) | repeat(4) | metastate(4)
@@ -639,7 +706,7 @@ class ScrcpyController(AndroidController):
             0,  # 重复次数
             0,  # 修饰键状态
         )
-        self._send_control(data)
+        self._send_control(data, display_id=display_id)
 
     def _inject_scroll(
         self,
@@ -705,7 +772,7 @@ class ScrcpyController(AndroidController):
 
     def capture_frame(self) -> CapturedFrame:
         """在同一次加锁读取中返回当前解码帧及其序号、时间。"""
-        self._ensure_stream_alive()
+        self._ensure_stream_alive(check_display=True)
 
         start = time.monotonic()
         while True:
@@ -743,6 +810,7 @@ class ScrcpyController(AndroidController):
     # ── 触控 ──
     # 引入一个开关，当参数为：click(x, y, delay=False) 时关闭延迟，该方法默认打开全局延迟，全局延迟可以在 config.py 内设置
     def click(self, x: float, y: float, *, delay: bool = True) -> None:
+        display_id = self._display_id
         w, h = self._resolution
         px, py = self._to_absolute(x, y)
         _log.debug(
@@ -755,9 +823,9 @@ class ScrcpyController(AndroidController):
             h,
             caller_info(),
         )
-        self._inject_touch(_ACTION_DOWN, x, y, pressure=1.0)
+        self._inject_touch(_ACTION_DOWN, x, y, pressure=1.0, display_id=display_id)
         time.sleep(_MIN_GESTURE_INTERVAL)  # DOWN/UP 间留出最小间隔，防止游戏来不及处理
-        self._inject_touch(_ACTION_UP, x, y, pressure=0.0)
+        self._inject_touch(_ACTION_UP, x, y, pressure=0.0, display_id=display_id)
 
         if delay:  # True 才走延迟
             time.sleep(operation_delay())
@@ -772,6 +840,7 @@ class ScrcpyController(AndroidController):
         *,
         delay: bool = True,
     ) -> None:
+        display_id = self._display_id
         px1, py1 = self._to_absolute(x1, y1)
         px2, py2 = self._to_absolute(x2, y2)
         ms = int(duration * 1000)
@@ -789,7 +858,7 @@ class ScrcpyController(AndroidController):
             caller_info(),
         )
         # 按下
-        self._inject_touch(_ACTION_DOWN, x1, y1, pressure=1.0)
+        self._inject_touch(_ACTION_DOWN, x1, y1, pressure=1.0, display_id=display_id)
         time.sleep(_MIN_GESTURE_INTERVAL)  # DOWN 后留出最小间隔，再开始 MOVE 插值
         # 在 duration 内插值若干 MOVE 事件，保证流畅滑动
         steps = max(1, ms // 16)  # ~60fps，每步约 16ms
@@ -798,12 +867,12 @@ class ScrcpyController(AndroidController):
             t = i / steps
             cx = x1 + (x2 - x1) * t
             cy = y1 + (y2 - y1) * t
-            self._inject_touch(_ACTION_MOVE, cx, cy, pressure=1.0)
+            self._inject_touch(_ACTION_MOVE, cx, cy, pressure=1.0, display_id=display_id)
             # 每步之间的间隔就是 swipe 本身的节奏（约 16ms/步），
             # 已经足够避免连续发送过快；max() 仅在极短 duration 下兜底。
             time.sleep(max(step_ms / 1000.0, _MIN_GESTURE_INTERVAL))
         # 抬起
-        self._inject_touch(_ACTION_UP, x2, y2, pressure=0.0)
+        self._inject_touch(_ACTION_UP, x2, y2, pressure=0.0, display_id=display_id)
 
         # 增加延迟，改动同 click_delay
         if delay:  # True 才走延迟
@@ -831,6 +900,7 @@ class ScrcpyController(AndroidController):
             time.sleep(operation_delay())
 
     def long_tap(self, x: float, y: float, duration: float = 1.0) -> None:
+        display_id = self._display_id
         px, py = self._to_absolute(x, y)
         ms = int(duration * 1000)
         _log.debug(
@@ -843,17 +913,18 @@ class ScrcpyController(AndroidController):
             caller_info(),
         )
         # 按下后保持不动，再抬起（与 input swipe 同点等价）
-        self._inject_touch(_ACTION_DOWN, x, y, pressure=1.0)
+        self._inject_touch(_ACTION_DOWN, x, y, pressure=1.0, display_id=display_id)
         time.sleep(duration)
-        self._inject_touch(_ACTION_UP, x, y, pressure=0.0)
+        self._inject_touch(_ACTION_UP, x, y, pressure=0.0, display_id=display_id)
 
     # ── 按键 ──
     def key_event(self, key_code: int, *, delay: bool = True) -> None:
+        display_id = self._display_id
         _log.debug('[Emulator] key_event({})  {}', key_code, caller_info())
         # 发送 DOWN + UP 完成一次按键
-        self._inject_keycode(key_code, action=_KEY_ACTION_DOWN)
+        self._inject_keycode(key_code, action=_KEY_ACTION_DOWN, display_id=display_id)
         time.sleep(_MIN_GESTURE_INTERVAL)  # DOWN/UP 间留出最小间隔
-        self._inject_keycode(key_code, action=_KEY_ACTION_UP)
+        self._inject_keycode(key_code, action=_KEY_ACTION_UP, display_id=display_id)
 
         # 增加延迟，改动同 click_delay
         if delay:  # True 才走延迟
@@ -875,9 +946,14 @@ class ScrcpyController(AndroidController):
     # ── 应用管理 ──
 
     def start_app(self, package: str, *, delay: bool = True) -> None:
-        dev = self._require_device()
         _log.info('[Emulator] 启动应用: {}  {}', package, caller_info())
-        dev.app_start(package)
+        with self._reconnect_lock:
+            dev = self._require_device()
+            self._package_name = package
+            # MuMu 可能在当前 scrcpy 临时镜像屏上启动应用。先撤下镜像，再定位新活动。
+            self._close_video_channel()
+            dev.app_start(package)
+            self._open_video_channel()
 
         # 增加延迟，改动同 click_delay
         if delay:  # True 才走延迟
