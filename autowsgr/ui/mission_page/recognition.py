@@ -54,6 +54,16 @@ def _is_claim_color(c: Color) -> bool:
     return c.r >= CLAIM_R_MIN and c.g >= CLAIM_G_MIN and c.b <= CLAIM_B_MAX
 
 
+def is_stable_reward_image(previous: np.ndarray | None, screen: np.ndarray) -> bool:
+    """排除纯色加载页和仍在变化的过场。画面稳定本身不能证明领到了奖励。"""
+    if previous is None or screen.shape != previous.shape:
+        return False
+    # 稀疏采样亮度，容许视频压缩带来的轻微波动。
+    current = cv2.cvtColor(screen[::16, ::16], cv2.COLOR_RGB2GRAY)
+    last = cv2.cvtColor(previous[::16, ::16], cv2.COLOR_RGB2GRAY)
+    return bool(current.std() >= 10 and cv2.absdiff(current, last).mean() <= 5)
+
+
 def find_button_rows(screen: np.ndarray) -> list[tuple[float, ButtonType]]:
     """扫描截图右侧, 定位所有 "前往"/"领取" 按钮行。
 
