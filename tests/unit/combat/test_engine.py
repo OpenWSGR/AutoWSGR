@@ -290,3 +290,29 @@ def test_run_combat_respects_stop_request() -> None:
         )
     assert result.flag is ConditionFlag.FIGHT_END
     assert result.node_count == 0
+
+
+def test_stalled_battle_result_is_recorded_once_and_aborts(engine: CombatEngine) -> None:
+    from autowsgr.infra import ActionFailedError
+
+    frame = CapturedFrame(np.zeros((2, 2, 3), dtype=np.uint8), 8, 2.0)
+    engine._plan = CombatPlan(name='battle', mode=CombatMode.BATTLE)
+    engine._plan.collect_result_info = True
+    engine._recognizer = CombatRecognizer(engine._ctx)
+    engine._recognizer.last_match = frame
+    with (
+        patch.object(engine._device, 'capture_frame', return_value=frame),
+        patch.object(engine._ctx.stop_event, 'wait', return_value=False),
+        patch.object(engine, '_update_state', return_value=CombatPhase.RESULT),
+        patch.object(engine, '_try_recovery') as recover,
+        patch('autowsgr.combat.handlers.detect_ship_stats', return_value=[]),
+        patch('autowsgr.combat.handlers.detect_result_grade', return_value='S'),
+        patch('autowsgr.combat.handlers.detect_mvp', return_value='MVP'),
+        patch('autowsgr.combat.handlers.click_result') as click,
+        pytest.raises(ActionFailedError, match='战役结算'),
+    ):
+        engine._step()
+    click.assert_called_once()
+    recover.assert_not_called()
+    assert len(engine.history.events) == 1
+    assert engine.history.events[0].result == 'S'

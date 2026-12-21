@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import time
+from enum import Enum, auto
 from typing import TYPE_CHECKING
 
 from autowsgr.combat.actions import (
@@ -33,9 +34,11 @@ from autowsgr.combat.actions import (
 from autowsgr.combat.history import CombatEvent, CombatHistory, EventType, FightResult
 from autowsgr.combat.plan import MODE_CATEGORIES, CombatMode, CombatPlan, NodeDecision
 from autowsgr.combat.recognition import detect_mvp
+from autowsgr.combat.recognizer import CombatStopRequestedError
 from autowsgr.combat.rules import RuleResult
 from autowsgr.combat.state import CombatPhase, ModeCategory
 from autowsgr.image_resources import TemplateKey
+from autowsgr.infra import ActionFailedError
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import ConditionFlag, Formation, ShipDamageState
 from autowsgr.ui.utils import wait_leave_page
@@ -46,6 +49,7 @@ if TYPE_CHECKING:
     from autowsgr.combat.node_fusion.enemy import EnemyObservation
     from autowsgr.combat.node_fusion.integration import TrackingSession
     from autowsgr.combat.recognizer import CombatRecognizer
+    from autowsgr.context import GameContext
     from autowsgr.emulator import AndroidController
     from autowsgr.emulator.frame import CapturedFrame
     from autowsgr.vision import OCREngine
@@ -73,6 +77,12 @@ _PHASE_HANDLERS: dict[CombatPhase, str] = {
 }
 
 
+class _ResultProgress(Enum):
+    ARRIVED = auto()
+    RETRY = auto()
+    UNCONFIRMED = auto()
+
+
 class PhaseHandlersMixin:
     """战斗状态处理器 Mixin。
 
@@ -93,6 +103,7 @@ class PhaseHandlersMixin:
     """
 
     # 类型提示 (供 IDE/mypy 在 Mixin 上下文使用)
+    _ctx: GameContext
     _device: AndroidController
     _plan: CombatPlan
     _ocr: OCREngine | None
@@ -526,6 +537,10 @@ class PhaseHandlersMixin:
             )
         return ConditionFlag.FIGHT_CONTINUE
 
+    def _check_result_stop(self) -> None:
+        if self._ctx.stop_event.is_set():
+            raise CombatStopRequestedError('结算时收到停止请求')
+
     def _click_result_until_closed(
         self,
         phase: CombatPhase,
@@ -535,70 +550,84 @@ class PhaseHandlersMixin:
         polls: int = 4,
         pass_through: tuple[CombatPhase, ...] = (),
     ) -> None:
-        """点击战果类页面继续，并验证已到达**已知后继状态**。
+        """逐次点击并复核合法后继，旧帧不证明点击被吞，也不算未知页面。
 
-        验证判据是到达验证而非"原页面签名消失"——点击 RESULT 战果页后,
-        游戏先进入**经验结算子页** (逐舰船经验, 对应 CombatPhase.EXP_SETTLEMENT):
-        若以"RESULT 消失"为成功判据, 复检会在经验页误判成功提前返回,
-        引擎随后等待 PROCEED/GET_SHIP 等状态全部落空
-        (实机 2026-08-15: 状态识别超时 → 恢复失败 → 强制重启)。
-
-        **快速点击 + 复检轮询**: 点击后每 *interval* 秒截图识别一次
-        (最多 *polls* 次), 在 ``[phase] + pass_through + 后继状态`` 集合上判定:
-          - 命中后继 → 成功返回;
-          - 命中 *pass_through* 中的页面 (如快速穿行模式的经验页) →
-            视为未到达, 继续点击跳过;
-          - 命中 *phase* → 点击被动画吞掉, 立即重试点击 (重试即动画等待);
-          - 识别不到 (过渡帧/页面渐变中) → **只等待不点击**: 对切换中的
-            页面盲目连点会穿透中间页, 落点若是 PROCEED 对话框还可能误触
-            按钮。窗口耗尽时，决战战果交回决战流程识别地图或浮窗，其他情况继续点击。
-
-        参数
-        ----------
-        phase:
-            待关闭页面的状态签名 (RESULT / GET_SHIP)。
-        attempts:
-            最大点击次数。
-        interval:
-            复检轮询间隔 (秒)。
-        polls:
-            每次点击后的复检轮询上限 (过渡帧最长等待 attempts x interval x polls)。
-        pass_through:
-            识别到即**继续点击跳过**的过渡页 (快速穿行模式的 EXP_SETTLEMENT)。
+        快速模式穿行经验页，慢速模式交回引擎。只有完整窗口里的新帧均
+        无法分类时，才沿用原有的未知页重试策略。决战交回外层识别地图。
         """
-        successors = self._result_successors(phase)
-        candidates = [phase, *pass_through, *successors]
-        for attempt in range(1, attempts + 1):
-            click_result(self._device)
-            for _ in range(polls):
-                time.sleep(interval)
-                screen = self._device.screenshot()
-                current = self._recognizer.identify_current(screen, candidates)
-                if current is None:
-                    continue  # 过渡帧: 只等待, 不点击 (防穿透/误触)
-                if current in pass_through:
-                    _log.debug(
-                        '[Combat] {} 到达过渡页 {} (第 {} 次点击), 继续点击跳过',
-                        phase.name,
-                        current.name,
-                        attempt,
-                    )
-                    break  # 过渡页: 继续点击 (与"被吞"同路径)
-                if current == phase:
-                    _log.warning(
-                        '[Combat] {} 页面未关闭 (第 {} 次点击), 延迟重试', phase.name, attempt
-                    )
-                    break  # 确认被吞 → 重试点击
-                _log.debug('[Combat] {} 已推进到 {}', phase.name, current.name)
-                return
-            else:
-                if phase == CombatPhase.RESULT and self._plan.mode == CombatMode.DECISIVE:
-                    _log.debug('[Combat] 决战战果点击后持续无法识别，交回决战流程')
+        clickable = (phase, *pass_through)
+        candidates = [*clickable, *self._result_successors(phase)]
+        previous = self._recognizer.last_match
+        deadline = time.monotonic() + attempts * interval * polls
+
+        for _ in range(attempts):
+            self._check_result_stop()
+            # 评级、舰名读取以及上次识别都可能耗时，点击前重新取最近帧。
+            frame = self._recognizer.capture_frame()
+            self._check_result_stop()
+            if previous is not None and previous.stream_id != frame.stream_id:
+                break
+            if frame.sequence is not None and frame.is_newer_than(previous, allow_static=False):
+                current = self._recognizer.identify_current(frame.image, candidates)
+                self._check_result_stop()
+                if current is not None and current not in clickable:
                     return
-                _log.debug(
-                    '[Combat] {} 点击后持续无法识别 (第 {} 次), 继续点击', phase.name, attempt
-                )
-        _log.error('[Combat] {} 页面点击 {} 次仍未推进, 继续执行', phase.name, attempts)
+            if time.monotonic() >= deadline:
+                break
+            click_result(self._device)
+            progress, previous = self._check_result_progress(
+                frame, candidates, clickable, polls, interval, deadline
+            )
+            if progress == _ResultProgress.ARRIVED:
+                return
+            if progress == _ResultProgress.UNCONFIRMED:
+                break
+
+        self._check_result_stop()
+        if self._plan.mode == CombatMode.BATTLE:
+            # 战役的 RESULT 本身就是终态，不能让 _make_decision 把停帧当作成功。
+            raise ActionFailedError('战役结算', '未确认已离开结算页')
+        _log.warning('[Combat] {} 未确认推进，停止点击并交回后续识别', phase.name)
+
+    def _check_result_progress(
+        self,
+        previous: CapturedFrame,
+        candidates: list[CombatPhase],
+        clickable: tuple[CombatPhase, ...],
+        polls: int,
+        interval: float,
+        deadline: float,
+    ) -> tuple[_ResultProgress, CapturedFrame]:
+        unknown = 0
+        for _ in range(polls):
+            # 动画保护和等新帧使用同一段预算，每个采样点只读最新帧。
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if self._ctx.stop_event.wait(min(interval, remaining)):
+                raise CombatStopRequestedError('结算时收到停止请求')
+            frame = self._recognizer.capture_frame()
+            self._check_result_stop()
+            if frame.stream_id != previous.stream_id:
+                break
+            if frame.sequence is not None and not frame.is_newer_than(previous, allow_static=False):
+                continue
+            previous = frame
+            current = self._recognizer.identify_current(frame.image, candidates)
+            self._check_result_stop()
+            if current is None:
+                unknown += 1
+                continue
+            if current in clickable:
+                return _ResultProgress.RETRY, frame
+            _log.debug('[Combat] {} 已推进到 {}', clickable[0].name, current.name)
+            return _ResultProgress.ARRIVED, frame
+
+        if unknown == polls and not (
+            self._plan.mode == CombatMode.DECISIVE and clickable[0] == CombatPhase.RESULT
+        ):
+            return _ResultProgress.RETRY, previous
+        return _ResultProgress.UNCONFIRMED, previous
 
     def _result_successors(self, phase: CombatPhase) -> list[CombatPhase]:
         """返回战果类页面点击后的**合法落点集合** (到达验证候选)。
@@ -621,7 +650,10 @@ class PhaseHandlersMixin:
             CombatPhase.GARRISON,  # 驻防: 仅 MAP 转移图含此状态
         ]
         end_phase = self._plan.end_phase
-        if end_phase is not None:
+        if self._plan.mode == CombatMode.BATTLE:
+            # 战役的状态机止于 RESULT，实际画面会返回地图的战役面板。
+            successors.append(CombatPhase.MAP_PAGE)
+        elif end_phase is not None and end_phase != phase:
             successors.append(end_phase)
         if phase == CombatPhase.RESULT:
             successors.append(CombatPhase.GET_SHIP)

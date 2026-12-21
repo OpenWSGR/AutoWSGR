@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, call
 
 import numpy as np
@@ -21,8 +22,14 @@ import pytest
 from autowsgr.combat import handlers as handlers_mod
 from autowsgr.combat.handlers import PhaseHandlersMixin
 from autowsgr.combat.plan import CombatMode
+from autowsgr.combat.recognizer import CombatRecognizer, CombatStopRequestedError
 from autowsgr.combat.state import CombatPhase
+from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.types import ConditionFlag
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 class _Host(PhaseHandlersMixin):
@@ -35,6 +42,14 @@ class _Host(PhaseHandlersMixin):
         end_phase: CombatPhase | None,
         collect_result_info: bool = True,
     ) -> None:
+        self._ctx = MagicMock()
+        self._ctx.ctrl = device
+        self.stop = MagicMock()
+        self.stop.is_set.return_value = False
+        self.stop.wait.return_value = False
+        self._ctx.stop_event = self.stop
+        recognizer.capture_frame.side_effect = CombatRecognizer(self._ctx).capture_frame
+        recognizer.last_match = None
         self._device = device
         self._recognizer = recognizer
         plan = MagicMock()
@@ -49,7 +64,7 @@ class _Host(PhaseHandlersMixin):
 
 
 def _make_host(
-    phase_results: list[CombatPhase | None],
+    phase_results: Sequence[CombatPhase | None],
     end_phase: CombatPhase | None = None,
     collect_result_info: bool = True,
 ) -> tuple[_Host, MagicMock, MagicMock]:
@@ -246,3 +261,89 @@ class TestHandleResultModes:
         assert event.event_type.name == 'RESULT'
         assert event.result == 'S'
         assert event.extra == {'mvp': '鲃鱼'}
+
+
+def _frame(sequence: int, stream: int = 1) -> CapturedFrame:
+    return CapturedFrame(np.zeros((2, 2, 3), dtype=np.uint8), sequence, sequence / 30, stream)
+
+
+@pytest.mark.parametrize(
+    'phase', [CombatPhase.RESULT, CombatPhase.EXP_SETTLEMENT, CombatPhase.GET_SHIP]
+)
+@pytest.mark.parametrize('recover', [False, True])
+def test_old_frame_never_causes_another_click(phase: CombatPhase, recover: bool) -> None:
+    host, device, recognizer = _make_host([CombatPhase.PROCEED])
+    recognizer.last_match = _frame(100)
+    device.capture_frame.side_effect = [_frame(100)] * 4 + [_frame(101 if recover else 100)]
+    host._click_result_until_closed(phase)
+    device.click.assert_called_once()
+    assert recognizer.identify_current.call_count == int(recover)
+    assert host.stop.wait.call_count == 4
+
+
+def test_same_pixels_new_frame_can_confirm_a_swallowed_click() -> None:
+    host, device, recognizer = _make_host([CombatPhase.RESULT, CombatPhase.PROCEED])
+    recognizer.last_match = _frame(100)
+    device.capture_frame.side_effect = [_frame(i) for i in (100, 101, 101, 102)]
+    host._click_result_until_closed(CombatPhase.RESULT)
+    assert device.click.call_count == 2
+    assert recognizer.identify_current.call_count == 2
+    assert host.stop.wait.call_args_list == [call(0.3), call(0.3)]
+
+
+@pytest.mark.parametrize('retry', [False, True])
+def test_recheck_before_click_avoids_clicking_successor(retry: bool) -> None:
+    phases = [CombatPhase.RESULT, CombatPhase.GET_SHIP] if retry else [CombatPhase.GET_SHIP]
+    host, device, recognizer = _make_host(phases)
+    recognizer.last_match = _frame(99 if not retry else 100)
+    device.capture_frame.side_effect = [_frame(i) for i in (100, 101, 102)]
+    host._click_result_until_closed(CombatPhase.RESULT)
+    assert device.click.call_count == int(retry)
+
+
+@pytest.mark.parametrize('all_new', [False, True])
+def test_only_a_full_window_of_new_unknown_frames_can_retry(all_new: bool) -> None:
+    host, device, recognizer = _make_host([None] * 4 + [CombatPhase.GET_SHIP])
+    recognizer.last_match = _frame(1)
+    device.capture_frame.side_effect = [_frame(i) for i in (1, 2, 3, 4 if all_new else 3, 5, 5, 6)]
+    host._click_result_until_closed(CombatPhase.RESULT)
+    assert device.click.call_count == (2 if all_new else 1)
+    assert recognizer.identify_current.call_count == (5 if all_new else 3)
+
+
+def test_stream_switch_cancels_retry() -> None:
+    host, device, recognizer = _make_host([])
+    recognizer.last_match = _frame(10)
+    device.capture_frame.side_effect = [_frame(10), _frame(11, stream=2)]
+    host._click_result_until_closed(CombatPhase.RESULT)
+    device.click.assert_called_once()
+    recognizer.identify_current.assert_not_called()
+
+
+def test_stop_after_capture_has_priority_over_late_frame() -> None:
+    host, device, recognizer = _make_host([])
+    recognizer.last_match = _frame(10)
+
+    def capture() -> CapturedFrame:
+        if device.click.called:
+            host.stop.is_set.return_value = True
+            return _frame(11)
+        return _frame(10)
+
+    device.capture_frame.side_effect = capture
+    with pytest.raises(CombatStopRequestedError):
+        host._click_result_until_closed(CombatPhase.RESULT)
+    device.click.assert_called_once()
+    recognizer.identify_current.assert_not_called()
+
+
+def test_battle_requires_confirmed_successor_despite_terminal_result() -> None:
+    host, device, recognizer = _make_host(
+        [CombatPhase.RESULT, CombatPhase.MAP_PAGE], CombatPhase.RESULT
+    )
+    host._plan.mode = CombatMode.BATTLE
+    recognizer.last_match = _frame(1)
+    device.capture_frame.side_effect = [_frame(i) for i in (1, 2, 2, 3)]
+    host._click_result_until_closed(CombatPhase.RESULT)
+    assert CombatPhase.MAP_PAGE in recognizer.identify_current.call_args.args[1]
+    assert device.click.call_count == 2

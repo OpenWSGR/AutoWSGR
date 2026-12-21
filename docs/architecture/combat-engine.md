@@ -147,6 +147,14 @@ START_FIGHT → FIGHT_CONDITION → SPOT_ENEMY_SUCCESS → FORMATION
 采集评级/MVP); 无要求计划快速穿行, 不经过经验页。见
 `CombatPlan.collect_result_info` (由 `conditions` 派生)。
 
+结算点击前重新取帧，检查是否已到后继页。点击后每 0.3 秒读取一次最新画面，
+每窗最多 4 次。重复的序号不触发匹配、补点，也不计入未知页次数。新序号仅表示
+完成了解码，仍需验证页面。无帧序号的控制器按原节奏截图。
+
+停帧或更换视频流时停止本轮点击。常规战、活动和演习交回后继识别。决战允许
+首屏直接接管地图和浮窗，继续点击结算需要新的画面。战役以战果为终态，
+另外检查返回的地图面板，未确认推进时抛出 `ActionFailedError`。
+
 分支节点：
 
 - `SPOT_ENEMY_SUCCESS` → `fight` (进入战斗) / `detour` (迂回) / `retreat` (撤退)
