@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import copy
-
+import autowsgr.constants.shipnames as shipnames_module
 from autowsgr.constants.shipnames import (
     DECISIVE_SKILL_NAMES,
     SHIPNAMES,
@@ -45,15 +44,15 @@ class TestUpdateShipnames:
     """update_shipnames 测试（涉及全局状态，需隔离）。"""
 
     def setup_method(self) -> None:
-        import autowsgr.constants.shipnames as shipnames_module
-
-        self._backup = copy.deepcopy(shipnames_module._EXTRA_SHIPNAMES)
+        self._original_names = SHIPNAMES.copy()
+        self._original_extra = shipnames_module._EXTRA_SHIPNAMES.copy()
+        # 初始化列表可能含有重复别名，决战也可能已追加舰名。每例从无额外名称的去重列表开始。
+        shipnames_module._EXTRA_SHIPNAMES.clear()
+        shipnames_module._rebuild_shipnames()
 
     def teardown_method(self) -> None:
-        import autowsgr.constants.shipnames as shipnames_module
-
-        shipnames_module._EXTRA_SHIPNAMES[:] = self._backup
-        shipnames_module._rebuild_shipnames()
+        shipnames_module._EXTRA_SHIPNAMES[:] = self._original_extra
+        SHIPNAMES[:] = self._original_names
 
     def test_prepend_order(self) -> None:
         """新名称应按顺序前置到 SHIPNAMES 前端。"""
