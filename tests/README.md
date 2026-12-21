@@ -30,8 +30,11 @@ uv run --extra dev --frozen pytest -n0 --no-cov tests/unit/server/routes/test_op
   `read_rgb` 加载截图。只依赖私有截图的用例在缺少样本时跳过，使用 `pytest -rs` 查看原因。
 
 强化实测样本默认从 `tests/fixtures/live-intensify/` 读取，可通过
-`AUTOWSGR_LIVE_FIXTURE_ROOT` 指向本机已有的样本根目录。真实 NCC 引擎测试需要
-`cascade_ncc`。另见[本地视觉回归图片库](../docs/developer/test_pkg.md)。
+`AUTOWSGR_LIVE_FIXTURE_ROOT` 指向本机已有的样本根目录。另见[本地视觉回归图片库](../docs/developer/test_pkg.md)。
+
+[WSG-NCC 真实 CPU 测试](unit/vision/test_ship_card_recognizer.py)用合成图片现场构建码本，
+验证低分拒识和正确匹配。默认 `uv sync` 安装锁定的 `cascade-ncc`，缺少引擎会导致测试失败。
+Ubuntu 3.12 还会从 sdist 构建 wheel，在隔离环境中用内置引擎重跑该测试。
 
 ## 手动验证
 

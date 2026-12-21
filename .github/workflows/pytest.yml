@@ -44,6 +44,19 @@ jobs:
       # installs the default dependencies, then fails with `Failed to spawn: pytest`.
       - name: Run tests with coverage
         run: uv run --extra dev --frozen pytest --cov-report=xml --junitxml=junit.xml
+      - name: Test the WSG-NCC CPU engine in the installed wheel
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          uv build --no-sources --out-dir "$RUNNER_TEMP/dist"
+          # Run outside the checkout so the wheel supplies both AutoWSGR and WSG-NCC.
+          uv run --directory "$RUNNER_TEMP" --isolated --no-project \
+            --with "$RUNNER_TEMP"/dist/*.whl --with pytest --with coverage \
+            python -I -m coverage run --data-file=.coverage.ncc \
+            --include='*/site-packages/autowsgr/vision/ship_card_recognizer.py' \
+            -m pytest -c /dev/null --import-mode=importlib -v \
+            "$GITHUB_WORKSPACE"/tests/unit/vision/test_ship_card_recognizer.py::test_wsg_ncc_real_cpu_engine_rejects_low_confidence_rgb_numpy_card
+          uv run --no-sync coverage combine --append "$RUNNER_TEMP/.coverage.ncc"
+          uv run --no-sync coverage xml
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         uses: codecov/codecov-action@v7
