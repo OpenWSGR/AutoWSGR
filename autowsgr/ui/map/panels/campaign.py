@@ -11,6 +11,7 @@ from autowsgr.infra.logger import get_logger
 from autowsgr.types import PageName
 from autowsgr.ui.map.base import BaseMapPage
 from autowsgr.ui.map.data import (
+    CAMPAIGN_CORE_CROPS,
     CAMPAIGN_POSITIONS,
     CAMPAIGN_REMAIN_CROP,
     CLICK_DIFFICULTY,
@@ -31,14 +32,70 @@ from autowsgr.vision import PixelChecker
 if TYPE_CHECKING:
     import numpy as np
 
+    from autowsgr.vision import OCREngine
+
 
 _log = get_logger('ui')
+
+
+def recognize_campaign_cores(screen: np.ndarray, ocr: OCREngine) -> tuple[int, ...] | None:
+    """按驱逐、巡洋、战列、航母、潜艇的顺序读库存。任何一格不可靠就放弃整组。"""
+    # 整行检测的返回顺序可能与屏幕顺序不同，分格识别也能保留漏读的位置。
+    images = []
+    for region in CAMPAIGN_CORE_CROPS:
+        cell = PixelChecker.crop(screen, *region)
+        # 根据白色数字收紧留白，避免个位数（尤其是 0）在宽框中被误读。
+        ys, xs = (cell.min(axis=2) >= 180).nonzero()
+        if not xs.size:
+            return None
+        pad = max(1, round(cell.shape[0] / 10))
+        top, left = max(0, ys.min() - pad), max(0, xs.min() - pad)
+        images.append(cell[top : ys.max() + pad + 1, left : xs.max() + pad + 1].copy())
+
+    rows = ocr.recognize_batch(images)
+    if len(rows) != len(images):
+        return None
+    counts = []
+    for row in rows:
+        if len(row) != 1:
+            return None
+        result = row[0]
+        text = result.text.strip()
+        if result.confidence < 0.95 or not re.fullmatch(r'[0-9]+', text):
+            return None
+        counts.append(int(text))
+    return tuple(counts)
 
 
 class CampaignPanelMixin(BaseMapPage):
     """Mixin: 战役面板操作 — 难度识别 / 切换 / 进入战役。"""
 
     # ── 查询 ─────────────────────────────────────────────────────────────
+
+    def get_campaign_core_counts(self) -> tuple[int, ...] | None:
+        """打开战役面板，等到连续两次读到相同的五项库存。"""
+        if self._ocr is None:
+            _log.warning('[UI] 无法读取改造核心库存，未提供 OCR 引擎')
+            return None
+        self.ensure_panel(MapPanel.BATTLE)
+        last_frame = None
+        previous = None
+        for _ in range(4):
+            time.sleep(0.25)
+            frame = self._ctrl.capture_frame()
+            if not frame.is_newer_than(last_frame, allow_static=True):
+                continue
+            last_frame = frame.snapshot()
+            screen = frame.image
+            if not self.is_current_page(screen) or self.get_active_panel(screen) != MapPanel.BATTLE:
+                previous = None
+                continue
+            counts = recognize_campaign_cores(screen, self._ocr)
+            if counts is not None and counts == previous:
+                return counts
+            previous = counts
+        _log.warning('[UI] 未能连续确认五种改造核心库存')
+        return None
 
     def get_campaign_remains(self) -> tuple[int, int] | None:
         """获取战役剩余次数。
@@ -112,7 +169,7 @@ class CampaignPanelMixin(BaseMapPage):
         Parameters
         ----------
         map_index:
-            战役编号 (1-5: 航母/潜艇/驱逐/巡洋/战列)。
+            战役编号 (1-5: 驱逐/巡洋/战列/航母/潜艇)。
         difficulty:
             难度 ``"easy"`` 或 ``"hard"``。
         campaign_name:

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import time
+from datetime import date
 from typing import TYPE_CHECKING
 
 from autowsgr.combat import CombatEngine, CombatMode, CombatPlan, CombatResult, NodeDecision
@@ -324,3 +325,44 @@ class CampaignRunner:
         )
 
         return self._engine.fight(plan, initial_ship_stats=ship_stats)
+
+
+class DailyCampaignRunner:
+    """日常调度每次只打一场，在同一个计划内复用当天选定的战役。"""
+
+    def __init__(self, ctx: GameContext, battle_type: str) -> None:
+        self._ctx = ctx
+        self._battle_type = battle_type
+        self._selection: tuple[date, str] | None = None
+
+    @property
+    def automatic(self) -> bool:
+        return self._battle_type in ('简单自动', '困难自动')
+
+    def select_campaign(self) -> str | None:
+        """执行时再读战役面板，避免排队时操作设备或跨日沿用旧目标。"""
+        if not self.automatic:
+            return self._battle_type
+
+        today = date.today()  # noqa: DTZ011  # 与日常调度的本地零点一致
+        if self._selection is not None and self._selection[0] == today:
+            return self._selection[1]
+
+        goto_page(self._ctx, PageName.MAP)
+        counts = MapPage(self._ctx).get_campaign_core_counts()
+        if counts is None:
+            return None
+
+        # 并列时按面板从左到右的顺序选取。
+        index = counts.index(min(counts)) + 1
+        name = self._battle_type.removesuffix('自动') + CAMPAIGN_NAMES[index]
+        self._selection = (today, name)
+        _log.info('[OPS] 改造核心库存 (驱逐/巡洋/战列/航母/潜艇) {}，今日战役 {}', counts, name)
+        return name
+
+    def run(self) -> list[CombatResult]:
+        name = self.select_campaign()
+        if name is None:
+            _log.warning('[OPS] 改造核心库存无法确认，暂缓战役')
+            return [CombatResult(flag=ConditionFlag.ACTION_FAILED)]
+        return CampaignRunner(self._ctx, name, times=1).run()

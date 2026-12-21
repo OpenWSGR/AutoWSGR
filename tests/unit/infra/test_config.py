@@ -17,7 +17,7 @@ from autowsgr.infra import (
     UserConfig,
     load_yaml,
 )
-from autowsgr.infra.config import LogConfig, resolve_ocr_gpu_enabled
+from autowsgr.infra.config import DailyAutomationConfig, LogConfig, resolve_ocr_gpu_enabled
 from autowsgr.types import (
     DestroyShipWorkMode,
     EmulatorType,
@@ -47,6 +47,18 @@ class TestEmulatorConfig:
         cfg = EmulatorConfig.model_validate({'type': '蓝叠', 'serial': '127.0.0.1:5555'})
         assert cfg.type == EmulatorType.bluestacks
         assert cfg.serial == '127.0.0.1:5555'
+
+
+@pytest.mark.parametrize('mode', ['简单自动', '困难自动', '简单巡洋', '困难潜艇'])
+def test_daily_campaign_types(mode: str) -> None:
+    cfg = DailyAutomationConfig.model_validate({'battle_type': mode})
+    assert cfg.battle_type == mode
+
+
+def test_daily_campaign_default_and_invalid_mode() -> None:
+    assert DailyAutomationConfig().battle_type == '困难自动'
+    with pytest.raises(ValidationError, match='battle_type'):
+        DailyAutomationConfig.model_validate({'battle_type': '困难未知'})
 
 
 # ── OCRConfig ──
