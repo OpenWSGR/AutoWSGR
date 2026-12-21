@@ -13,11 +13,13 @@ class CapturedFrame:
 
     相同序号代表同一张解码图像，即使调用者重复读取也不改变其身份。
     序号为 None 表示控制器无法提供帧标识，调用者不能把重复截图视为独立证据。
+    stream_id 在视频连接重建或换屏时变化，不能跨流沿用待重试的触控。
     """
 
     image: np.ndarray
     sequence: int | None
     captured_at: float
+    stream_id: int | None = None
 
     def snapshot(self) -> CapturedFrame:
         """保留观察时的像素，防止无解码序号的控制器复用缓冲区。"""
@@ -28,6 +30,12 @@ class CapturedFrame:
         if previous is None:
             return True
         if self.sequence is not None and previous.sequence is not None:
+            if (
+                self.stream_id is not None
+                and previous.stream_id is not None
+                and self.stream_id != previous.stream_id
+            ):
+                return True  # 新流的序号可能从头计数
             return self.sequence > previous.sequence
         return self.captured_at > previous.captured_at and (
             allow_static or not np.array_equal(previous.image, self.image)

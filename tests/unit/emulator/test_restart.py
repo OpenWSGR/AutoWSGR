@@ -172,7 +172,7 @@ def test_static_screen_with_healthy_adb_throttles_probes(session: _Session) -> N
     session.channels.assert_called_once()
 
 
-@pytest.mark.parametrize('fault', ['eof', 'stale', 'write'])
+@pytest.mark.parametrize('fault', ['eof', 'stale', 'write', 'wait'])
 def test_reboot_aborts_original_call_and_restores_device_only(
     session: _Session, fault: str
 ) -> None:
@@ -190,6 +190,8 @@ def test_reboot_aborts_original_call_and_restores_device_only(
     with pytest.raises(EmulatorRestartedError, match='中断'):
         if fault == 'write':
             ctrl.click(0.5, 0.5)
+        elif fault == 'wait':
+            ctrl.wait_for_new_frame(original, timeout=1)
         else:
             ctrl.screenshot()
     session.manager.request_restart.assert_called_once()

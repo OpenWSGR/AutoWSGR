@@ -62,6 +62,19 @@ class AndroidController(Protocol):
 - 通道顺序: **RGB**（非 OpenCV 默认的 BGR）
 - 数据类型: `uint8`
 
+### 等待新帧
+
+`capture_frame()` 返回最近的 `CapturedFrame`。反复读取同一帧不会更新序号或时间。
+已知序号时可调用 `ctrl.wait_for_new_frame(frame, timeout=0.5, stop_event=stop)`，
+取得同一流中序号更大的帧或新流的最新帧。允许跳号，静态画面超时或取消返回 `None`。
+仅实现截图的控制器没有帧序号，调用方仍按原间隔读取并验证页面。
+
+scrcpy 在发布、结束或重建视频流时唤醒所有读者。首帧握手独立于后续更新通知。
+超时为零时只检查缓存，正常等待保留显示屏检测及连接恢复。超时约束等帧时间，
+正在执行的 ADB 调用和重连仍有各自的超时。主动断开及模拟器重启会中止原请求。
+`stream_id` 变化表示视频流已更换，需要重新判断操作目标。
+`captured_at` 是本地解码发布时间，序号更新也可能是相同画面，操作结果仍需核对页面。
+
 ---
 
 ## ScrcpyController
