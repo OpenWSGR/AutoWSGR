@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from autowsgr.context import GameContext
     from autowsgr.context.ship import Ship
+    from autowsgr.ui.battle import FleetInfo
 
 
 _log = get_logger('ops')
@@ -355,6 +356,31 @@ class NormalFightRunner:
 
     # ── 出征准备 ──
 
+    def _read_prepared_fleet(self, page: BattlePreparationPage) -> FleetInfo:
+        """核对出征前的血条与指定编队。缺船时只重读一次，不重复换船或修理。"""
+        # 纯备选槽位虽没有固定主选，也必须有船。换船页最多处理前六个槽位。
+        targets = self._fleet_selection.slot_rules or self._fleet_selection.plain_fleet or ()
+        required_slots = range(min(len(targets), 6))
+        for attempt in range(2):
+            info = page.detect_fleet_info()
+            if ShipDamageState.SEVERE in info.ship_damage.values():
+                _log.error('[OPS] 出征前检测到大破舰船，退出程序')
+                raise ActionFailedError('出征前检测到大破舰船，退出程序')
+
+            missing = '、'.join(
+                str(slot + 1)
+                for slot in required_slots
+                if info.ship_damage.get(slot) in (None, ShipDamageState.NO_SHIP)
+            )
+            if not missing:
+                return info
+            reason = f'第 {self._fleet_id} 舰队的 {missing} 号位未检测到舰船'
+            if attempt == 0:
+                _log.warning('[OPS] {}，重新确认', reason)
+                time.sleep(0.3)
+
+        raise ActionFailedError(f'{reason}，已停止本次出征')
+
     def _prepare_for_battle(self) -> list[ShipDamageState]:
         """出征准备: 舰队选择、修理、检测血量。
 
@@ -407,11 +433,8 @@ class NormalFightRunner:
             page.apply_repair(RepairStrategy.SEVERE)
 
         # 检测战前舰队信息 (血量 + 等级)
-        fleet_info = page.detect_fleet_info()
+        fleet_info = self._read_prepared_fleet(page)
         ship_stats = [fleet_info.ship_damage.get(i, ShipDamageState.NORMAL) for i in range(6)]
-        if ShipDamageState.SEVERE in ship_stats:
-            _log.error('[OPS] 出征前检测到大破舰船，退出程序')
-            raise ActionFailedError('出征前检测到大破舰船，退出程序')
         ship_names = resolved_ship_names
         if ship_names is None:
             ship_names = self._fleet_selection.primary_names

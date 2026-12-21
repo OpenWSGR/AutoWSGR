@@ -26,6 +26,7 @@ from autowsgr.combat.fleet import (
 from autowsgr.infra import ActionFailedError
 from autowsgr.ops.normal_fight import NormalFightRunner, _require_fleet_change
 from autowsgr.types import ConditionFlag, PageName, ShipDamageState, ShipType
+from autowsgr.ui.battle import FleetInfo
 from autowsgr.ui.battle.fleet_change._detect import FleetSnapshot
 
 
@@ -163,20 +164,19 @@ class TestFleetPresetRules:
         assert selection.source is FleetSelectionSource.PLAN_PRESET
 
 
-class _FleetInfo:
-    def __init__(self) -> None:
-        self.ship_damage: dict[int, ShipDamageState] = {}
-
-    @staticmethod
-    def to_ships(_names: list[str | None] | None) -> list[object]:
-        return []
+def _fleet_info(size: int) -> FleetInfo:
+    return FleetInfo(
+        ship_damage={
+            i: ShipDamageState.NORMAL if i < size else ShipDamageState.NO_SHIP for i in range(6)
+        },
+    )
 
 
 class _BattlePreparationPage:
     def __init__(self) -> None:
         self.changed_fleet_id: int | None = None
         self.changed_rules: tuple[FleetSlotRule, ...] | None = None
-        self.last_changed_fleet: list[str | None] | None = ['导巡测试舰']
+        self.last_changed_fleet: list[str | None] | None = None
 
     @staticmethod
     def select_fleet(_fleet_id: int) -> None:
@@ -189,6 +189,7 @@ class _BattlePreparationPage:
     ) -> bool:
         self.changed_fleet_id = fleet_id
         self.changed_rules = rules
+        self.last_changed_fleet = [rule.preferred_name for rule in rules]
         return True
 
     @staticmethod
@@ -203,9 +204,8 @@ class _BattlePreparationPage:
     def apply_repair(_strategy: object) -> None:
         return None
 
-    @staticmethod
-    def detect_fleet_info() -> _FleetInfo:
-        return _FleetInfo()
+    def detect_fleet_info(self) -> FleetInfo:
+        return _fleet_info(len(self.changed_rules or ()))
 
     @staticmethod
     def start_battle() -> None:
@@ -379,7 +379,7 @@ class TestFleetSelectionCallChain:
         monkeypatch.setattr(page, 'detect_ship_damage', lambda _screen: {})
         monkeypatch.setattr(page, 'apply_supply', lambda: None)
         monkeypatch.setattr(page, 'apply_repair', lambda _strategy: None)
-        monkeypatch.setattr(page, 'detect_fleet_info', _FleetInfo)
+        monkeypatch.setattr(page, 'detect_fleet_info', lambda: _fleet_info(1))
         monkeypatch.setattr(page, 'start_battle', MagicMock())
         monkeypatch.setattr(page, '_open_choose_page', lambda _slot: FakeChooseShipPage())
         monkeypatch.setattr(normal_fight_module.time, 'sleep', lambda _seconds: None)
@@ -398,6 +398,91 @@ class TestFleetSelectionCallChain:
         runner.run()
 
         cast('MagicMock', page.start_battle).assert_called_once()
+
+
+class TestSortieFleetCheck:
+    @pytest.fixture
+    def page(self, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+        page = MagicMock(spec=normal_fight_module.BattlePreparationPage)
+        page.change_fleet.return_value = True
+        page.last_changed_fleet = list('ABCDEF')
+        monkeypatch.setattr(normal_fight_module, 'BattlePreparationPage', lambda _ctx: page)
+        monkeypatch.setattr(normal_fight_module.time, 'sleep', lambda _seconds: None)
+        return page
+
+    def test_failed_transfer_stops_before_supply(self, page: MagicMock):
+        page.change_fleet.return_value = False
+        runner = NormalFightRunner(_make_ctx(), CombatPlan(fleet_id=2, fleet=list('ABCDEF')))
+
+        with pytest.raises(ActionFailedError, match='fleet 编队失败'):
+            runner._prepare_for_battle()
+
+        page.apply_supply.assert_not_called()
+        page.start_battle.assert_not_called()
+
+    @pytest.mark.parametrize(
+        'plan',
+        [
+            CombatPlan(fleet_id=2, fleet=list('ABCDEF')),
+            CombatPlan.from_dict(
+                {
+                    'chapter': 'E',
+                    'fleet_id': 2,
+                    'fleet_presets': [{'ships': [*'ABCDE', {'candidates': ['F', 'G']}]}],
+                }
+            ),
+        ],
+        ids=['normal-fleet', 'event-candidates'],
+    )
+    def test_missing_sixth_ship_stops_sortie(self, page: MagicMock, plan: CombatPlan):
+        """#371 即使换船返回成功，出征前第六槽仍为空也不能出击。"""
+        page.detect_fleet_info.return_value = _fleet_info(5)
+        runner = NormalFightRunner(_make_ctx(), plan)
+
+        with pytest.raises(ActionFailedError, match='第 2 舰队的 6 号位'):
+            runner._prepare_for_battle()
+
+        assert page.detect_fleet_info.call_count == 2
+        page.change_fleet.assert_called_once()
+        page.start_battle.assert_not_called()
+
+    def test_transient_empty_slot_uses_rechecked_fleet(self, page: MagicMock):
+        recovered = _fleet_info(6)
+        recovered.ship_damage[5] = ShipDamageState.MODERATE
+        recovered.ship_levels[5] = 75
+        page.detect_fleet_info.side_effect = [_fleet_info(5), recovered]
+        runner = NormalFightRunner(_make_ctx(), CombatPlan(fleet_id=2, fleet=list('ABCDEF')))
+
+        stats = runner._prepare_for_battle()
+
+        assert stats[5] == ShipDamageState.MODERATE
+        assert runner._fleet_ships is not None
+        assert runner._fleet_ships[5].level == 75
+        page.apply_supply.assert_called_once()
+        page.apply_repair.assert_called_once()
+        page.start_battle.assert_called_once()
+
+    @pytest.mark.parametrize('recheck', [False, True])
+    def test_severe_damage_always_stops_sortie(self, page: MagicMock, recheck: bool):
+        damaged = _fleet_info(5)
+        damaged.ship_damage[0] = ShipDamageState.SEVERE
+        page.detect_fleet_info.side_effect = [_fleet_info(5), damaged] if recheck else [damaged]
+        runner = NormalFightRunner(_make_ctx(), CombatPlan(fleet_id=2, fleet=list('ABCDEF')))
+
+        with pytest.raises(ActionFailedError, match='大破'):
+            runner._prepare_for_battle()
+
+        page.start_battle.assert_not_called()
+
+    def test_no_requested_fleet_allows_empty_slots(self, page: MagicMock):
+        page.detect_fleet_info.return_value = _fleet_info(2)
+        runner = NormalFightRunner(_make_ctx(), CombatPlan(fleet_id=2))
+
+        runner._prepare_for_battle()
+
+        page.change_fleet.assert_not_called()
+        page.detect_fleet_info.assert_called_once()
+        page.start_battle.assert_called_once()
 
 
 class TestEventNormalMerge:
