@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from threading import Event
 from time import monotonic
 from typing import TYPE_CHECKING
 
@@ -87,6 +88,30 @@ class AndroidController(ABC):
         """兼容截图实现；未知帧标识保留 None，时间为本次采集完成时间。"""
         image = self.screenshot()
         return CapturedFrame(image=image, sequence=None, captured_at=monotonic())
+
+    def wait_for_new_frame(
+        self, after: CapturedFrame, *, timeout: float, stop_event: Event | None = None
+    ) -> CapturedFrame | None:
+        """等待序号更新，返回最新帧。超时、停止或无法判断帧身份时返回 None。
+
+        仅提供 screenshot 的控制器继续由调用者按原有节奏读取。
+        有帧序号但没有解码通知的控制器使用有界轮询。
+        """
+        if after.sequence is None:
+            return None
+        stop = stop_event if stop_event is not None else Event()
+        deadline = monotonic() + timeout
+        while not stop.is_set():
+            frame = self.capture_frame()
+            if frame.sequence is None or stop.is_set():
+                return None
+            if frame.is_newer_than(after, allow_static=False):
+                return frame
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            stop.wait(min(remaining, 0.01))
+        return None
 
     # ── 触控 ──
 

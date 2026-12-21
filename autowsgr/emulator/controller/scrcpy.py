@@ -203,6 +203,7 @@ class ScrcpyController(AndroidController):
         self._decode_thread: threading.Thread | None = None
         self._frame_ready = threading.Event()  # 首帧就绪或解码线程已退出
         self._frame_lock = threading.Lock()
+        self._frame_changed = threading.Condition(self._frame_lock)
         # 发送控制消息时也可能重连，切屏不能在编码坐标和写入之间替换 socket。
         self._reconnect_lock = threading.RLock()
         self._restart: EmulatorRestart | None = None
@@ -458,13 +459,14 @@ class ScrcpyController(AndroidController):
 
     def _start_decode_thread(self) -> None:
         """启动后台 H264 解码线程。"""
-        with self._frame_lock:
+        with self._frame_changed:
             self._stream_id = _next_stream_id()
             self._last_frame = None
             self._last_frame_sequence = None
             self._last_frame_captured_at = None
             self._frame_ready.clear()
-        self._alive = True
+            self._alive = True
+            self._frame_changed.notify_all()
         self._decode_thread = threading.Thread(
             target=self._stream_loop,
             args=(self._stream_id,),
@@ -522,14 +524,15 @@ class ScrcpyController(AndroidController):
                 _log.warning('[Emulator] scrcpy 视频流异常: {}', exc)
         finally:
             # 解析或解码失败也必须触发重连，旧线程退出时不能停用新连接。
-            with self._frame_lock:
+            with self._frame_changed:
                 if stream_id == self._stream_id:
                     self._alive = False
                     self._frame_ready.set()
+                    self._frame_changed.notify_all()
 
     def _publish_frame(self, image: np.ndarray, stream_id: int) -> None:
         """原子发布图像与解码元数据，丢弃已停用视频流的帧。"""
-        with self._frame_lock:
+        with self._frame_changed:
             if stream_id != self._stream_id:
                 return
             self._last_frame = image
@@ -541,6 +544,7 @@ class ScrcpyController(AndroidController):
                 _log.info('[Emulator] scrcpy 视频分辨率: {}x{}', w, h)
                 self._resolution = (w, h)
             self._frame_ready.set()
+            self._frame_changed.notify_all()
 
     def disconnect(self) -> None:
         serial = self._serial or 'auto'
@@ -572,13 +576,14 @@ class ScrcpyController(AndroidController):
     def _close_video_channel(self) -> None:
         # 等待解码线程退出前先停用视频流，避免接收或解码阻塞的线程
         # 超过等待时限后继续发布旧帧。
-        with self._frame_lock:
+        with self._frame_changed:
             self._alive = False
             self._stream_id = _next_stream_id()
             self._frame_ready.clear()
             self._last_frame = None
             self._last_frame_sequence = None
             self._last_frame_captured_at = None
+            self._frame_changed.notify_all()
 
         if self._control_socket is not None:
             try:
@@ -867,6 +872,17 @@ class ScrcpyController(AndroidController):
     def screenshot(self) -> np.ndarray:
         return self.capture_frame().image
 
+    def _cached_frame_locked(self) -> CapturedFrame | None:
+        """持有帧锁时读取同一次发布的画面与元数据。"""
+        if not self._alive or self._last_frame is None or self._last_frame_captured_at is None:
+            return None
+        return CapturedFrame(
+            self._last_frame,
+            self._last_frame_sequence,
+            self._last_frame_captured_at,
+            self._stream_id,
+        )
+
     def capture_frame(self) -> CapturedFrame:
         """在同一次加锁读取中返回当前解码帧及其序号、时间。"""
         boot_id = self._boot_id
@@ -880,9 +896,7 @@ class ScrcpyController(AndroidController):
                 # 查询显示屏期间解码线程仍可能退出，读取缓存帧时要一起核对流状态。
                 alive = self._alive
                 stream_id = self._stream_id
-                frame = self._last_frame
-                sequence = self._last_frame_sequence
-                captured_at = self._last_frame_captured_at
+                frame = self._cached_frame_locked()
 
             if not alive:
                 if stream_id != initial_stream_id:
@@ -893,24 +907,58 @@ class ScrcpyController(AndroidController):
 
             if frame is not None:
                 elapsed = time.monotonic() - start
-                h, w = frame.shape[:2]
+                h, w = frame.image.shape[:2]
                 _log.trace(
                     '[Emulator] 截图完成 {}x{} 耗时={:.3f}s',
                     w,
                     h,
                     elapsed,
                 )
-                return CapturedFrame(
-                    image=frame,
-                    sequence=sequence,
-                    captured_at=captured_at if captured_at is not None else time.monotonic(),
-                )
+                return frame
 
             if time.monotonic() - start > self._screenshot_timeout:
                 raise EmulatorConnectionError(
                     f'截图超时 ({self._screenshot_timeout}s)，scrcpy 视频流无数据'
                 )
             time.sleep(0.01)
+
+    def wait_for_new_frame(
+        self,
+        after: CapturedFrame,
+        *,
+        timeout: float,
+        stop_event: threading.Event | None = None,
+    ) -> CapturedFrame | None:
+        """等待解码线程发布新帧。超时只表示没有更新，静态画面仍可用。"""
+        if after.sequence is None:
+            return None
+        boot_id = self._boot_id
+        initial_stream_id = self._stream_id
+        deadline = time.monotonic() + timeout
+        while stop_event is None or not stop_event.is_set():
+            if timeout > 0:
+                self._ensure_stream_alive(check_display=True)
+            # 只在读快照时持重连锁。换屏和重启必须能在等待期间完成。
+            with self._reconnect_lock, self._frame_lock:
+                self._check_boot(boot_id)
+                if not self._alive and initial_stream_id != self._stream_id:
+                    raise EmulatorConnectionError('scrcpy 视频流重连后再次中断，无法等帧')
+                frame = self._cached_frame_locked()
+            if stop_event is not None and stop_event.is_set():
+                return None
+            if frame is not None and frame.is_newer_than(after, allow_static=False):
+                return frame
+
+            with self._frame_changed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                # 再检查一次，避免在读快照与进入等待之间错过通知。
+                if self._alive and (frame.sequence if frame else None) == self._last_frame_sequence:
+                    self._frame_changed.wait(min(remaining, 0.05))
+            if time.monotonic() >= deadline:
+                return None
+        return None
 
     # ── 触控 ──
     # 引入一个开关，当参数为：click(x, y, delay=False) 时关闭延迟，该方法默认打开全局延迟，全局延迟可以在 config.py 内设置

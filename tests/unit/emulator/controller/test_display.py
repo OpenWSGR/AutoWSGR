@@ -257,6 +257,20 @@ def test_running_game_migration_rebuilds_video_and_control_together(
     previous_control.sendall.assert_not_called()
 
 
+def test_wait_rechecks_display_even_when_old_screen_keeps_publishing(
+    session: DisplaySession,
+) -> None:
+    ctrl = session.ctrl
+    first = ctrl.capture_frame()
+    ctrl._publish_frame(first.image, ctrl._stream_id)
+    session.dump = activity_dump(6)
+    session.now += 2
+    frame = ctrl.wait_for_new_frame(first, timeout=1)
+    assert frame is not None
+    assert frame.stream_id != first.stream_id
+    assert np.all(frame.image == 6)
+
+
 def test_screenshot_display_queries_are_rate_limited(session: DisplaySession) -> None:
     session.queries.clear()
     for _ in range(10):
