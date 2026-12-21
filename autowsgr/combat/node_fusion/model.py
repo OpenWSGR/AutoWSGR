@@ -58,6 +58,12 @@ class FusionProfile:
     min_travel_seconds: float | None = 1.0
     travel_time_margin: float = 0.05
 
+    def can_arrive(self, departed_at: float | None, captured_at: float) -> bool:
+        """按采集时刻判断是否可能到达下一点。没有航行下限时不排除任何帧。"""
+        if departed_at is None or self.min_travel_seconds is None:
+            return True
+        return captured_at - departed_at >= self.min_travel_seconds - self.travel_time_margin
+
     def __post_init__(self) -> None:
         probabilities = (
             'ship_accuracy',
@@ -305,10 +311,12 @@ class FusionTracker:
         signature = None if enemy is None else (enemy.ships, enemy.formation, enemy.detour)
         # 跨过已验证的航行下限会增加新的时间信息。
         # 其他重复索敌不能反复平分迂回先验，凭空增加已离开的权重。
-        minimum = self.profile.min_travel_seconds
-        bound = 0 if minimum is None else minimum - self.profile.travel_time_margin
         eligibility = frozenset(
-            (state.node, state.pending_since, obs.timestamp - state.pending_since >= bound)
+            (
+                state.node,
+                state.pending_since,
+                self.profile.can_arrive(state.pending_since, obs.timestamp),
+            )
             for state in self._layers[-1].states
             if state.stage == _DETOUR and state.pending_since is not None
         )

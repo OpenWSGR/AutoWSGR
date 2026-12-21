@@ -71,7 +71,7 @@ class MapDynamics:
         self, state: _State, obs: FusionObservation, stage: str
     ) -> list[tuple[_State, float, str, tuple[str, ...]]]:
         """页面只确认本段证据支持的点，不根据遭遇次数推进一条边。"""
-        if not self._can_arrive(state, obs.timestamp):
+        if not self.profile.can_arrive(state.pending_since, obs.timestamp):
             return []
         if state.stage == _NAV and state.leg_observed:
             # 页面证据在本段位置分布上评分，不因出现按钮再展开一次可达节点。
@@ -168,21 +168,13 @@ class MapDynamics:
             if len(route.nodes) >= 2
         ]
 
-    def _can_arrive(self, state: _State, timestamp: float) -> bool:
-        minimum = self.profile.min_travel_seconds
-        return not (
-            minimum is not None
-            and state.pending_since is not None
-            and timestamp - state.pending_since < minimum - self.profile.travel_time_margin
-        )
-
     def _arrivals(
         self,
         state: _State,
         stage: str,
         timestamp: float,
     ) -> list[tuple[_State, float, str, tuple[str, ...]]]:
-        if not self._can_arrive(state, timestamp):
+        if not self.profile.can_arrive(state.pending_since, timestamp):
             return []
         options = []
         for nav, prior, _, _ in self._navigation(state):
@@ -317,7 +309,7 @@ class MapDynamics:
     ) -> list[tuple[_State, float, str, tuple[str, ...]]]:
         if state.stage == _RETURN or not self.map_data.nodes[state.node].next_nodes:
             return [(replace(state, stage=_END), 1.0, 'same_encounter', ())]
-        if not self._can_arrive(state, timestamp) or (
+        if not self.profile.can_arrive(state.pending_since, timestamp) or (
             state.stage == _DETOUR and state.detour_succeeds is False
         ):
             return []

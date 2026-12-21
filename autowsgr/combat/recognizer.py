@@ -299,6 +299,7 @@ class CombatRecognizer:
         candidates: list[CombatPhase],
         *,
         poll_action: Callable[[np.ndarray], None] | None = None,
+        phase_allowed: Callable[[CombatPhase, CapturedFrame], bool] | None = None,
     ) -> CombatPhase:
         """等待候选状态之一出现。
 
@@ -310,6 +311,8 @@ class CombatRecognizer:
             候选状态列表。
         poll_action:
             每轮匹配前执行的动作（如点击加速、节点追踪等）。
+        phase_allowed:
+            按本帧采集时间排除尚不可能出现的阶段，不重置等待超时。
 
         Returns
         -------
@@ -349,6 +352,8 @@ class CombatRecognizer:
                 poll_action(screen)
 
             for phase, sig in phase_sigs:
+                if phase_allowed is not None and not phase_allowed(phase, frame):
+                    continue
                 if (
                     sig.template_key is None
                     and sig.pixel_signature is None
