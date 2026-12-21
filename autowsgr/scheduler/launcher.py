@@ -135,6 +135,7 @@ class Launcher:
         ctrl = ScrcpyController(
             serial=cfg.emulator.serial,
             config=cfg.emulator,
+            max_fps=cfg.emulator.max_fps,
             package_name=cfg.account.package_name,
         )
         try:

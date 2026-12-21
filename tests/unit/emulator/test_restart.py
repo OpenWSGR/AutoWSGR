@@ -74,9 +74,9 @@ class _Session:
         self.adb_cmd = MagicMock(return_value=_BEFORE)
         monkeypatch.setattr(recovery.EmulatorRestart, '_run_adb', self.adb_cmd)
         self.config = EmulatorConfig(
-            type=EmulatorType.leidian, serial='emulator-5556', auto_restart=True
+            type=EmulatorType.leidian, serial='emulator-5556', auto_restart=True, max_fps=15
         )
-        self.ctrl = ScrcpyController(config=self.config)
+        self.ctrl = ScrcpyController(config=self.config, max_fps=self.config.max_fps)
         self.sockets: list[MagicMock] = []
         self.channels = MagicMock(side_effect=self._publish)
         monkeypatch.setattr(self.ctrl, '_open_video_channel', self.channels)
@@ -205,6 +205,10 @@ def test_reboot_aborts_original_call_and_restores_device_only(
     fresh = ctrl.capture_frame()
     assert fresh.is_newer_than(original, allow_static=False)
     assert np.all(fresh.image == 2)
+    with patch('autowsgr.emulator.controller.scrcpy.time.sleep'):
+        ctrl._start_server()
+    command = session.adb.device.return_value.shell.call_args.args[0]
+    assert [arg for arg in command if arg.startswith('max_fps=')] == ['max_fps=15']
     session.lose_device()
     with pytest.raises(EmulatorConnectionError, match='已尝试'):
         ctrl.screenshot()

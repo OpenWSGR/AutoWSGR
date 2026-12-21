@@ -165,6 +165,7 @@ class DisplaySession:
         self.ctrl = ScrcpyController(
             serial='test',
             config=EmulatorConfig(display_id=fixed),
+            max_fps=30,
             package_name=package,
             screenshot_timeout=0.1,
         )
@@ -248,6 +249,10 @@ def test_running_game_migration_rebuilds_video_and_control_together(
     previous_video.close.assert_called_once()
     previous_control.close.assert_called_once()
     assert 'display_id=6' in session.servers[-1]
+    for command in session.servers:
+        assert [arg for arg in command if arg.startswith('max_fps=')] == ['max_fps=30']
+        assert 'video_bit_rate=8000000' in command
+        assert 'max_size=0' in command
     names = [call.args[1] for call in session.device.create_connection.call_args_list]
     assert names[0] == names[1] != names[2] == names[3]
     assert f'scid={names[-1].removeprefix("scrcpy_")}' in session.servers[-1]

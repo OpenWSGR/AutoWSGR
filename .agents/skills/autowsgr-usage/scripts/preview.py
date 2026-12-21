@@ -60,6 +60,7 @@ def preview(config: UserConfig, plan: str | None = None, fleet_id: int | None = 
     data['destroy_ship_work_mode'] = config.destroy_ship_work_mode.name
     data['emulator_type'] = config.emulator.type.value
     data['emulator_auto_restart'] = config.emulator.auto_restart
+    data['emulator_max_fps'] = config.emulator.max_fps
     data['game_app'] = config.account.game_app.value
     if plan is not None:
         data.pop('daily_automation')

@@ -76,6 +76,8 @@ class EmulatorConfig(BaseModel):
     """ADB serial 地址。None = 自动检测"""
     display_id: int | None = Field(default=None, ge=0, le=2**31 - 1)
     """Android 显示屏编号。None = 按游戏包名自动检测；0 为默认显示屏。"""
+    max_fps: int = Field(default=0, ge=0, strict=True)
+    """scrcpy 视频流帧率上限，0 表示不限制。创建控制器时生效。"""
     process_name: str | None = None
     """模拟器进程名。None = 自动推断"""
     auto_restart: bool = Field(default=False, strict=True)
