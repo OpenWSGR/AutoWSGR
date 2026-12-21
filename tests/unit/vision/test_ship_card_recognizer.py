@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sys
-import types
 import zipfile
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
@@ -16,6 +15,7 @@ from autowsgr.vision.ship_card_recognizer import (
     ShipCardRecognitionError,
     WsgNccShipCardRecognizer,
     _canonical_ships,
+    cascade_ncc,
     load_default_ship_card_recognizer,
     wsg_ncc_costume_ship_id,
 )
@@ -264,7 +264,7 @@ def test_wsg_ncc_adapter_uses_library_top_match(tmp_path: Path) -> None:
     assert identity.ship_id == 84
 
 
-def test_wsg_ncc_adapter_enriches_private_metadata_from_manifest(tmp_path: Path) -> None:
+def test_wsg_ncc_adapter_enriches_gallery_metadata_from_manifest(tmp_path: Path) -> None:
     metadata = tmp_path / 'gallery_meta.json'
     metadata.write_text(
         json.dumps(
@@ -563,7 +563,7 @@ def test_wsg_ncc_metadata_ignores_identity_missing_from_manifest(tmp_path: Path)
     assert recognizer.recognize([np.zeros((405, 192, 3), dtype=np.uint8)]) == [None]
 
 
-def test_wsg_ncc_data_directory_loader_adds_bundled_python_runtime(
+def test_wsg_ncc_data_directory_does_not_override_installed_runtime(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -579,21 +579,21 @@ def test_wsg_ncc_data_directory_loader_adds_bundled_python_runtime(
         encoding='utf-8',
     )
     cascade = MagicMock(return_value=MagicMock())
-    cascade_module = types.ModuleType('cascade_ncc')
-    monkeypatch.setattr(cascade_module, 'CascadeRecognizer', cascade, raising=False)
-    monkeypatch.setitem(sys.modules, 'cascade_ncc', cascade_module)
-    monkeypatch.setattr(sys, 'path', [entry for entry in sys.path if entry != str(python_root)])
+    monkeypatch.setattr(cascade_ncc, 'CascadeRecognizer', cascade)
+    original_path = sys.path.copy()
 
     WsgNccShipCardRecognizer.from_data_root(
         data_root,
         manifest_path=_manifest(tmp_path),
     )
 
-    assert sys.path[0] == str(python_root)
+    assert sys.path == original_path
     assert cascade.call_args.args[0] == codebook_path
 
 
-def test_wsg_ncc_data_zip_loader_reads_codebook_and_metadata(tmp_path: Path) -> None:
+def test_wsg_ncc_data_zip_loader_reads_codebook_and_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     archive_path = tmp_path / 'data.zip'
     with zipfile.ZipFile(archive_path, 'w') as archive:
         archive.writestr('codebooks/cascade.npz', b'codebook')
@@ -601,16 +601,12 @@ def test_wsg_ncc_data_zip_loader_reads_codebook_and_metadata(tmp_path: Path) -> 
             'gallery_meta.json',
             json.dumps({'1/84/XM_NORMAL_84.png': {'shipIndex': 84, 'title': '天后'}}),
         )
-    engine = MagicMock()
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        cascade = MagicMock(return_value=engine)
-        cascade_module = types.ModuleType('cascade_ncc')
-        monkeypatch.setattr(cascade_module, 'CascadeRecognizer', cascade, raising=False)
-        monkeypatch.setitem(sys.modules, 'cascade_ncc', cascade_module)
-        WsgNccShipCardRecognizer.from_data_root(
-            archive_path,
-            manifest_path=_manifest(tmp_path),
-        )
+    cascade = MagicMock()
+    monkeypatch.setattr(cascade_ncc, 'CascadeRecognizer', cascade)
+    WsgNccShipCardRecognizer.from_data_root(
+        archive_path,
+        manifest_path=_manifest(tmp_path),
+    )
 
     assert cascade.call_args.args[0] == b'codebook'
     assert set(cascade.call_args.args[1]) == {'1/84/XM_NORMAL_84.png'}
@@ -625,14 +621,16 @@ def test_wsg_ncc_data_zip_loader_reads_codebook_and_metadata(tmp_path: Path) -> 
 def test_wsg_ncc_real_cpu_engine_rejects_low_confidence_rgb_numpy_card(
     tmp_path: Path,
 ) -> None:
-    cascade_ncc = pytest.importorskip('cascade_ncc')
     gallery = tmp_path / 'gallery'
     first_dir = gallery / '84'
     second_dir = gallery / '83'
     first_dir.mkdir(parents=True)
     second_dir.mkdir(parents=True)
     first = np.random.RandomState(84).randint(0, 256, (240, 124, 3), dtype=np.uint8)
-    second = np.random.RandomState(83).randint(0, 256, (240, 124, 3), dtype=np.uint8)
+    # 加入可稳定识别的条纹卡，防止引擎总是返回空结果也能通过测试。
+    second = np.full_like(first, 40)
+    for start in range(0, len(second), 48):
+        second[start : start + 24] = 200
     first_path = first_dir / 'XM_NORMAL_84.png'
     second_path = second_dir / 'XM_NORMAL_83.png'
     Image.fromarray(first).save(first_path)
@@ -642,13 +640,6 @@ def test_wsg_ncc_real_cpu_engine_rejects_low_confidence_rgb_numpy_card(
         [first_path, second_path],
         top_fraction=0.6,
         cache_path=codebook_path,
-    )
-    engine = cascade_ncc.CascadeRecognizer(
-        codebook_path,
-        k=2,
-        use_gpu=False,
-        region=(0, 60, 0, 100),
-        min_confidence=0.7,
     )
     metadata = tmp_path / 'gallery_meta.json'
     metadata.write_text(
@@ -669,15 +660,11 @@ def test_wsg_ncc_real_cpu_engine_rejects_low_confidence_rgb_numpy_card(
         ),
         encoding='utf-8',
     )
-    recognizer = WsgNccShipCardRecognizer(
-        'unused',
-        metadata,
-        engine=engine,
-    )
-
-    identity = recognizer.recognize([first])[0]
-
-    assert identity is None
+    recognizer = WsgNccShipCardRecognizer(codebook_path, metadata, use_gpu=False)
+    assert recognizer.recognize([first]) == [None]
+    identity = recognizer.recognize([second])[0]
+    assert identity is not None
+    assert identity.ship_id == 83
 
 
 def test_ship_library_uses_fleet_codes(tmp_path: Path) -> None:

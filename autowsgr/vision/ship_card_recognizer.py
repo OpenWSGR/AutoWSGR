@@ -1,4 +1,4 @@
-"""Shared ship-card identity port and optional WSG-NCC adapter."""
+"""Shared ship-card identity port and WSG-NCC adapter."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import json
 import math
 import os
 import re
-import sys
 import zipfile
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -21,6 +21,13 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from autowsgr.types import ShipType
+
+
+# 源码环境由 uv 安装，发行包使用同一版本的内置引擎，避免覆盖独立安装的包。
+if TYPE_CHECKING or find_spec(f'{__package__}._cascade_ncc') is None:
+    import cascade_ncc
+else:
+    from . import _cascade_ncc as cascade_ncc
 
 
 class ShipCardRecognitionError(RuntimeError):
@@ -176,11 +183,7 @@ def _load_metadata(
 
 
 class WsgNccShipCardRecognizer:
-    """Fail-closed adapter around the external ``cascade_ncc`` package.
-
-    The privately licensed codebook and metadata remain external runtime assets
-    and are deliberately excluded from this project's distribution.
-    """
+    """WSG-NCC (MIT) ships with AutoWSGR. The codebook and gallery metadata are separate data."""
 
     _CANDIDATE_COUNT = 5
     _MIN_CONFIDENCE = 0.7
@@ -204,13 +207,7 @@ class WsgNccShipCardRecognizer:
             manifest_path=None if manifest_path is None else Path(manifest_path),
         )
         if engine is None:
-            try:
-                from cascade_ncc import CascadeRecognizer  # ty: ignore[import-not-found]  # 可选授权包
-            except ImportError as exc:
-                raise ShipCardRecognitionError(
-                    '未安装 WSG-NCC cascade_ncc；请显式提供已授权的运行时包'
-                ) from exc
-            engine = CascadeRecognizer(
+            engine = cascade_ncc.CascadeRecognizer(
                 codebook,
                 self._metadata,
                 k=self._CANDIDATE_COUNT,
@@ -317,9 +314,6 @@ class WsgNccShipCardRecognizer:
         use_gpu: bool = False,
     ) -> WsgNccShipCardRecognizer:
         root = Path(data_root)
-        python_pkg = root / 'python'
-        if python_pkg.is_dir() and str(python_pkg) not in sys.path:
-            sys.path.insert(0, str(python_pkg))
         if root.is_file() and root.suffix.lower() == '.zip':
             with zipfile.ZipFile(root) as archive:
                 try:

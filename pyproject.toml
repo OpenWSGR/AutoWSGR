@@ -4,12 +4,13 @@ dynamic = ["version"]
 description = "Auto Warship Girls Framework."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
-# AutoWSGR, the bundled PP-OCRv6-small models, enemy glyphs and scrcpy-server.
+# AutoWSGR, PP-OCRv6-small, WSG-NCC, enemy glyphs and scrcpy-server.
 license = "LicenseRef-OpenWSGR-Strict-Non-Commercial AND MIT AND Apache-2.0"
 license-files = [
     "LICENSE",
     "autowsgr/data/ocr/ppocr_v6_small/LICENSE",
     "licenses/AutoWSGR-Native.LICENSE",
+    "licenses/WSG-NCC.LICENSE",
     "licenses/scrcpy-server.LICENSE",
 ]
 classifiers = [
@@ -24,8 +25,8 @@ urls.Documentation = "https://github.com/OpenWSGR/AutoWSGR/tree/main/docs/usage"
 urls.Repository = "https://github.com/OpenWSGR/AutoWSGR"
 dependencies = [
     "opencv-python-headless",
-    "numpy",
-    "pillow",
+    "numpy>=1.26",
+    "pillow>=10.0",
     "pyyaml",
     "loguru",
     "maafw>=6,<6.1",
@@ -43,6 +44,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "hatchling>=1.27",
     "pytest>=8.4.1",
     "pytest-cov>=6.2.1",
     "pre-commit>=4.2.0",
@@ -55,6 +57,16 @@ dev = [
     "defusedxml>=0.7.1",
 ]
 
+[dependency-groups]
+# WSG-NCC v2026.09.18 has no PyPI distribution. The build hook uses the same pin
+# to bundle the engine without publishing a direct URL in Requires-Dist.
+ncc = [
+    "cascade-ncc @ https://github.com/CV-souryu/WSG-NCC/archive/df8708dba83141310b77038325c6897e238257fb.tar.gz#sha256=b341cd631b884c0771f03739806c3d19611d5dee367bbe12f733f1f6af7c8e7f",
+]
+
+[tool.uv]
+default-groups = ["ncc"]
+
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
@@ -64,6 +76,8 @@ path = "autowsgr/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["autowsgr"]
+
+[tool.hatch.build.hooks.custom]
 
 [tool.ruff]
 target-version = "py312"
@@ -217,6 +231,10 @@ runtime-evaluated-decorators = ["pydantic.validate_call"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "parents"
+
+[tool.coverage.paths]
+# Merge the isolated wheel test with the same module in the source checkout.
+autowsgr = ["autowsgr", "*/site-packages/autowsgr"]
 
 [tool.pytest.ini_options]
 pythonpath = [
