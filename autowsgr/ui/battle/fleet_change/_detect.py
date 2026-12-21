@@ -3,8 +3,8 @@
 1. 截取准备页下方的舰名区域。
 2. 调用 OCR 读取区域内的文字和坐标。
 3. 按文字横坐标从左到右整理结果。
-4. 修正常见 OCR 文本后在完整船池中匹配舰名。
-5. 根据文字中心位置判断所属舰队槽位。
+4. 根据文字中心位置判断所属舰队槽位，合并同一槽位内被间隔号拆开的舰名。
+5. 修正常见 OCR 文本后在完整船池中匹配舰名。
 6. expected_names 按槽位提供本次换船的目标舰名。
 7. OCR 文本只能使用其所在槽位的目标解决歧义。
 8. 目标上下文只接受明确片段或编辑距离内唯一的最近舰名。
@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from autowsgr.constants import SHIPNAMES, normalize_ship_name, ship_name_identity
@@ -26,6 +27,7 @@ from autowsgr.ui.battle.detection import DetectionMixin
 from autowsgr.vision.ocr import (
     _fuzzy_match,
     apply_ship_patches,
+    merge_ship_name_fragments,
 )
 
 
@@ -51,6 +53,17 @@ _SLOT_X_CENTERS: tuple[float, ...] = (
 )
 
 _SHIP_FUZZY_THRESHOLD: int = 2
+
+
+def _name_columns(width: int) -> list[tuple[int, int]]:
+    """整行合框和单槽裁图共用相邻槽位中心的中点作为边界。"""
+    centers = _SLOT_X_CENTERS
+    edges = [
+        centers[0] - (centers[1] - centers[0]) / 2,
+        *((left + right) / 2 for left, right in pairwise(centers)),
+        centers[-1] + (centers[-1] - centers[-2]) / 2,
+    ]
+    return list(pairwise(int(x * width) for x in edges))
 
 
 @dataclass(slots=True)
@@ -177,33 +190,21 @@ class FleetDetectMixin(BaseBattlePreparation):
             for name in dict.fromkeys(expected_pool or ())
             if (normalized := normalize_ship_name(name)) is not None
         ]
-        prepared_results = []
-        for result in results:
-            raw_text = result.text.strip()
-            patched_text = apply_ship_patches(raw_text)
-            pool_match = (
-                _fuzzy_match(patched_text, SHIPNAMES, _SHIP_FUZZY_THRESHOLD)
-                if raw_text and result.bbox is not None
-                else None
-            )
-            prepared_results.append((result, raw_text, patched_text, pool_match))
-
         ships: list[str | None] = [None] * 6
         recognized_ocr: list[dict[str, object]] = []
-
-        for r, raw_text, text, pool_match in prepared_results:
-            # 空文字或没有坐标的 OCR 结果无法对应舰队槽位。
+        for r in merge_ship_name_fragments(
+            results, SHIPNAMES, _SHIP_FUZZY_THRESHOLD, columns=_name_columns(w)
+        ):
+            raw_text = r.text.strip()
             if not raw_text or r.bbox is None:
                 continue
+            cx = (r.bbox[0] + r.bbox[2]) / 2 / w
+            slot = min(range(6), key=lambda i, x=cx: abs(_SLOT_X_CENTERS[i] - x))
+            text = apply_ship_patches(raw_text)
             # 文本补丁改变识别结果时记录调试日志。
             if text != raw_text:
                 _log.debug("[准备页] OCR raw='{}' -> patched='{}'", raw_text, text)
-            cx_rel = (r.bbox[0] + r.bbox[2]) / 2 / w
-            slot = min(
-                range(6),
-                key=lambda i, cx=cx_rel: abs(_SLOT_X_CENTERS[i] - cx),
-            )
-            matched = pool_match
+            matched = _fuzzy_match(text, SHIPNAMES, _SHIP_FUZZY_THRESHOLD)
             expected_name = expected_slots[slot]
             # 船池结果与本槽目标不一致时，只允许本槽目标参与消歧。
             if expected_name is not None and matched is None:
@@ -260,22 +261,20 @@ class FleetDetectMixin(BaseBattlePreparation):
         h, w = screen.shape[:2]
         y1 = int(_NAME_STRIP_Y1 * h)
         y2 = int(_NAME_STRIP_Y2 * h)
+        columns = _name_columns(w)
         for slot in target_slots:
-            if not 0 <= slot < len(_SLOT_X_CENTERS):
+            if not 0 <= slot < len(columns):
                 continue
-            center = _SLOT_X_CENTERS[slot]
-            left_center = _SLOT_X_CENTERS[max(slot - 1, 0)]
-            right_center = _SLOT_X_CENTERS[min(slot + 1, 5)]
-            left = center - (right_center - center) / 2 if slot == 0 else (left_center + center) / 2
-            right = (
-                center + (center - left_center) / 2 if slot == 5 else (center + right_center) / 2
-            )
-            crop = screen[y1:y2, max(0, int(left * w)) : min(w, int(right * w))]
+            left, right = columns[slot]
+            crop = screen[y1:y2, left:right]
             results = [result for result in ocr.recognize(crop) if result.text.strip()]
             if not results:
                 _log.debug('[准备页] 物理槽位 {} 舰名单槽OCR无文本', slot + 1)
                 continue
 
+            results = merge_ship_name_fragments(
+                results, SHIPNAMES, _SHIP_FUZZY_THRESHOLD, single_name=True
+            )
             result = max(results, key=lambda item: item.confidence)
             raw_text = result.text.strip()
             patched_text = apply_ship_patches(raw_text)

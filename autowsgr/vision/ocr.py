@@ -17,6 +17,7 @@ import os
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, ClassVar
@@ -32,6 +33,8 @@ from autowsgr.vision.ocr_rules import (
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     import numpy as np
 
 
@@ -264,8 +267,8 @@ class OCREngine(ABC):
         candidates: list[str] | None = None,
         threshold: int = 3,
     ) -> str | None:
-        """识别舰船名称，模糊匹配到候选列表。
-        不依赖位置信息
+        """识别单艘舰船的名称。先尝试还原被间隔号拆开的舰名，再选置信度最高的结果。
+
         Parameters
         ----------
         image:
@@ -282,9 +285,12 @@ class OCREngine(ABC):
         """
         if candidates is None:
             candidates = SHIPNAMES
-        result = self.recognize_single(image)
+        results = merge_ship_name_fragments(
+            self.recognize(image), candidates, threshold, single_name=True
+        )
+        result = max(results, key=lambda r: r.confidence, default=None)
         _log_fn = _log.debug if self.verbose else _log.trace
-        if not result.text:
+        if result is None or not result.text:
             _log_fn('[OCR] recognize_ship_name: 无文本')
             return None
         raw_text = result.text
@@ -313,7 +319,7 @@ class OCREngine(ABC):
         max_threshold: int | None = None,
     ) -> list[str]:
         """识别图像中的多个舰船名，对每个文本区域做模糊匹配与自动校正。
-        不依赖位置信息
+        仅在同一行相邻的文本框之间尝试还原被间隔号拆开的舰名。
         与 :meth:`recognize_ship_name` 的区别：本方法调用 :meth:`recognize` 获取
         图像中所有文本区域，再逐一与候选列表做模糊匹配，适合一张图中包
         含多个舰船名的场景。
@@ -343,7 +349,7 @@ class OCREngine(ABC):
         """
         if candidates is None:
             candidates = SHIPNAMES
-        results = self.recognize(image)
+        results = merge_ship_name_fragments(self.recognize(image), candidates, threshold)
         _log_fn = _log.debug if self.verbose else _log.trace
         seen: set[str] = set()
         matched: list[str] = []
@@ -544,6 +550,112 @@ class FastOCREngine(OCREngine):
 
 
 # ── 辅助函数 ──
+
+
+def _neighboring_name_boxes(
+    left: OCRResult,
+    right: OCRResult,
+    columns: Sequence[tuple[int, int]],
+    *,
+    single_name: bool,
+) -> bool:
+    """文本框需同行。一行多舰且未知卡位时，水平间距还不能超过两个字高。"""
+    if left.bbox is None or right.bbox is None:
+        return single_name
+    x1, y1, x2, y2 = left.bbox
+    a1, b1, a2, b2 = right.bbox
+    height = min(y2 - y1, b2 - b1)
+    if height <= 0 or min(y2, b2) - max(y1, b1) < height / 2 or x1 >= a1 or x2 >= a2:
+        return False
+    if columns:
+        return any(lo <= (x1 + x2) / 2 < (a1 + a2) / 2 < hi for lo, hi in columns)
+    return single_name or a1 - x2 <= 2 * height
+
+
+def _merged_name_result(text: str, fragments: Sequence[OCRResult]) -> OCRResult:
+    """用整个名字的外接框定位船卡，不让高分片段掩盖低分片段。"""
+    boxes = [r.bbox for r in fragments if r.bbox is not None]
+    bbox = None
+    if len(boxes) == len(fragments):
+        bbox = (
+            min(box[0] for box in boxes),
+            min(box[1] for box in boxes),
+            max(box[2] for box in boxes),
+            max(box[3] for box in boxes),
+        )
+    return OCRResult(text, min(r.confidence for r in fragments), bbox)
+
+
+def _matches_dotted_name(text: str, dotted: Mapping[str, int], threshold: int) -> bool:
+    """只容许一次误读，且不能把人为补入的间隔号当成多余字符删除。"""
+    separators = text.count('·')
+    limit = min(threshold, 1)
+    choices = [
+        (name, name)
+        for name, count in dotted.items()
+        if count >= separators and abs(len(name) - len(text)) <= limit
+    ]
+    if not choices:
+        return False
+    # 合框不使用自定义后缀、截断或片段匹配，避免把其他舰名当成后缀。
+    matched, _, _ = _unique_distance_match(text, choices, limit)
+    return matched is not None
+
+
+def merge_ship_name_fragments(
+    results: list[OCRResult],
+    candidates: list[str],
+    threshold: int = 3,
+    *,
+    single_name: bool = False,
+    columns: Sequence[tuple[int, int]] = (),
+) -> list[OCRResult]:
+    """只在片段能还原为唯一带间隔号的候选时合框，保留其他结果的原始顺序。
+
+    FastOCR 按框顶边排序，同一舰名的后半段可能先返回。单舰裁图没有坐标时
+    可按输入顺序拼接，多舰区域必须有相邻框的证据。已知卡位时传入与 OCR
+    坐标系一致的横向范围 ``columns``，禁止跨列。合框后仍走原有纠错和匹配。
+    """
+    if len(results) < 2:
+        return results
+    words = [r.text.strip().strip('·.:').strip() for r in results]
+    indices = [i for i, word in enumerate(words) if word]
+    if len(indices) < 2:
+        return results
+    if all(results[i].bbox is not None for i in indices):
+        indices.sort(key=lambda i: results[i].bbox or ())
+
+    pool = candidates if candidates is SHIPNAMES else expand_ship_name_candidates(candidates)
+    dotted = {name: name.count('·') for name in pool if '·' in name}
+    if not dotted:
+        return results
+    # 最多只在候选名的间隔号处断开，如「威廉」「D」「波特」。
+    max_parts = 1 + max(dotted.values())
+    updated: list[OCRResult | None] = list(results)
+    for start, index in enumerate(indices):
+        if updated[index] is None:
+            continue
+        for end in range(min(start + max_parts, len(indices)), start + 1, -1):
+            span = indices[start:end]
+            fragments = [results[i] for i in span]
+            if not all(
+                _neighboring_name_boxes(left, right, columns, single_name=single_name)
+                for left, right in pairwise(fragments)
+            ):
+                continue
+            if not single_name and not columns and all(words[i] in pool for i in span):
+                continue
+            text = '·'.join(words[i] for i in span)
+            if not _matches_dotted_name(text, dotted, threshold):
+                continue
+            _log.debug("[OCR] 舰名合框: {} -> '{}'", fragments, text)
+            updated[index] = _merged_name_result(text, fragments)
+            for pos in span[1:]:
+                updated[pos] = None
+            break
+    if None not in updated:
+        return results
+    return [r for i, r in enumerate(updated) if r is not None and words[i]]
 
 
 def _strip_name_separators(text: str) -> str:

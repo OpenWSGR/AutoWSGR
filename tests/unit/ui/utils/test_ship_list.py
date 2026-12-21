@@ -228,6 +228,41 @@ def test_locate_ship_rows_applies_user_ship_name_alias(
     assert ocr.recognize.call_count == 1
 
 
+@pytest.mark.parametrize('scale', [1, 2])
+def test_split_name_uses_same_merged_center_for_click_and_level(
+    monkeypatch: pytest.MonkeyPatch, scale: int
+):
+    screen = _single_row_screen(monkeypatch)
+    ocr = MagicMock()
+    fragments = [
+        OCRResult('莱格', 0.9, (270 * scale, 2 * scale, 310 * scale, 18 * scale)),
+        OCRResult('乔治', 0.8, (210 * scale, 4 * scale, 250 * scale, 18 * scale)),
+    ]
+    ocr.recognize.side_effect = ([fragments] if scale == 1 else [[], fragments]) * 2
+    probe = MagicMock(return_value=103)
+    monkeypatch.setattr('autowsgr.ui.utils.ship_list._probe_level_near_name', probe)
+
+    assert locate_ship_rows(ocr, screen) == [
+        ('乔治·莱格', pytest.approx(260 / 1280), pytest.approx(109 / 720))
+    ]
+    assert read_ship_levels(ocr, screen) == [('乔治·莱格', 103)]
+    assert probe.call_args.kwargs['name_x'] == 260
+    assert ocr.recognize.call_count == 2 * scale
+
+
+def test_split_name_does_not_span_adjacent_cards(monkeypatch: pytest.MonkeyPatch):
+    screen = _single_row_screen(monkeypatch)
+    ocr = MagicMock()
+    ocr.recognize.return_value = [
+        OCRResult('乔治', 0.9, (145, 2, 183, 20)),
+        OCRResult('莱格', 0.9, (200, 2, 238, 20)),
+    ]
+
+    found = locate_ship_rows(ocr, screen)
+
+    assert all(name != '乔治·莱格' for name, *_ in found)
+
+
 def test_read_ship_level_at_card_converts_relative_card_position(
     monkeypatch: pytest.MonkeyPatch,
 ):

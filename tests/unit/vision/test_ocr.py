@@ -21,6 +21,7 @@ from autowsgr.vision.ocr import (
     FastOCREngine,
     _fuzzy_match,
     apply_ship_patches,
+    merge_ship_name_fragments,
     set_ship_name_match_confidence,
 )
 from autowsgr.vision.ocr_rules import (
@@ -307,6 +308,35 @@ class TestRecognizeShipName:
         result = self._engine('白雪').recognize_ship_name(_dummy_image(), [])
         assert result is None
 
+    @pytest.mark.parametrize(
+        ('parts', 'expected'),
+        [
+            (['彼得', '', '施持拉塞尔'], '彼得·施特拉塞尔'),
+            (['彼得', '·', '施持拉塞尔'], '彼得·施特拉塞尔'),
+            (['弗兰克·', '诺克斯'], '弗兰克·诺克斯'),
+            (['乔治', '·莱格'], '乔治·莱格'),
+            (['威廉', 'D', '波特'], '威廉·D·波特'),
+            (['威廉D', '波特'], '威廉·D·波特'),
+        ],
+    )
+    def test_single_name_reassembles_split_text(self, parts: list[str], expected: str):
+        results = [OCRResult(part, 1.0 if part == '·' else 0.85) for part in parts]
+        engine = MockOCREngine(results)
+        assert engine.recognize_ship_name(_dummy_image()) == expected
+
+    def test_split_name_respects_threshold_and_candidate_list(self):
+        results = [OCRResult('彼得', 0.99), OCRResult('施持拉塞尔', 0.60)]
+        engine = MockOCREngine(results)
+        assert engine.recognize_ship_name(_dummy_image(), threshold=0) is None
+        assert engine.recognize_ship_name(_dummy_image(), ['蒙彼利埃']) is None
+        assert (
+            engine.recognize_ship_name(_dummy_image(), ['彼得·施特拉塞尔'], 1) == '彼得·施特拉塞尔'
+        )
+
+    def test_unrelated_fragments_preserve_highest_confidence_result(self):
+        engine = MockOCREngine([OCRResult('无关', 0.6), OCRResult('胡德', 0.99)])
+        assert engine.recognize_ship_name(_dummy_image()) == '胡德'
+
 
 # ─────────────────────────────────────────────
 # OCREngine.recognize_ship_names  (plural)
@@ -329,6 +359,38 @@ class TestRecognizeShipNames:
             _dummy_image(), self.CANDIDATES
         )
         assert result == ['时雨', '由良', '雪风']
+
+    def test_split_name_uses_horizontal_order_and_keeps_an_independent_suffix_ship(self):
+        engine = MockOCREngine(
+            [
+                OCRResult('雪风', 0.95, (1, 1, 32, 20)),
+                OCRResult('波特', 0.88, (130, 1, 162, 20)),
+                OCRResult('威廉', 0.99, (60, 2, 92, 21)),
+                OCRResult('D', 0.84, (100, 3, 120, 22)),
+                OCRResult('波特', 0.95, (220, 3, 252, 22)),
+            ]
+        )
+        assert engine.recognize_ship_names(_dummy_image()) == ['雪风', '威廉·D·波特', '波特']
+
+    @pytest.mark.parametrize('box', [None, (42, 24, 98, 44), (98, 0, 154, 20)])
+    def test_does_not_join_unlocated_different_row_or_distant_text(
+        self, box: tuple[int, int, int, int] | None
+    ):
+        results = [OCRResult('乔治', 0.9, (1, 0, 40, 20)), OCRResult('莱格', 0.9, box)]
+        assert merge_ship_name_fragments(results, SHIPNAMES) == results
+
+    def test_does_not_join_tied_candidates_or_two_complete_names(self):
+        results = [OCRResult('乔治', 0.9, (1, 0, 40, 20)), OCRResult('莱格', 0.9, (42, 0, 80, 20))]
+        assert merge_ship_name_fragments(results, ['乔治·莱克', '乔治·雷格']) == results
+        assert merge_ship_name_fragments(results, ['乔治', '莱格', '乔治·莱格']) == results
+
+    def test_unmatched_boxes_and_separators_are_unchanged(self):
+        results = [
+            OCRResult('胡德', 0.9, (0, 0, 40, 20)),
+            OCRResult('·', 0.5, (43, 0, 47, 20)),
+            OCRResult('雪风', 0.9, (50, 0, 90, 20)),
+        ]
+        assert merge_ship_name_fragments(results, SHIPNAMES) == results
 
     def test_fuzzy_correction(self):
         # OCR 误识别一个字
@@ -540,6 +602,12 @@ class TestPoolAwareMatch:
 
         assert apply_ship_patches('契卡洛大') == '契卡洛大'
         assert _fuzzy_match('契卡洛大', SHIPNAMES) == '85工程'
+
+    def test_split_alias_uses_only_the_requested_ship_groups(self):
+        set_user_ship_name_aliases({'夜航·星海': '胡德'})
+        engine = MockOCREngine([OCRResult('夜航', 0.9), OCRResult('星海', 0.8)])
+        assert engine.recognize_ship_name(_dummy_image(), ['胡德'], threshold=0) == '胡德'
+        assert engine.recognize_ship_name(_dummy_image(), ['岛风'], threshold=0) is None
 
     def test_alias_tie_for_same_standard_name_is_not_ambiguous(self):
         set_user_ship_name_aliases(
