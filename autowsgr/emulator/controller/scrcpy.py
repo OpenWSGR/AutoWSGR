@@ -870,15 +870,26 @@ class ScrcpyController(AndroidController):
     def capture_frame(self) -> CapturedFrame:
         """在同一次加锁读取中返回当前解码帧及其序号、时间。"""
         boot_id = self._boot_id
+        initial_stream_id = self._stream_id
         self._ensure_stream_alive(check_display=True)
 
         start = time.monotonic()
         while True:
             with self._reconnect_lock, self._frame_lock:
                 self._check_boot(boot_id)
+                # 查询显示屏期间解码线程仍可能退出，读取缓存帧时要一起核对流状态。
+                alive = self._alive
+                stream_id = self._stream_id
                 frame = self._last_frame
                 sequence = self._last_frame_sequence
                 captured_at = self._last_frame_captured_at
+
+            if not alive:
+                if stream_id != initial_stream_id:
+                    raise EmulatorConnectionError('scrcpy 视频流重连后再次中断，无法截图')
+                self._ensure_stream_alive()
+                start = time.monotonic()
+                continue
 
             if frame is not None:
                 elapsed = time.monotonic() - start
@@ -894,11 +905,6 @@ class ScrcpyController(AndroidController):
                     sequence=sequence,
                     captured_at=captured_at if captured_at is not None else time.monotonic(),
                 )
-
-            if not self._alive:
-                self._ensure_stream_alive()
-                start = time.monotonic()
-                continue
 
             if time.monotonic() - start > self._screenshot_timeout:
                 raise EmulatorConnectionError(
