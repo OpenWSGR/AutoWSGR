@@ -350,6 +350,45 @@ def test_broken_stream_rechecks_display_even_within_poll_interval(session: Displ
     assert 'display_id=6' in session.servers[-1]
 
 
+def test_stream_ending_during_display_poll_discards_cached_frame(session: DisplaySession) -> None:
+    ctrl = session.ctrl
+    first = ctrl.capture_frame()
+    session.now += 2
+
+    def poll(command: str | list[str], **kwargs) -> str | MagicMock:
+        # 在 ADB 查询期间收到 EOF，游戏仍在同一屏，不能靠换屏触发重连。
+        if command == DUMP:
+            session.device.shell.side_effect = session.shell
+            video = session.sockets[0]
+            video.gettimeout.return_value = None
+            video.recv.return_value = b''
+            ctrl._stream_loop(ctrl._stream_id)
+        return session.shell(command, **kwargs)
+
+    session.device.shell.side_effect = poll
+    fresh = ctrl.capture_frame()
+    assert fresh.is_newer_than(first, allow_static=False)
+    assert ctrl.screenshot() is fresh.image
+    assert len(session.servers) == 2
+
+
+def test_screenshot_stops_if_reconnected_stream_also_ends(
+    session: DisplaySession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctrl = session.ctrl
+    ctrl._alive = False
+    reopen = ctrl._reopen_stream
+
+    def reopen_then_drop() -> None:
+        reopen()
+        assert len(session.servers) == 2
+        ctrl._alive = False
+
+    monkeypatch.setattr(ctrl, '_reopen_stream', reopen_then_drop)
+    with pytest.raises(EmulatorConnectionError, match='再次中断'):
+        ctrl.screenshot()
+
+
 @pytest.mark.parametrize('failure', ['video', 'write'])
 def test_reconnect_never_replays_a_game_click_on_the_desktop(
     session: DisplaySession, failure: str
