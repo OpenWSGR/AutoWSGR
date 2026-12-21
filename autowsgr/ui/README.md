@@ -70,13 +70,15 @@ class MapPage(SortiePanelMixin, CampaignPanelMixin, DecisivePanelMixin,
     def ensure_panel(self, panel: MapPanel) -> None:
         """确保处于指定面板，若不是则自动切换。"""
     def navigate_to_chapter(self, target: int) -> int | None:
-        """通过 OCR 导航到指定章节 (1-9)。"""
+        """通过 OCR 导航到指定章节，批量跳章未向目标靠近时改为逐章检查。"""
     def go_back(self) -> None:
         """返回主页面。"""
 
     # 出征面板
+    def navigate_to_map(self, map_num: int | str, *, chapter: int | None = None) -> None:
+        """在指定章节或当前章节翻页，无法确认目标章、图编号时抛出 NavigationError。"""
     def enter_sortie(self, chapter: int | str, map_num: int | str) -> None:
-        """选择章节和地图，进入出征准备页面。"""
+        """确认常规地图后进入出征准备页面。章号和关卡号均可用数字字符串。"""
 
     # 战役面板
     def recognize_difficulty(self) -> str | None:

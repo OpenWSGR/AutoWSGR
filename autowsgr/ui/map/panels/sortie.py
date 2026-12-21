@@ -23,7 +23,7 @@ from autowsgr.ui.map.data import (
     TOTAL_CHAPTERS,
     MapPanel,
 )
-from autowsgr.ui.utils import click_and_wait_for_page
+from autowsgr.ui.utils import NavigationError, click_and_wait_for_page
 from autowsgr.vision import PixelChecker
 
 
@@ -40,6 +40,9 @@ LOOT_MAX = 50
 
 SHIP_MAX = 500
 """舰船上限, 固定值。"""
+
+_NAV_ATTEMPTS = 3
+"""读不到稳定标题或点击未生效时的尝试上限。"""
 
 
 # ── 数据类 ──
@@ -141,6 +144,14 @@ def recognize_ship_count(screen: np.ndarray, ocr: OCREngine) -> int | None:
     return count
 
 
+def _validate_map(chapter: int, map_num: int) -> None:
+    max_maps = CHAPTER_MAP_COUNTS.get(chapter, 0)
+    if max_maps == 0:
+        raise ValueError(f'章节 {chapter} 不在已知地图数据中')
+    if not 1 <= map_num <= max_maps:
+        raise ValueError(f'章节 {chapter} 的地图编号必须为 1-{max_maps}，收到: {map_num}')
+
+
 class SortiePanelMixin(BaseMapPage):
     """Mixin: 出征面板操作 — 选择章节 / 地图节点 / 进入出征准备。"""
 
@@ -148,7 +159,7 @@ class SortiePanelMixin(BaseMapPage):
     # 章节 / 地图导航
     # ═══════════════════════════════════════════════════════════════════════
 
-    def click_chapter(self, num: int):
+    def click_chapter(self, num: int) -> None:
         """点击侧边栏章节
 
         Parameters
@@ -169,123 +180,119 @@ class SortiePanelMixin(BaseMapPage):
         _log.info('[UI] 地图页面 -> 跳转章节 {} (y={:.3f})', num, target_y)
         self._ctrl.click(SIDEBAR_CLICK_X, target_y)
 
+    def _read_stable_map(self) -> tuple[int, int] | None:
+        """每轮采样三次，最后两次必须连续读到同一个有效章、图编号。"""
+        if self._ocr is None:
+            raise RuntimeError('需要 OCR 引擎才能导航到指定地图')
+
+        for _ in range(_NAV_ATTEMPTS):
+            readings: list[tuple[int, int] | None] = []
+            for i in range(3):
+                if i:
+                    time.sleep(0.15)
+                info = self.recognize_map(self._ctrl.screenshot(), self._ocr)
+                if info is None or not 1 <= info.map_num <= CHAPTER_MAP_COUNTS.get(info.chapter, 0):
+                    readings.append(None)
+                else:
+                    readings.append((info.chapter, info.map_num))
+            # [旧, 旧, 新] 和 [旧, 旧, 未识别] 都不能按旧值继续点击。
+            if readings[-1] is not None and readings[-1] == readings[-2]:
+                return readings[-1]
+            _log.warning('[UI] 地图标题不稳定，本轮不点击: {}', readings)
+        return None
+
     def navigate_to_chapter(self, target: int) -> int | None:
-        """导航到指定章节 (通过 OCR 识别当前位置并批量点击)。
+        """导航到指定章节，返回已确认的章节号。"""
+        position = self._select_chapter(target)
+        return position[0] if position else None
 
-        远距离章节切换时采用批量点击 + 充分等待的策略，
-        避免单步验证导致动画过渡期的 OCR 抖动浪费尝试次数。
-
-        Parameters
-        ----------
-        target:
-            目标章节编号 (1-9)。
-        """
+    def _select_chapter(self, target: int) -> tuple[int, int] | None:
+        """批量跳章，未向目标靠近时改为逐章核对，保留最终确认的关卡号。"""
         if not 1 <= target <= TOTAL_CHAPTERS:
             raise ValueError(f'章节编号必须为 1-{TOTAL_CHAPTERS}，收到: {target}')
-        if self._ocr is None:
-            raise RuntimeError('需要 OCR 引擎才能导航到指定章节')
-        _ocr = self._ocr
 
-        def _read_chapter(
-            samples: int = 3, delay: float = 0.15
-        ) -> tuple[int | None, np.ndarray | None, bool]:
-            chapters: list[int] = []
-            last_screen: np.ndarray | None = None
-
-            for i in range(samples):
-                screen = self._ctrl.screenshot()
-                last_screen = screen
-                info = self.recognize_map(screen, _ocr)
-                if info is not None:
-                    chapters.append(info.chapter)
-                if i < samples - 1:
-                    time.sleep(delay)
-
-            if not chapters:
-                return None, last_screen, False
-
-            # 稳定策略：优先以"最后连续两次一致"为准，防止过渡态旧值占多数
-            if len(chapters) >= 2 and chapters[-1] == chapters[-2]:
-                candidate = chapters[-1]
-                stable = True
-            elif len(chapters) == samples and len(set(chapters)) == 1:
-                candidate = chapters[0]
-                stable = True
-            else:
-                candidate = max(set(chapters), key=chapters.count) if chapters else None
-                stable = False
-                _log.warning('[UI] 章节导航: OCR 抖动 {}，本轮不点击', chapters)
-            return candidate, last_screen, stable
-
-        confirm_hits = 0
-
-        for attempt in range(CHAPTER_NAV_MAX_ATTEMPTS):
-            current, screen, stable = _read_chapter()
-            if current is None:
-                _log.warning('[UI] 章节导航: OCR 识别失败 (第 {} 次尝试)', attempt + 1)
+        previous_distance: int | None = None
+        single_step = False
+        stalled = 0
+        for _ in range(CHAPTER_NAV_MAX_ATTEMPTS):
+            position = self._read_stable_map()
+            if position is None:
                 return None
-
+            current = position[0]
             if current == target:
-                confirm_hits += 1
-                _log.info(
-                    '[UI] 章节导航: 命中目标第 {} 章，二次确认 {}/2',
-                    target,
-                    confirm_hits,
-                )
-                if confirm_hits >= 2:
+                time.sleep(CHAPTER_NAV_DELAY)
+                confirmed = self._read_stable_map()
+                if confirmed is not None and confirmed[0] == target:
                     _log.info('[UI] 章节导航: 已到达第 {} 章', target)
-                    return current
-                time.sleep(CHAPTER_NAV_DELAY)
-                continue
-
-            confirm_hits = 0
-            _log.info(
-                '[UI] 章节导航: 当前第 {} 章 -> 目标第 {} 章',
-                current,
-                target,
-            )
-
-            if not stable or screen is None:
-                time.sleep(CHAPTER_NAV_DELAY)
+                    return confirmed
                 continue
 
             delta = target - current
+            distance = abs(delta)
+            if previous_distance is not None and distance >= previous_distance:
+                stalled += 1
+                if stalled >= _NAV_ATTEMPTS:
+                    _log.warning('[UI] 章节导航无进展: 当前第 {} 章，目标第 {} 章', current, target)
+                    return None
+                if not single_step:
+                    _log.warning('[UI] 跳章后仍在第 {} 章，改为逐章切换至第 {} 章', current, target)
+                    single_step = True
+            else:
+                stalled = 0
+            previous_distance = distance
             direction = 1 if delta > 0 else -1
-            remaining = abs(delta)
-            while remaining > 0:
+            remaining = 1 if single_step else distance
+            while remaining:
                 step = min(remaining, 3) * direction
                 self.click_chapter(step)
                 remaining -= abs(step)
-                _log.info(f'[UI] 章节导航: 跳转{step}章, 剩余{remaining}章')
                 time.sleep(CHAPTER_NAV_DELAY * abs(step))
 
-        _log.warning(
-            '[UI] 章节导航: 超过最大尝试次数 ({}), 目标第 {} 章',
-            CHAPTER_NAV_MAX_ATTEMPTS,
-            target,
-        )
+        _log.warning('[UI] 章节导航超过尝试上限，目标第 {} 章', target)
         return None
 
-    def navigate_to_map(self, map_num: int | str) -> None:
-        """通过 OCR 识别当前地图编号并左右翻页至目标。"""
-        if self._ocr is None:
-            raise RuntimeError('需要 OCR 引擎才能导航到指定地图')
-        map_num = int(map_num)
-        screen = self._ctrl.screenshot()
-        info = self.recognize_map(screen, self._ocr)
-        if info is not None:
-            current_map = info.map_num
-            if current_map != map_num:
-                delta = map_num - current_map
-                if delta > 0:
-                    for _ in range(delta):
-                        self._ctrl.click(*CLICK_MAP_NEXT)
-                        time.sleep(0.3)
-                else:
-                    for _ in range(-delta):
-                        self._ctrl.click(*CLICK_MAP_PREV)
-                        time.sleep(0.3)
-                time.sleep(0.5)
+    def navigate_to_map(self, map_num: int | str, *, chapter: int | None = None) -> None:
+        """指定章节时先切章，否则仅在当前章翻页。每轮翻页后重新核对章、图编号。"""
+        target = int(map_num)
+        if chapter is None:
+            position = self._read_stable_map()
+            if position is None:
+                raise NavigationError('无法确认当前地图', screen=self._ctrl.screenshot())
+            chapter = position[0]
+            _validate_map(chapter, target)
+        else:
+            _validate_map(chapter, target)
+            position = self._select_chapter(chapter)
+
+        best_distance: int | None = None
+        stalled = 0
+        while position is not None and position[0] == chapter:
+            delta = target - position[1]
+            if delta == 0:
+                return
+
+            # 首轮连点后逐页确认。只有比此前最近的一次更靠近目标才重置计数，避免来回抖动。
+            distance = abs(delta)
+            turns = distance if best_distance is None else 1
+            if best_distance is None or distance < best_distance:
+                best_distance = distance
+                stalled = 0
+            else:
+                stalled += 1
+                if stalled >= _NAV_ATTEMPTS:
+                    break
+
+            arrow = CLICK_MAP_NEXT if delta > 0 else CLICK_MAP_PREV
+            for _ in range(turns):
+                self._ctrl.click(*arrow)
+                time.sleep(0.3)
+            time.sleep(0.5)
+            position = self._read_stable_map()
+
+        raise NavigationError(
+            f'无法确认目标地图 {chapter}-{target}，最后识别结果: {position}',
+            screen=self._ctrl.screenshot(),
+        )
 
     # ═══════════════════════════════════════════════════════════════════════
     # 掉落数量读取
@@ -324,45 +331,24 @@ class SortiePanelMixin(BaseMapPage):
         Parameters
         ----------
         chapter:
-            目标章节编号 (1-9) 或事件地图标识字符串。
+            常规出征章节编号，允许数字字符串。
         map_num:
-            目标地图节点编号 (1-6) 或事件地图标识字符串。
+            目标地图编号，允许数字字符串。
 
         Raises
         ------
         ValueError
-            章节或地图编号无效 (仅数字模式)。
+            章节或地图编号无效。
         NavigationError
             导航超时。
         """
         from autowsgr.ui.battle.preparation import BattlePreparationPage
 
         _log.info('[UI] 地图页面 → 进入出征 {}-{}', chapter, map_num)
-
-        # 1. 确保在出征面板
         self.ensure_panel(MapPanel.SORTIE)
         time.sleep(0.5)
+        self.navigate_to_map(map_num, chapter=int(chapter))
 
-        # 2. 导航到指定章节
-        if isinstance(chapter, int):
-            max_maps = CHAPTER_MAP_COUNTS.get(chapter, 0)
-            if max_maps == 0:
-                raise ValueError(f'章节 {chapter} 不在已知地图数据中')
-            if isinstance(map_num, int) and not 1 <= map_num <= max_maps:
-                raise ValueError(f'章节 {chapter} 的地图编号必须为 1-{max_maps}，收到: {map_num}')
-            result = self.navigate_to_chapter(chapter)
-            if result is None:
-                from autowsgr.ui.utils import NavigationError
-
-                raise NavigationError(
-                    f'无法导航到第 {chapter} 章',
-                    screen=self._ctrl.screenshot(),
-                )
-
-        # 3. 切换到指定地图节点
-        self.navigate_to_map(map_num)
-
-        # 4. 点击进入出征准备
         click_and_wait_for_page(
             self._ctrl,
             click_coord=CLICK_ENTER_SORTIE,
