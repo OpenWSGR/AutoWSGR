@@ -91,12 +91,12 @@ class MapPage(SortiePanelMixin, CampaignPanelMixin, DecisivePanelMixin,
     # 演习面板
     def get_exercise_rival_status(self) -> ExerciseRivalStatus:
         """检测 5 个演习对手的可挑战状态。"""
-    def select_exercise_rival(self, rival_index: int) -> None:
-        """点击选择指定对手 (1-5)。"""
+    def select_exercise_rival(self, rival_index: int) -> bool:
+        """选择指定对手 (1-5)，详情中可挑战时返回 True，跳过时留在演习列表。"""
     def enter_exercise_battle(self) -> None:
-        """在对手信息页开始战斗，进入出征准备页面。"""
-    def challenge_rival(self, rival_index: int) -> None:
-        """选择对手并直接进入出征准备 (组合快捷方法)。"""
+        """确认对手舰队详情中的「挑战」按钮，点击后等待出征准备页面。"""
+    def challenge_rival(self, rival_index: int) -> bool:
+        """选择对手并进入出征准备，跳过该对手时返回 False。"""
 
     # 远征面板
     @staticmethod

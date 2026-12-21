@@ -1,6 +1,6 @@
 """最小示例 — 刷演习。
 
-使用第 1 舰队自动挑战所有可用对手。
+使用第 1 舰队自动挑战所有可用对手，已挑战的对手不计入场次。
 """
 
 from autowsgr.ops import ExerciseRunner
