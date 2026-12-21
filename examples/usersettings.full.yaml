@@ -15,6 +15,7 @@ emulator:
   type: 雷电                       # 雷电 / 蓝叠 / MuMu / 夜神 / 逍遥 / WAYDROID
   path: null                       # 模拟器可执行文件路径; null = 自动检测
   serial: null                     # ADB serial 地址; null = 自动检测
+  max_fps: 0                       # scrcpy 推流上限，0 不限制。可设为 30，重新建立控制器后生效
   display_id: null                 # Android 逻辑显示屏编号，null 按游戏包名自动选择，0 固定主屏
   process_name: null               # 模拟器进程名; null = 自动推断
   auto_restart: false              # 本机模拟器持续无响应时重启指定实例，需明确填写 type 和 serial

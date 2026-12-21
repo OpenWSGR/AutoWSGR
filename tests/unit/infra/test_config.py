@@ -47,6 +47,16 @@ class TestEmulatorConfig:
         cfg = EmulatorConfig.model_validate({'type': '蓝叠', 'serial': '127.0.0.1:5555'})
         assert cfg.type == EmulatorType.bluestacks
         assert cfg.serial == '127.0.0.1:5555'
+        assert cfg.max_fps == 0
+
+    @pytest.mark.parametrize('limit', [0, 15, 30, 60])
+    def test_max_fps(self, limit: int) -> None:
+        assert EmulatorConfig(max_fps=limit).max_fps == limit
+
+    @pytest.mark.parametrize('invalid', [-1, False, True, 30.0, 9.5, '30', None])
+    def test_reject_invalid_max_fps(self, invalid: object) -> None:
+        with pytest.raises(ValidationError, match='max_fps'):
+            EmulatorConfig.model_validate({'max_fps': invalid})
 
 
 @pytest.mark.parametrize('mode', ['简单自动', '困难自动', '简单巡洋', '困难潜艇'])

@@ -76,7 +76,7 @@ Launcher.build_context() → GameContext(ctrl, config, ocr)
 ```
 UserConfig (顶层)
 ├── emulator: EmulatorConfig
-│     type, path, serial, process_name, auto_restart
+│     type, path, serial, display_id, max_fps, process_name, auto_restart
 ├── account: AccountConfig
 │     game_app, account, password  (+property: package_name)
 ├── ocr: OCRConfig
@@ -110,6 +110,8 @@ UserConfig (顶层)
 | `type`         | `EmulatorType`     | `雷电`             | 模拟器类型          |
 | `path`         | `str \| None`      | `None` (自动检测)   | 可执行文件路径       |
 | `serial`       | `str \| None`      | `None` (自动检测)   | ADB serial 地址    |
+| `display_id`   | `int \| None`      | `None`             | Android 逻辑显示屏编号，默认按游戏包名选屏 |
+| `max_fps`      | `int`              | `0`                | scrcpy 视频流上限，非负整数。0 表示不限制，创建控制器时生效 |
 | `process_name` | `str \| None`      | `None` (自动推断)   | 进程名             |
 | `auto_restart` | `bool`             | `False`            | [运行中自动重启指定实例](emulator.md#运行中自动重启指定实例)，限 Windows 或 macOS 本机模拟器 |
 

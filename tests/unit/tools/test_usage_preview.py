@@ -47,6 +47,7 @@ def test_preview_resolves_defaults_and_plan(
     data = json.loads(output)
     assert data['game_app'] == '小米'
     assert data['emulator_auto_restart'] is False
+    assert data['emulator_max_fps'] == 0
     assert data['dock_full_mode'] == 1
     assert data['dock_full_action'] == 'destroy'
     assert data['daily_automation']['auto_battle'] is True
@@ -58,6 +59,14 @@ def test_preview_resolves_defaults_and_plan(
     assert task['fleet_source'] == 'plan_fleet'
     assert task['grades'] == {'B': 'S'}
     assert config.read_text(encoding='utf-8') == content
+
+
+def test_preview_frame_limit(config: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config.write_text(_BASE.replace('type: 其他', 'type: 其他\n  max_fps: 30'), encoding='utf-8')
+    runpy.run_path(str(_SCRIPT), run_name='__main__')
+    output = capsys.readouterr().out
+    assert json.loads(output)['emulator_max_fps'] == 30
+    assert 'emulator-5578' not in output
 
 
 def test_preview_restart_opt_in(config: Path, capsys: pytest.CaptureFixture[str]) -> None:

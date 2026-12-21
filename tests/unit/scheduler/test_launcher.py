@@ -108,9 +108,10 @@ def test_invalid_destroy_config_fails_before_connect(
 
 
 @pytest.mark.parametrize('channel', list(GameAPP))
-def test_connect_follows_configured_channel_display(channel: GameAPP) -> None:
+@pytest.mark.parametrize('limit', [0, 30])
+def test_connect_follows_configured_channel_display(channel: GameAPP, limit: int) -> None:
     config = UserConfig(
-        emulator=EmulatorConfig(serial='test-device', path='test'),
+        emulator=EmulatorConfig(serial='test-device', path='test', max_fps=limit),
         account=AccountConfig(game_app=channel),
     )
     launcher = Launcher()
@@ -118,7 +119,10 @@ def test_connect_follows_configured_channel_display(channel: GameAPP) -> None:
     with patch('autowsgr.scheduler.launcher.ScrcpyController') as controller:
         assert launcher.connect() is controller.return_value
     controller.assert_called_once_with(
-        serial='test-device', config=config.emulator, package_name=channel.package_name
+        serial='test-device',
+        config=config.emulator,
+        max_fps=limit,
+        package_name=channel.package_name,
     )
     controller.return_value.connect.assert_called_once_with()
 

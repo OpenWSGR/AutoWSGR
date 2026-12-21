@@ -31,6 +31,7 @@ def test_server_and_startup_options_match_protocol() -> None:
         ctrl._start_server()
     cmd = device.shell.call_args.args[0]
     assert cmd[3:5] == ['com.genymobile.scrcpy.Server', '5.1']
+    assert [arg for arg in cmd if arg.startswith('max_fps=')] == ['max_fps=0']
     assert {
         'tunnel_forward=true',
         'video_codec=h264',

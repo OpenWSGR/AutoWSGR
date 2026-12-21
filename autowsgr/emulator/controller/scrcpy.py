@@ -142,7 +142,7 @@ class _InputTarget(NamedTuple):
 class ScrcpyController(AndroidController):
     """基于 scrcpy 协议的 Android 设备控制器。
 
-    截图通过 scrcpy-server 提供的 H264 视频流解码获得（30+ fps）；
+    截图来自 scrcpy-server 的 H.264 视频流，实际帧率取决于画面更新和编码能力。
     触控（click/swipe/long_tap）、按键与文本输入通过 scrcpy 控制流实现，
     相比 ``adb shell input`` 显著降低延迟。应用管理和显示屏查询仍走 ADB。
 

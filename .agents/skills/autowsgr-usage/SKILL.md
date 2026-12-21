@@ -37,6 +37,7 @@ uv run --no-sync python .agents/skills/autowsgr-usage/scripts/preview.py --confi
 ## 连接与执行
 
 - 用户要求操作设备时，按[实例核对](../emulator-debug/SKILL.md#2-核对-adb-连接)确认目标、渠道及登录状态，避免两个脚本同时控制一个实例。需要登录时由用户在设备上完成。
+- 预览中 `emulator_max_fps` 为 scrcpy 推流上限，0 表示不限帧。调整后按[性能测量](../emulator-debug/references/performance.md)核对实际效果。
 - 预览中 `emulator_auto_restart` 为真时，运行中可能[重启目标实例](../emulator-debug/references/troubleshooting.md#运行中自动重启)。只看画面时用关闭 `emulator.auto_restart` 的配置副本。
 - 只看画面时用下面的脚本。它会连接设备并启动 scrcpy 取流，跳过启动游戏和导航。未识别时报告现状，保留原页面。需要单次操作的 Python 片段可在仓库根目录用 `uv run --no-sync python -` 从标准输入执行。
 
