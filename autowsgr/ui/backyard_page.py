@@ -151,6 +151,8 @@ class BackyardPage:
             self._ctrl,
             click_coord=CLICK_NAV[target],
             checker=target_checker[target],
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source='后院',
             target=target.value,
         )
@@ -180,6 +182,8 @@ class BackyardPage:
             self._ctrl,
             click_coord=CLICK_BACK,
             checker=MainPage.is_current_page,
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source='后院',
             target=PageName.MAIN,
         )

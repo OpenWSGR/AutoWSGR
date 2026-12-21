@@ -83,8 +83,8 @@ class MapPage(SortiePanelMixin, CampaignPanelMixin, DecisivePanelMixin,
         """确认常规地图后进入出征准备页面。章号和关卡号均可用数字字符串。"""
 
     # 战役面板
-    def recognize_difficulty(self) -> str | None:
-        """识别当前战役难度 ("easy" / "hard")。"""
+    def recognize_difficulty(self) -> str:
+        """识别战役面板的当前难度 ("easy" / "hard")，连续十次识别失败时抛出 RuntimeError。"""
     def enter_campaign(self, map_index: int, difficulty: str, campaign_name: str) -> None:
         """选择难度和战役类型，进入出征准备页面。"""
     def get_acquisition_counts(self) -> AcquisitionCounts:

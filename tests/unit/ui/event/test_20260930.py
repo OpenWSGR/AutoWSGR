@@ -125,6 +125,12 @@ def test_start_fight_uses_0930_layout_and_button(
     assert wait.call_args.kwargs['click_coord'] == pytest.approx(
         (499.5 / 960, 138.5 / 540), abs=0.002
     )
+    retry_if = wait.call_args.kwargs['retry_if']
+    original = _screen('fight_button')
+    assert retry_if(original)
+    assert not retry_if(np.roll(original, 250, axis=1))
+    assert not retry_if(np.maximum(original, np.roll(_screen('quiz_prompt'), 220, axis=0)))
+    assert not retry_if(_screen('event_title'))
 
 
 def test_0930_rejects_previous_event_entrance() -> None:

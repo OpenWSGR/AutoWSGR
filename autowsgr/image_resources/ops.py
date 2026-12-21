@@ -132,6 +132,11 @@ class Error:
         'error/remote_login_confirm_540p.png', 'remote_login_confirm'
     )
 
+    @classmethod
+    def network_and_login(cls) -> list[ImageTemplate]:
+        """网络异常和异地登录提示，出现时不能继续操作底层页面。"""
+        return [cls.BAD_NETWORK_1, cls.BAD_NETWORK_2, cls.NETWORK_RETRY, cls.REMOTE_LOGIN]
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 顶层容器

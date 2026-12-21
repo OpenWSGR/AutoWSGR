@@ -221,6 +221,10 @@ class BuildPage:
             self._ctrl,
             click_coord=CLICK_TAB[tab],
             checker=make_tab_checker(TabbedPageType.BUILD, target_idx),
+            retry_if=make_tab_checker(TabbedPageType.BUILD, _TAB_TO_INDEX[current])
+            if current is not None
+            else None,
+            stop_event=self._ctx.stop_event,
             source=f'建造-{current.value if current else "?"}',
             target=f'建造-{tab.value}',
         )
@@ -247,6 +251,8 @@ class BuildPage:
             self._ctrl,
             click_coord=CLICK_BACK,
             checker=_checker,
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source=PageName.BUILD,
             target=f'{PageName.SIDEBAR}/{PageName.MAIN}',
         )

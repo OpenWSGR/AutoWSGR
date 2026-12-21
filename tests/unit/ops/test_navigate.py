@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
+import numpy as np
 import pytest
 
+from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.ops.navigate import _goto_page, goto_page, identify_current_page
-from autowsgr.ui.utils import NavigationError
+from autowsgr.types import PageName
+from autowsgr.ui.stack import UIStack
+from autowsgr.ui.utils import NavConfig, NavigationError, click_and_wait_for_page
+from autowsgr.ui.utils.navigation import NavigationClickTimeoutError
 
 
 if TYPE_CHECKING:
@@ -139,6 +144,65 @@ class TestGotoPage:
 
 class TestGotoPageWrapper:
     """goto_page 包装器重试测试。"""
+
+    def test_click_limit_survives_route_recovery(self) -> None:
+        ctx = MagicMock(ui_stack=UIStack())
+        ctx.stop_event.is_set.return_value = False
+        screen = np.zeros((90, 160, 3), dtype=np.uint8)
+        ctx.ctrl.screenshot.return_value = screen
+        # 零等待下两帧可能处于同一时钟刻度，明确用序号区分解码帧。
+        ctx.ctrl.capture_frame.side_effect = [CapturedFrame(screen, i, 1.0) for i in (1, 2)]
+        edge = MagicMock(target=PageName.MAP)
+        edge.action.side_effect = lambda ctx: click_and_wait_for_page(
+            ctx.ctrl,
+            (0.1, 0.2),
+            lambda _: False,
+            retry_if=lambda _: True,
+            config=NavConfig(timeout=0, retry_delay=0),
+        )
+        with (
+            patch('autowsgr.ui.utils.navigation.time') as clock,
+            patch('autowsgr.ops.navigate.identify_current_page', return_value=PageName.MAIN),
+            patch('autowsgr.ui.page.get_current_page', return_value=PageName.MAIN),
+            patch('autowsgr.ops.navigate.find_path', return_value=[edge]),
+            patch('autowsgr.infra.logger.save_image') as save,
+            pytest.raises(NavigationClickTimeoutError),
+        ):
+            clock.monotonic.return_value = 1.0
+            goto_page(ctx, PageName.MAP)
+        assert ctx.ctrl.click.call_args_list == [call(0.1, 0.2)] * 2
+        assert ctx.ui_stack.pages() == (PageName.MAIN,)
+        save.assert_called_once()
+
+    @pytest.mark.parametrize('actual', [PageName.SIDEBAR, None])
+    def test_click_timeout_only_replans_from_an_identified_new_page(
+        self, actual: PageName | None
+    ) -> None:
+        ctx = MagicMock(ui_stack=UIStack())
+        ctx.stop_event.is_set.return_value = False
+        ctx.ctrl.screenshot.return_value = np.zeros((90, 160, 3), dtype=np.uint8)
+        first = MagicMock(target=PageName.MAIN)
+        first.action.side_effect = NavigationClickTimeoutError('未返回主页面')
+        second = MagicMock(target=PageName.FRIEND)
+        with (
+            patch(
+                'autowsgr.ops.navigate.identify_current_page',
+                side_effect=[PageName.MAP, actual, PageName.FRIEND],
+            ),
+            patch('autowsgr.ui.page.get_current_page', return_value=actual),
+            patch('autowsgr.ops.navigate.find_path', side_effect=[[first], [second]]) as find,
+        ):
+            if actual is None:
+                with pytest.raises(NavigationClickTimeoutError):
+                    goto_page(ctx, PageName.FRIEND)
+                second.action.assert_not_called()
+                assert ctx.ui_stack.current is None
+            else:
+                goto_page(ctx, PageName.FRIEND)
+                find.assert_called_with(PageName.SIDEBAR, PageName.FRIEND)
+                second.action.assert_called_once_with(ctx)
+                assert ctx.ui_stack.current == PageName.FRIEND
+        first.action.assert_called_once_with(ctx)
 
     def test_success_no_retry(self) -> None:
         ctx = MagicMock()

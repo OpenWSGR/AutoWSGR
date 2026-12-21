@@ -116,6 +116,8 @@ class FriendPage:
             self._ctrl,
             click_coord=CLICK_BACK,
             checker=SidebarPage.is_current_page,
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source='好友',
             target=PageName.SIDEBAR,
         )

@@ -6,10 +6,13 @@ import numpy as np
 import pytest
 
 from autowsgr.emulator.frame import CapturedFrame
-from autowsgr.ui.map.data import CAMPAIGN_POSITIONS, CLICK_DIFFICULTY
+from autowsgr.ui import BattlePreparationPage, NavigationError
+from autowsgr.ui.map.data import CAMPAIGN_POSITIONS, CLICK_DIFFICULTY, MapPanel
 from autowsgr.ui.map.page import MapPage
 from autowsgr.ui.map.panels import campaign
 from autowsgr.vision import OCRResult
+
+from ._helpers import map_screen
 
 
 def _core_rows(*values: str) -> list[list[OCRResult]]:
@@ -112,16 +115,30 @@ def test_campaign_remains(
     ensure.assert_called_once_with(campaign.MapPanel.BATTLE)
 
 
+def _difficulty_frame(*, hard: bool, panel: MapPanel = MapPanel.BATTLE) -> np.ndarray:
+    # 按钮显示可切换到的难度。红色表示当前简单，蓝色表示当前困难。
+    screen = map_screen(panel)
+    x, y = CLICK_DIFFICULTY
+    screen[int(540 * y), int(960 * x)] = (29, 139, 234) if hard else (141, 46, 52)
+    return screen
+
+
 @pytest.mark.parametrize('already_hard', [False, True])
 def test_switch_only_when_needed_and_wait_for_hard_mode(
     panel_ctx: MagicMock, already_hard: bool
 ) -> None:
-    # 按钮显示可切换到的难度。红色表示当前简单，蓝色表示当前困难。
-    easy = np.full((540, 960, 3), (141, 46, 52), dtype=np.uint8)
-    hard = np.full_like(easy, (29, 139, 234))
-    panel_ctx.ctrl.screenshot.side_effect = [hard, hard] if already_hard else [easy, easy, hard]
+    easy = _difficulty_frame(hard=False)
+    hard = _difficulty_frame(hard=True)
+    prep = np.zeros_like(easy)
+    panel_ctx.ctrl.screenshot.side_effect = (
+        [hard, hard, prep] if already_hard else [easy, easy, easy, hard, hard, prep]
+    )
     page = MapPage(panel_ctx)
-    with patch.object(page, 'ensure_panel'), patch.object(campaign, 'wait_for_page'):
+    with (
+        patch.object(page, 'ensure_panel'),
+        patch('autowsgr.ui.page.get_current_page', return_value=None),
+        patch.object(BattlePreparationPage, 'is_current_page', side_effect=lambda s: s is prep),
+    ):
         page.enter_campaign(map_index=3, difficulty='hard')
     expected = [] if already_hard else [call(*CLICK_DIFFICULTY)]
     assert panel_ctx.ctrl.click.call_args_list == [*expected, call(*CAMPAIGN_POSITIONS[3])]
@@ -132,3 +149,84 @@ def test_unknown_difficulty_stops_before_selecting_a_map(panel_ctx: MagicMock) -
     with patch.object(page, 'ensure_panel'), pytest.raises(RuntimeError, match='无法识别战役难度'):
         page.enter_campaign()
     panel_ctx.ctrl.click.assert_not_called()
+
+
+@pytest.mark.parametrize('change', ['difficulty', 'panel', 'already_switched'])
+def test_campaign_rechecks_the_frame_before_the_first_click(
+    panel_ctx: MagicMock, change: str
+) -> None:
+    page = MapPage(panel_ctx)
+    ctrl = panel_ctx.ctrl
+    easy = _difficulty_frame(hard=False)
+    hard = _difficulty_frame(hard=True)
+    other = _difficulty_frame(hard=True, panel=MapPanel.SORTIE)
+    prep = np.zeros_like(hard)
+    initial, latest = {
+        'difficulty': (hard, easy),
+        'panel': (hard, other),
+        'already_switched': (easy, hard),
+    }[change]
+
+    def screen() -> np.ndarray:
+        if call(*CAMPAIGN_POSITIONS[3]) in ctrl.click.call_args_list:
+            return prep
+        return initial if ctrl.screenshot.call_count == 1 else latest
+
+    ctrl.screenshot.side_effect = screen
+    with (
+        patch.object(page, 'ensure_panel'),
+        patch.object(BattlePreparationPage, 'is_current_page', side_effect=lambda s: s is prep),
+        patch('autowsgr.infra.logger.save_image') as save,
+    ):
+        if change == 'already_switched':
+            page.enter_campaign(map_index=3)
+            ctrl.click.assert_called_once_with(*CAMPAIGN_POSITIONS[3])
+            save.assert_not_called()
+        else:
+            with pytest.raises(NavigationError):
+                page.enter_campaign(map_index=3)
+            ctrl.click.assert_not_called()
+            save.assert_called_once_with(latest, tag='NavError')
+
+
+@pytest.mark.parametrize('outcome', ['lost', 'late', 'stuck', 'different_panel'])
+def test_difficulty_toggle_retry_is_bounded_and_never_undoes_a_late_change(
+    panel_ctx: MagicMock, outcome: str
+) -> None:
+    ctrl = panel_ctx.ctrl
+    page = MapPage(panel_ctx)
+    easy = _difficulty_frame(hard=False)
+    hard = _difficulty_frame(hard=True)
+    other = _difficulty_frame(hard=True, panel=MapPanel.SORTIE)
+
+    def screen() -> np.ndarray:
+        if outcome == 'different_panel' and ctrl.click.called:
+            return other
+        if outcome == 'late' and ctrl.capture_frame.call_count > 1:
+            return hard
+        if outcome == 'lost' and ctrl.click.call_count == 2:
+            return hard
+        return easy
+
+    ctrl.screenshot.side_effect = screen
+    with (
+        patch.object(page, 'ensure_panel'),
+        patch('autowsgr.ui.page.get_current_page', return_value=None),
+        patch('autowsgr.infra.logger.save_image') as save,
+        patch.object(
+            BattlePreparationPage,
+            'is_current_page',
+            side_effect=lambda _: call(*CAMPAIGN_POSITIONS[3]) in ctrl.click.call_args_list,
+        ),
+    ):
+        if outcome in {'stuck', 'different_panel'}:
+            with pytest.raises(NavigationError, match='战役-hard'):
+                page.enter_campaign(map_index=3)
+            save.assert_called_once()
+        else:
+            page.enter_campaign(map_index=3)
+            save.assert_not_called()
+    expected = [call(*CLICK_DIFFICULTY)] * (2 if outcome in {'lost', 'stuck'} else 1)
+    if outcome in {'lost', 'late'}:
+        expected.append(call(*CAMPAIGN_POSITIONS[3]))
+    assert ctrl.click.call_args_list == expected

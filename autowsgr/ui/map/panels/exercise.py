@@ -285,6 +285,7 @@ class ExercisePanelMixin(BaseMapPage):
             self._ctrl,
             click_coord=EXERCISE_CLICK_START_BATTLE,
             checker=BattlePreparationPage.is_current_page,
+            retry_if=lambda s: _can_challenge_in_details(s) is True,
             source='演习-对手信息',
             target=PageName.BATTLE_PREP,
             stop_event=self._ctx.stop_event,

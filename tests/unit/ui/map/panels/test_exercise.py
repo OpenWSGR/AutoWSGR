@@ -2,7 +2,6 @@
 
 from unittest.mock import MagicMock, call, patch
 
-import cv2
 import numpy as np
 import pytest
 
@@ -12,40 +11,19 @@ from autowsgr.ui.map.data import (
     EXERCISE_CLICK_START_BATTLE,
     EXERCISE_SWIPE_TO_BOTTOM,
     EXERCISE_SWIPE_TO_TOP,
+    MapPanel,
 )
 from autowsgr.ui.map.page import MapPage
 from autowsgr.ui.map.panels import exercise
-from autowsgr.ui.tabbed_page import (
-    TAB_BLUE,
-    TAB_DARK,
-    TAB_PROBES,
-    TabbedPageType,
-    _get_templates,
-)
-from autowsgr.ui.utils import NavigationError, navigation
+from autowsgr.ui.utils import NavigationError
 
-
-@pytest.fixture(autouse=True)
-def _exercise_clock(
-    panel_ctx: MagicMock, fake_clock: MagicMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    panel_ctx.stop_event.is_set.return_value = False
-    panel_ctx.stop_event.wait.side_effect = fake_clock.sleep
-    monkeypatch.setattr(navigation, 'time', fake_clock)
+from ._helpers import map_screen
 
 
 def _rivals(*slots: int, bottom: bool = False, width: int = 960) -> np.ndarray:
     """可见位置从 1 开始。模拟挑战按钮的蓝底和居中文字。"""
     scale = width / 960
-    screen = np.full((width * 9 // 16, width, 3), 245, dtype=np.uint8)
-    # 用仓库的地图模板还原演习标签，回到列表时走实际的页面检查。
-    h = len(screen)
-    template = _get_templates()[TabbedPageType.MAP]
-    size = (int(width * 0.78), int(h * 0.075))
-    bar = cv2.resize(template.astype(np.uint8) * 255, size, interpolation=cv2.INTER_NEAREST_EXACT)
-    screen[: size[1], : size[0]] = bar[:, :, None]
-    for i, (x, y) in enumerate(TAB_PROBES):
-        screen[int(y * h), int(x * width)] = TAB_BLUE.as_rgb_tuple() if i == 1 else TAB_DARK
+    screen = map_screen(MapPanel.EXERCISE, width)
     screen[int((489 if bottom else 59) * scale), int(933 * scale)] = (177, 171, 176)
     for slot in slots:
         y = slot * 110
@@ -111,7 +89,16 @@ def test_last_slot_depends_on_scroll_position(
     loading = detail.copy()
     loading[379:415] = 236
     prep = np.zeros_like(detail)
-    panel_ctx.ctrl.screenshot.side_effect = [before, after, after, loading, detail, detail, prep]
+    panel_ctx.ctrl.screenshot.side_effect = [
+        before,
+        after,
+        after,
+        loading,
+        detail,
+        detail,
+        detail,
+        prep,
+    ]
     with patch.object(BattlePreparationPage, 'is_current_page', return_value=True) as arrived:
         assert MapPage(panel_ctx).challenge_rival(rival)
     panel_ctx.ctrl.swipe.assert_called_once_with(*scroll)
@@ -201,6 +188,33 @@ def test_direct_entry_rejects_result_dialog(panel_ctx: MagicMock) -> None:
     ):
         MapPage(panel_ctx).enter_exercise_battle()
     panel_ctx.ctrl.click.assert_not_called()
+
+
+@pytest.mark.parametrize('challenged', [False, True])
+def test_retry_challenge_only_if_button_is_still_present(
+    panel_ctx: MagicMock, challenged: bool
+) -> None:
+    detail = _details(challenged=False)
+    final = _details(challenged=challenged)
+    ctrl = panel_ctx.ctrl
+    ctrl.screenshot.side_effect = lambda: final if ctrl.capture_frame.call_count > 1 else detail
+    with (
+        patch('autowsgr.ui.page.get_current_page', return_value=None),
+        patch('autowsgr.infra.logger.save_image'),
+        patch.object(
+            BattlePreparationPage,
+            'is_current_page',
+            side_effect=lambda _: ctrl.click.call_count == 2,
+        ),
+    ):
+        if challenged:
+            with pytest.raises(NavigationError):
+                MapPage(panel_ctx).enter_exercise_battle()
+        else:
+            MapPage(panel_ctx).enter_exercise_battle()
+    assert ctrl.click.call_args_list == [call(*EXERCISE_CLICK_START_BATTLE)] * (
+        1 if challenged else 2
+    )
 
 
 def test_stop_while_waiting_prevents_further_input(panel_ctx: MagicMock) -> None:

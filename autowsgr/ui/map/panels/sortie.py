@@ -349,10 +349,19 @@ class SortiePanelMixin(BaseMapPage):
         time.sleep(0.5)
         self.navigate_to_map(map_num, chapter=int(chapter))
 
+        def still_on_target(screen: np.ndarray) -> bool:
+            # 不能仅凭地图页签名重试。延迟翻页可能已把目标切到另一张图。
+            if self._ocr is None or not self._on_panel(screen, MapPanel.SORTIE):
+                return False
+            info = self.recognize_map(screen, self._ocr)
+            return info is not None and (info.chapter, info.map_num) == (int(chapter), int(map_num))
+
         click_and_wait_for_page(
             self._ctrl,
             click_coord=CLICK_ENTER_SORTIE,
             checker=BattlePreparationPage.is_current_page,
+            retry_if=still_on_target,
+            stop_event=self._ctx.stop_event,
             source=f'地图-出征 {chapter}-{map_num}',
             target=PageName.BATTLE_PREP,
         )

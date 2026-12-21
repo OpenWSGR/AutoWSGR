@@ -1,22 +1,29 @@
 """页面到达、离开与操作确认的超时及重试约定。"""
 
+from threading import Event
 from unittest.mock import MagicMock, call, patch
 
 import numpy as np
 import pytest
 
 from autowsgr.emulator import AndroidController
+from autowsgr.emulator.frame import CapturedFrame
+from autowsgr.image_resources import Templates
 from autowsgr.ui import page
 from autowsgr.ui.utils import navigation
 from autowsgr.ui.utils.navigation import (
     DEFAULT_NAV_CONFIG,
     NavConfig,
     NavigationError,
+    click_and_wait_for_page,
     click_and_wait_leave_page,
     confirm_operation,
     wait_for_page,
     wait_leave_page,
 )
+from autowsgr.vision import PageMatch
+
+from tests.unit.vision._helpers import embed_template_in_screen
 
 
 @pytest.fixture
@@ -24,7 +31,7 @@ def ctrl(monkeypatch: pytest.MonkeyPatch, fake_clock: MagicMock) -> MagicMock:
     monkeypatch.setattr(navigation, 'time', fake_clock)
     monkeypatch.setattr(page, 'get_current_page', lambda *_, **_kw: 'other')
     device = MagicMock(spec=AndroidController)
-    device.screenshot.return_value = np.zeros((12, 16, 3), dtype=np.uint8)
+    device.screenshot.return_value = np.zeros((90, 160, 3), dtype=np.uint8)
     return device
 
 
@@ -55,6 +62,221 @@ class TestWaitForPage:
             wait_for_page(ctrl, lambda _: False, timeout=1, interval=0.5, source='A', target='B')
         assert ctrl.screenshot.call_count == 3
         save.assert_called_once_with(ctrl.screenshot.return_value, tag='NavError')
+
+
+class TestClickAndWaitForPage:
+    def test_preflight_requires_a_guard(self, ctrl: MagicMock) -> None:
+        with pytest.raises(ValueError, match='retry_if'):
+            click_and_wait_for_page(ctrl, (0.1, 0.2), lambda _: False, verify_before_click=True)
+        ctrl.capture_frame.assert_not_called()
+        ctrl.click.assert_not_called()
+
+    def test_preflight_blocks_a_dialog_even_for_a_single_attempt(self, ctrl: MagicMock) -> None:
+        screen = embed_template_in_screen(
+            np.zeros((540, 960, 3), dtype=np.uint8), Templates.Error.NETWORK_RETRY, 300, 200
+        )
+        ctrl.capture_frame.return_value = CapturedFrame(screen, 1, 0)
+        with (
+            patch('autowsgr.infra.logger.save_image') as save,
+            pytest.raises(NavigationError, match='点击前'),
+        ):
+            click_and_wait_for_page(
+                ctrl,
+                (0.1, 0.2),
+                lambda _: False,
+                verify_before_click=True,
+                retry_if=lambda _: True,
+                config=NavConfig(max_retries=1),
+                timeout_error=TimeoutError,
+            )
+        ctrl.click.assert_not_called()
+        save.assert_called_once_with(screen, tag='NavError')
+
+    def test_retry_lost_click_after_timeout_and_recheck(
+        self, ctrl: MagicMock, fake_clock: MagicMock
+    ) -> None:
+        source = ctrl.screenshot.return_value
+        target = np.full_like(source, 255)
+        ctrl.screenshot.side_effect = [source, source, source, target]
+        ctrl.capture_frame.side_effect = [
+            CapturedFrame(source, 1, 0),
+            CapturedFrame(source, 2, 1.25),
+        ]
+        clicks = []
+        ctrl.click.side_effect = lambda *_: clicks.append(fake_clock.monotonic())
+        with patch('autowsgr.infra.logger.save_image') as save:
+            result = click_and_wait_for_page(
+                ctrl,
+                (0.1, 0.2),
+                lambda s: s is target,
+                retry_if=lambda s: PageMatch('A', s is source, 1.0),
+                config=NavConfig(timeout=1, interval=0.5, retry_delay=0.25),
+            )
+        assert result is target
+        assert clicks == [0, 1.25]
+        assert ctrl.click.call_args_list == [call(0.1, 0.2)] * 2
+        save.assert_not_called()
+
+    def test_late_arrival_during_retry_delay_does_not_click_again(self, ctrl: MagicMock) -> None:
+        target = np.full_like(ctrl.screenshot.return_value, 255)
+        ctrl.capture_frame.side_effect = [
+            CapturedFrame(ctrl.screenshot.return_value, 1, 0),
+            CapturedFrame(target, 2, 1),
+        ]
+        retry_if = MagicMock(return_value=True)
+        with patch('autowsgr.infra.logger.save_image') as save:
+            assert (
+                click_and_wait_for_page(
+                    ctrl,
+                    (0.1, 0.2),
+                    lambda s: s is target,
+                    retry_if=retry_if,
+                    config=NavConfig(timeout=0),
+                )
+                is target
+            )
+        retry_if.assert_not_called()
+        ctrl.click.assert_called_once()
+        save.assert_not_called()
+
+    @pytest.mark.parametrize(
+        'reason', ['unknown', 'stale', 'same_frame', 'new_stream', 'unguarded', 'disabled']
+    )
+    def test_never_replays_an_unverified_action(self, ctrl: MagicMock, reason: str) -> None:
+        recheck = np.full_like(ctrl.screenshot.return_value, 42)
+        ctrl.capture_frame.side_effect = [
+            CapturedFrame(ctrl.screenshot.return_value, 1, -2, stream_id=3),
+            CapturedFrame(
+                recheck,
+                1 if reason == 'same_frame' else 2,
+                -1 if reason == 'stale' else 1,
+                stream_id=4 if reason == 'new_stream' else 3,
+            ),
+        ]
+        retry_if = None if reason == 'unguarded' else lambda _: reason != 'unknown'
+        config = NavConfig(timeout=0, max_retries=1 if reason == 'disabled' else 2)
+        with (
+            patch('autowsgr.infra.logger.save_image') as save,
+            pytest.raises(NavigationError, match='A -> B'),
+        ):
+            click_and_wait_for_page(
+                ctrl,
+                (0.1, 0.2),
+                lambda _: False,
+                source='A',
+                target='B',
+                config=config,
+                retry_if=retry_if,
+            )
+        ctrl.click.assert_called_once()
+        if reason in {'unguarded', 'disabled'}:
+            ctrl.capture_frame.assert_not_called()
+        save.assert_called_once()
+
+    def test_exhaustion_keeps_only_final_timeout_and_cause(self, ctrl: MagicMock) -> None:
+        source = ctrl.screenshot.return_value
+        last = np.full_like(source, 23)
+        ctrl.screenshot.side_effect = [source, source, last]
+        ctrl.capture_frame.side_effect = [CapturedFrame(source, i, float(i)) for i in (0, 1, 2)]
+        with (
+            patch('autowsgr.infra.logger.save_image') as save,
+            pytest.raises(TimeoutError, match='A -> B') as exc,
+        ):
+            click_and_wait_for_page(
+                ctrl,
+                (0.1, 0.2),
+                lambda _: False,
+                source='A',
+                target='B',
+                retry_if=lambda s: s is source,
+                config=NavConfig(timeout=0, max_retries=3),
+                timeout_error=TimeoutError,
+            )
+        assert ctrl.click.call_count == 3
+        assert isinstance(exc.value.__cause__, NavigationError)
+        save.assert_called_once_with(last, tag='NavError')
+
+    @pytest.mark.parametrize('dialog', ['network', 'login', 'confirm'])
+    def test_dialog_blocks_retry_even_if_source_is_visible(
+        self, ctrl: MagicMock, dialog: str
+    ) -> None:
+        template = {
+            'network': Templates.Error.BAD_NETWORK_2,
+            'login': Templates.Error.REMOTE_LOGIN,
+            'confirm': Templates.Confirm.CONFIRM_1,
+        }[dialog]
+        screen = embed_template_in_screen(
+            np.zeros((540, 960, 3), dtype=np.uint8), template, 300, 200
+        )
+        ctrl.capture_frame.side_effect = [
+            CapturedFrame(ctrl.screenshot.return_value, 1, 0),
+            CapturedFrame(screen, 2, 1),
+        ]
+        with patch('autowsgr.infra.logger.save_image') as save, pytest.raises(NavigationError):
+            click_and_wait_for_page(
+                ctrl,
+                (0.1, 0.2),
+                lambda _: False,
+                retry_if=lambda _: True,
+                config=NavConfig(timeout=0),
+            )
+        ctrl.click.assert_called_once()
+        save.assert_called_once_with(screen, tag='NavError')
+
+    @pytest.mark.parametrize('stop_at', ['initial_capture', 'delay', 'capture', 'guard'])
+    def test_stop_before_retry(self, ctrl: MagicMock, stop_at: str) -> None:
+        event = MagicMock(spec=Event)
+        event.is_set.return_value = False
+
+        def stop(*_args: object) -> None:
+            event.is_set.return_value = True
+
+        def recheck() -> CapturedFrame:
+            if not ctrl.click.called:
+                if stop_at == 'initial_capture':
+                    stop()
+                return CapturedFrame(ctrl.screenshot.return_value, None, 0)
+            if stop_at == 'capture':
+                stop()
+            return CapturedFrame(ctrl.screenshot.return_value, None, 1.0)
+
+        def retry_if(_screen: np.ndarray) -> bool:
+            if stop_at == 'guard':
+                stop()
+            return True
+
+        if stop_at == 'delay':
+            event.wait.side_effect = stop
+        ctrl.capture_frame.side_effect = recheck
+        with (
+            patch('autowsgr.infra.logger.save_image') as save,
+            pytest.raises(InterruptedError),
+        ):
+            click_and_wait_for_page(
+                ctrl,
+                (0.1, 0.2),
+                lambda _: False,
+                retry_if=retry_if,
+                config=NavConfig(timeout=0),
+                stop_event=event,
+            )
+        assert ctrl.click.call_count == int(stop_at != 'initial_capture')
+        assert ctrl.capture_frame.call_count == (
+            1 if stop_at in {'initial_capture', 'delay'} else 2
+        )
+        save.assert_not_called()
+
+    def test_checker_error_is_not_a_timeout(self, ctrl: MagicMock) -> None:
+        with pytest.raises(NavigationError, match='识别失败'):
+            click_and_wait_for_page(
+                ctrl,
+                (0.1, 0.2),
+                MagicMock(side_effect=NavigationError('识别失败')),
+                retry_if=lambda _: True,
+                timeout_error=TimeoutError,
+            )
+        ctrl.click.assert_called_once()
+        ctrl.capture_frame.assert_called_once()
 
 
 class TestProbeMode:

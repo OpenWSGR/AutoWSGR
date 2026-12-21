@@ -25,7 +25,8 @@ from autowsgr.ui.map.panels.sortie import (
     recognize_loot_count,
     recognize_ship_count,
 )
-from autowsgr.ui.utils import wait_for_page
+from autowsgr.ui.utils import NavConfig, click_and_wait_for_page
+from autowsgr.ui.utils.navigation import check_stop
 from autowsgr.vision import PixelChecker
 
 
@@ -127,33 +128,28 @@ class CampaignPanelMixin(BaseMapPage):
         _log.warning(f'[UI] 战役次数识别失败: OCR 结果未匹配 ({text})')
         return None
 
-    def recognize_difficulty(self) -> str | None:
-        """通过检测难度按钮颜色识别当前难度。
+    def _difficulty_on(self, screen: np.ndarray) -> str | None:
+        """按钮显示可切换到的难度。蓝色表示当前困难，红色表示当前简单。"""
+        if not self._on_panel(screen, MapPanel.BATTLE):
+            return None
+        px = PixelChecker.get_pixel(screen, *CLICK_DIFFICULTY)
+        if px.near(DIFFICULTY_EASY_COLOR, tolerance=50):
+            return 'hard'
+        if px.near(DIFFICULTY_HARD_COLOR, tolerance=50):
+            return 'easy'
+        return None
 
-        切换图标为蓝色时，说明可以切换为 easy，当前为 hard；反之亦然。
+    def recognize_difficulty(self) -> str:
+        """识别当前战役难度，连续十次无法识别时抛出 RuntimeError。"""
+        for _ in range(10):
+            check_stop(self._ctx.stop_event)
+            difficulty = self._difficulty_on(self._ctrl.screenshot())
+            if difficulty is not None:
+                return difficulty
+            self._ctx.stop_event.wait(0.25)
 
-        Returns
-        -------
-        str | None
-            ``"easy"`` / ``"hard"``，识别失败返回 ``None``。
-
-        Raises
-        ------
-        RuntimeError
-            超过重试次数仍无法识别。
-        """
-        retry = 0
-        while retry < 10:
-            screen = self._ctrl.screenshot()
-            px = PixelChecker.get_pixel(screen, *CLICK_DIFFICULTY)
-            if px.near(DIFFICULTY_EASY_COLOR, tolerance=50):
-                return 'hard'
-            elif px.near(DIFFICULTY_HARD_COLOR, tolerance=50):
-                return 'easy'
-            time.sleep(0.25)
-            retry += 1
-
-        _log.warning('[UI] 无法识别难度: 检测点颜色不匹配简单或困难')
+        check_stop(self._ctx.stop_event)
+        _log.warning('[UI] 未识别到战役面板或难度按钮')
         raise RuntimeError('无法识别战役难度')
 
     # ── 操作 ─────────────────────────────────────────────────────────────
@@ -198,22 +194,30 @@ class CampaignPanelMixin(BaseMapPage):
         # 1. 切换到战役面板
         self.ensure_panel(MapPanel.BATTLE)
 
-        # 2. 选择难度
-        if self.recognize_difficulty() != difficulty:
-            self._ctrl.click(*CLICK_DIFFICULTY)
-        while self.recognize_difficulty() != difficulty:
-            _log.debug('[UI] 等待难度切换到 {}…', difficulty)
-            time.sleep(0.25)
-        time.sleep(0.75)
+        # 2. 切换按钮会反转难度，只有仍在原难度的战役面板才能补点。
+        current = self.recognize_difficulty()
+        if current != difficulty:
+            click_and_wait_for_page(
+                self._ctrl,
+                CLICK_DIFFICULTY,
+                checker=lambda s: self._difficulty_on(s) == difficulty,
+                retry_if=lambda s: self._difficulty_on(s) == current,
+                verify_before_click=True,
+                source=f'战役-{current}',
+                target=f'战役-{difficulty}',
+                config=NavConfig(interval=0.25),
+                stop_event=self._ctx.stop_event,
+            )
+        self._ctx.stop_event.wait(0.75)
 
         # 3. 选择战役
-        self._ctrl.click(*CAMPAIGN_POSITIONS[map_index])
-        time.sleep(0.5)
-
-        # 等待到达出征准备
-        wait_for_page(
+        click_and_wait_for_page(
             self._ctrl,
+            CAMPAIGN_POSITIONS[map_index],
             checker=BattlePreparationPage.is_current_page,
+            retry_if=lambda s: self._difficulty_on(s) == difficulty,
+            verify_before_click=True,
+            stop_event=self._ctx.stop_event,
             source=f'地图-战役 {campaign_name}',
             target=PageName.BATTLE_PREP,
         )

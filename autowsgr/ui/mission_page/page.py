@@ -110,6 +110,8 @@ class MissionPage:
             self._ctrl,
             click_coord=CLICK_BACK,
             checker=MainPage.is_current_page,
+            retry_if=self.is_current_page,
+            stop_event=self._ctx.stop_event,
             source=PageName.MISSION,
             target=PageName.MAIN,
         )
@@ -128,12 +130,7 @@ class MissionPage:
         confirmed = dismissed = False
         was_complete = False
         previous: np.ndarray | None = None
-        errors = [
-            Templates.Error.BAD_NETWORK_1,
-            Templates.Error.BAD_NETWORK_2,
-            Templates.Error.NETWORK_RETRY,
-            Templates.Error.REMOTE_LOGIN,
-        ]
+        errors = Templates.Error.network_and_login()
         while True:
             check_stop(stop)
             screen = self._ctrl.screenshot()
