@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 
 from autowsgr.infra.logger import get_logger
-from autowsgr.vision import Color
+from autowsgr.vision import Color, MatchStrategy, PixelRule, PixelSignature
 
 
 _log = get_logger('ui')
@@ -421,7 +421,47 @@ EXERCISE_CLICK_RIVAL_INFO: tuple[float, float] = (665 / 960, 400 / 540)
 """演习对手信息页 — 刷新对手阵容按钮 (~0.6927, 0.7407)。"""
 
 EXERCISE_CLICK_START_BATTLE: tuple[float, float] = (804 / 960, 390 / 540)
-"""演习对手信息页 — 开始战斗按钮 (~0.8375, 0.7222)。"""
+"""对手舰队详情右下角的「挑战」按钮。"""
+
+EXERCISE_CLOSE_INFO = (879 / 960, 136 / 540)
+"""对手舰队详情右上角的关闭按钮。"""
+
+
+def _exercise_button(y: float) -> PixelSignature:
+    """列表和详情的「挑战」按钮都在文字两侧取色，容许一个点失真。"""
+    return PixelSignature(
+        name='演习-挑战',
+        rules=[
+            PixelRule(x, y + dy, EXERCISE_CHALLENGE_COLOR, EXERCISE_CHALLENGE_TOLERANCE)
+            for x in (770 / 960, 850 / 960)
+            for dy in (0, 8 / 540)
+        ],
+        strategy=MatchStrategy.COUNT,
+        threshold=3,
+    )
+
+
+EXERCISE_CHALLENGE_BUTTONS = tuple(_exercise_button(y) for _, y in EXERCISE_CHALLENGE_PROBES)
+EXERCISE_INFO_CHALLENGE = _exercise_button(EXERCISE_CLICK_START_BATTLE[1])
+
+EXERCISE_INFO_HEADER = PixelSignature(
+    name='对手舰队详情',
+    rules=[
+        PixelRule.of(270 / 960, 135 / 540, (5, 91, 167)),
+        PixelRule.of(845 / 960, 135 / 540, (5, 91, 167)),
+        PixelRule.of(*EXERCISE_CLOSE_INFO, (223, 223, 223), tolerance=50),
+        PixelRule.of(80 / 960, 210 / 540, (236, 236, 236)),
+    ],
+)
+
+EXERCISE_INFO_RESULT = PixelSignature(
+    name='演习-挑战结果',
+    # 灰色结果栏代替了刷新和挑战按钮。避开中间的文字和右侧蓝色评级。
+    rules=[
+        PixelRule.of(x / 960, y / 540, (213, 213, 213), tolerance=25)
+        for x, y in ((720, 390), (760, 384), (810, 410), (870, 384))
+    ],
+)
 
 EXERCISE_SWIPE_DELAY: float = 0.8
 """演习列表滑动后等待动画的延迟 (秒)。"""

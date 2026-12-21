@@ -22,16 +22,28 @@ from autowsgr.ui.map.data import (
     EXERCISE_ARROW_GRAY,
     EXERCISE_ARROW_TOLERANCE,
     EXERCISE_ARROW_UP_PROBE,
-    EXERCISE_CHALLENGE_COLOR,
+    EXERCISE_CHALLENGE_BUTTONS,
     EXERCISE_CHALLENGE_PROBES,
-    EXERCISE_CHALLENGE_TOLERANCE,
     EXERCISE_CLICK_RIVAL_INFO,
     EXERCISE_CLICK_START_BATTLE,
+    EXERCISE_CLOSE_INFO,
+    EXERCISE_INFO_CHALLENGE,
+    EXERCISE_INFO_HEADER,
+    EXERCISE_INFO_RESULT,
     EXERCISE_SWIPE_DELAY,
     EXERCISE_SWIPE_TO_BOTTOM,
     EXERCISE_SWIPE_TO_TOP,
+    PANEL_TO_INDEX,
+    MapPanel,
 )
-from autowsgr.ui.utils import click_and_wait_for_page
+from autowsgr.ui.tabbed_page import TabbedPageType, make_tab_checker
+from autowsgr.ui.utils import (
+    DEFAULT_NAV_CONFIG,
+    NavigationError,
+    click_and_wait_for_page,
+    wait_for_page,
+)
+from autowsgr.ui.utils.navigation import check_stop
 from autowsgr.vision import PixelChecker
 
 
@@ -40,6 +52,23 @@ if TYPE_CHECKING:
 
 
 _log = get_logger('ui')
+_is_exercise_list = make_tab_checker(TabbedPageType.MAP, PANEL_TO_INDEX[MapPanel.EXERCISE])
+
+
+class ExerciseSelectionTimeoutError(NavigationError):
+    """点击后仍在演习列表，可以尝试其他对手，但不能据此判定次数已用完。"""
+
+
+def _can_challenge_in_details(screen: np.ndarray) -> bool | None:
+    """True 表示有挑战按钮，False 表示已有结果，None 表示尚未确认详情。"""
+    if not PixelChecker.check_signature(screen, EXERCISE_INFO_HEADER):
+        return None
+    if PixelChecker.check_signature(screen, EXERCISE_INFO_RESULT):
+        return False
+    if PixelChecker.check_signature(screen, EXERCISE_INFO_CHALLENGE):
+        return True
+    return None
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 数据结构
@@ -53,7 +82,7 @@ class ExerciseRivalStatus:
     Attributes
     ----------
     rivals:
-        长度为 5 的列表, ``True`` = 可挑战 (蓝色按钮), ``False`` = 已挑战。
+        长度为 5 的列表, ``True`` = 可挑战 (蓝色按钮), ``False`` = 未检测到挑战按钮。
         索引 0-4 对应对手 1-5。
     """
 
@@ -109,32 +138,37 @@ class ExercisePanelMixin(BaseMapPage):
             EXERCISE_ARROW_TOLERANCE,
         )
 
-    def _exercise_swipe_to_top(self) -> None:
-        """将演习列表滑动到顶部。"""
-        self._ctrl.swipe(*EXERCISE_SWIPE_TO_TOP)
-        time.sleep(EXERCISE_SWIPE_DELAY)
+    def _exercise_scroll_to(self, screen: np.ndarray, *, bottom: bool) -> np.ndarray:
+        """确认滚动位置后再读按钮，避免混用对手 4、5 的同一可见位置。"""
 
-    def _exercise_swipe_to_bottom(self) -> None:
-        """将演习列表滑动到底部。"""
-        self._ctrl.swipe(*EXERCISE_SWIPE_TO_BOTTOM)
-        time.sleep(EXERCISE_SWIPE_DELAY)
+        def at_target(frame: np.ndarray) -> bool:
+            top = self._exercise_is_at_top(frame)
+            end = self._exercise_is_at_bottom(frame)
+            return top != end and end == bottom
+
+        check_stop(self._ctx.stop_event)
+        if not _is_exercise_list(screen):
+            raise NavigationError('未确认演习列表，停止选择对手', screen=screen)
+        if at_target(screen):
+            return screen
+        self._ctrl.swipe(*(EXERCISE_SWIPE_TO_BOTTOM if bottom else EXERCISE_SWIPE_TO_TOP))
+        self._ctx.stop_event.wait(EXERCISE_SWIPE_DELAY)
+        return wait_for_page(
+            self._ctrl,
+            checker=lambda frame: at_target(frame) and _is_exercise_list(frame),
+            source='演习列表',
+            target='列表底部' if bottom else '列表顶部',
+            candidates={PageName.MAP},
+            stop_event=self._ctx.stop_event,
+        )
 
     def _check_challenge_at(self, screen: np.ndarray, slot: int) -> bool:
-        """检测屏幕上第 ``slot`` (0-3) 个可见位置的挑战按钮颜色。
-
-        Returns
-        -------
-        bool
-            ``True`` — 蓝色挑战按钮可见 (可挑战)，``False`` — 已挑战。
-        """
-        x, y = EXERCISE_CHALLENGE_PROBES[slot]
-        return PixelChecker.check_pixel(
-            screen,
-            x,
-            y,
-            EXERCISE_CHALLENGE_COLOR,
-            EXERCISE_CHALLENGE_TOLERANCE,
+        """检测第 ``slot`` (0-3) 个可见位置的蓝色挑战按钮。"""
+        match = PixelChecker.check_signature(screen, EXERCISE_CHALLENGE_BUTTONS[slot])
+        _log.debug(
+            '[UI] 演习位置 {}: 挑战按钮命中 {}/{}', slot + 1, match.matched_count, match.total_count
         )
+        return match.matched
 
     # ═══════════════════════════════════════════════════════════════════════
     # 查询 — 对手挑战状态
@@ -157,10 +191,7 @@ class ExercisePanelMixin(BaseMapPage):
         status = ExerciseRivalStatus()
 
         # 1. 确保在顶部
-        screen = self._ctrl.screenshot()
-        if not self._exercise_is_at_top(screen):
-            self._exercise_swipe_to_top()
-            screen = self._ctrl.screenshot()
+        screen = self._exercise_scroll_to(self._ctrl.screenshot(), bottom=False)
 
         # 2. 读取对手 1-4
         for i in range(4):
@@ -172,8 +203,7 @@ class ExercisePanelMixin(BaseMapPage):
         )
 
         # 3. 下滑到底部
-        self._exercise_swipe_to_bottom()
-        screen = self._ctrl.screenshot()
+        screen = self._exercise_scroll_to(screen, bottom=True)
 
         # 4. 读取对手 5 (此时在第 4 个可见位置)
         status.rivals[4] = self._check_challenge_at(screen, 3)
@@ -185,73 +215,79 @@ class ExercisePanelMixin(BaseMapPage):
     # 操作 — 选择指定对手
     # ═══════════════════════════════════════════════════════════════════════
 
-    def select_exercise_rival(self, rival_index: int) -> None:
-        """在演习面板中点击选择指定对手。
+    def select_exercise_rival(self, rival_index: int) -> bool:
+        """选择对手 (1-5)，只有详情中可以挑战时才返回 True。
 
-        **滚动逻辑**:
-        - 对手 1-4: 上滑到顶部后，点击对应可见位置 (0-3)。
-        - 对手 5: 下滑到底部后，点击第 4 个可见位置 (3)。
-
-        选择后会进入「对手信息」页面，可查看阵容或开始战斗。
-
-        Parameters
-        ----------
-        rival_index:
-            对手序号 (1-5, 1-based)。
-
-        Raises
-        ------
-        ValueError
-            对手序号不在 1-5 范围内。
+        对手已不可挑战时留在列表并返回 False。无法确认页面时抛出 NavigationError。
         """
         if not 1 <= rival_index <= 5:
             raise ValueError(f'对手序号必须为 1-5，收到: {rival_index}')
 
         _log.info('[UI] 演习 → 选择第 {} 个对手', rival_index)
 
-        if rival_index <= 4:
-            # 对手 1-4: 确保在顶部
+        screen = self._exercise_scroll_to(self._ctrl.screenshot(), bottom=rival_index == 5)
+        slot = min(rival_index, 4) - 1
+        if not self._check_challenge_at(screen, slot):
+            _log.info('[UI] 对手 {} 未检测到挑战按钮，跳过', rival_index)
+            return False
+
+        stop = self._ctx.stop_event
+        check_stop(stop)
+        self._ctrl.click(*EXERCISE_CHALLENGE_PROBES[slot])
+        deadline = time.monotonic() + DEFAULT_NAV_CONFIG.timeout
+        while True:
+            check_stop(stop)
             screen = self._ctrl.screenshot()
-            if not self._exercise_is_at_top(screen):
-                self._exercise_swipe_to_top()
+            check_stop(stop)
+            available = _can_challenge_in_details(screen)
+            if available is not None:
+                break
+            if time.monotonic() >= deadline:
+                if _is_exercise_list(screen):
+                    raise ExerciseSelectionTimeoutError(f'选择对手 {rival_index} 后仍在演习列表')
+                raise NavigationError(f'无法确认演习对手 {rival_index} 的详情', screen=screen)
+            stop.wait(0.25)
 
-            slot = rival_index - 1  # 可见位置 0-3
-            x, y = EXERCISE_CHALLENGE_PROBES[slot]
-            self._ctrl.click(x, y)
-        else:
-            # 对手 5: 确保在底部
-            screen = self._ctrl.screenshot()
-            if not self._exercise_is_at_bottom(screen):
-                self._exercise_swipe_to_bottom()
-
-            x, y = EXERCISE_CHALLENGE_PROBES[3]  # 第 4 个可见位置
-            self._ctrl.click(x, y)
-
-        time.sleep(0.5)
+        if not available:
+            _log.info('[UI] 对手 {} 已有挑战结果，关闭详情并跳过', rival_index)
+            click_and_wait_for_page(
+                self._ctrl,
+                click_coord=EXERCISE_CLOSE_INFO,
+                checker=_is_exercise_list,
+                source='演习-挑战结果',
+                target='演习列表',
+                candidates={PageName.MAP},
+                stop_event=stop,
+            )
+        return available
 
     # ═══════════════════════════════════════════════════════════════════════
     # 操作 — 选择对手后进入战斗
     # ═══════════════════════════════════════════════════════════════════════
 
     def enter_exercise_battle(self) -> None:
-        """在「对手信息」页面点击开始战斗，进入出征准备页。
+        """在「对手舰队详情」页面点击挑战，进入出征准备页。
 
         在调用此方法前，应先通过 :meth:`select_exercise_rival` 选择对手。
 
         Raises
         ------
         NavigationError
-            超时未到达出征准备页面。
+            没有确认挑战按钮或超时未到达出征准备页面。
         """
         from autowsgr.ui.battle.preparation import BattlePreparationPage
 
-        _log.info('[UI] 演习 → 开始战斗 (对手信息页 → 出征准备)')
+        screen = self._ctrl.screenshot()
+        if not _can_challenge_in_details(screen):
+            raise NavigationError('对手舰队详情中未确认挑战按钮', screen=screen)
+        _log.info('[UI] 演习 → 挑战 (对手舰队详情 → 出征准备)')
         click_and_wait_for_page(
             self._ctrl,
             click_coord=EXERCISE_CLICK_START_BATTLE,
             checker=BattlePreparationPage.is_current_page,
             source='演习-对手信息',
             target=PageName.BATTLE_PREP,
+            stop_event=self._ctx.stop_event,
         )
 
     # ═══════════════════════════════════════════════════════════════════════
@@ -295,17 +331,9 @@ class ExercisePanelMixin(BaseMapPage):
     # 组合操作 — 选择并进入战斗
     # ═══════════════════════════════════════════════════════════════════════
 
-    def challenge_rival(self, rival_index: int) -> None:
-        """选择指定对手并直接进入出征准备页。
-
-        这是 :meth:`select_exercise_rival` + :meth:`enter_exercise_battle`
-        的组合快捷方法。
-
-        Parameters
-        ----------
-        rival_index:
-            对手序号 (1-5)。
-        """
-        self.select_exercise_rival(rival_index)
-        time.sleep(0.5)
+    def challenge_rival(self, rival_index: int) -> bool:
+        """选择对手并进入出征准备页。跳过该对手时返回 False。"""
+        if not self.select_exercise_rival(rival_index):
+            return False
         self.enter_exercise_battle()
+        return True

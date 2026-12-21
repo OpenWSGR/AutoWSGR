@@ -919,6 +919,49 @@ def test_decisive_mode_only_registers_enabled_dailies() -> None:
     assert [trigger.name for trigger in scheduler._triggers] == ['远征']
 
 
+@pytest.mark.parametrize(('decisive', 'cooldown'), [(False, 60), (True, 600)])
+def test_exercise_retries_after_unresponsive_rival(
+    decisive: bool, cooldown: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autowsgr.infra.config import DailyAutomationConfig
+    from autowsgr.ops.exercise import ExerciseOnceRunner
+    from autowsgr.scheduler import build_daily_plan, triggers
+
+    ctx = _FakeCtx()
+    ctx.ctrl = MagicMock()
+    cfg = DailyAutomationConfig(
+        auto_exercise=True,
+        auto_battle=False,
+        auto_expedition=False,
+        auto_gain_bonus=False,
+        auto_normal_fight=False,
+        auto_bath_repair=False,
+    )
+    clock = MagicMock()
+    clock.monotonic.return_value = 100.0
+    clock.localtime.return_value.tm_hour = 12
+    monkeypatch.setattr(triggers, 'time', clock)
+    run = MagicMock(
+        side_effect=[
+            CombatResult(flag=ConditionFlag.ACTION_FAILED),
+            CombatResult(flag=ConditionFlag.SKIP_FIGHT),
+        ]
+    )
+    monkeypatch.setattr(ExerciseOnceRunner, 'run', run)
+    scheduler = TaskScheduler(ctx)
+    build_daily_plan(
+        scheduler, ctx, user_config=MagicMock(daily_automation=cfg), decisive_session=decisive
+    )
+    assert scheduler._run_ready()
+    clock.monotonic.return_value += cooldown - 1
+    assert not scheduler._run_ready()
+    clock.monotonic.return_value += 1
+    assert scheduler._run_ready()
+    clock.monotonic.return_value += cooldown
+    assert not scheduler._run_ready()
+    assert run.call_count == 2
+
+
 def test_daily_fights_only_run_during_repair_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     """决战派修和续战优先。等待期间的战役、演习失败后不能一直重试。"""
     import time

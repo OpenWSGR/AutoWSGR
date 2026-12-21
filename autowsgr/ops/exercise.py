@@ -16,6 +16,7 @@ from autowsgr.infra.logger import get_logger
 from autowsgr.ops.navigate import goto_page
 from autowsgr.types import ConditionFlag, Formation, PageName, ShipDamageState
 from autowsgr.ui import BattlePreparationPage, MapPage, MapPanel
+from autowsgr.ui.map.panels.exercise import ExerciseSelectionTimeoutError
 
 
 if TYPE_CHECKING:
@@ -40,7 +41,6 @@ class ExerciseRunner:
         self._ctx = ctx
         self._ctrl = ctx.ctrl
         self._fleet_id = fleet_id
-        self._results: list[CombatResult] = []
 
     # ── 公共接口 ──
 
@@ -52,19 +52,34 @@ class ExerciseRunner:
         list[CombatResult]
             每次演习的战斗结果列表。
         """
-        self._results = []
         _log.info('[OPS] 开始演习流程')
+        results = self._run_available(once=False)
+        _log.info('[OPS] 演习流程结束, 共完成 {} 场', len(results))
+        return results
 
-        # 1. 导航到演习面板
+    def _run_available(self, *, once: bool) -> list[CombatResult]:
+        """按顺序复核候选，只在确认仍处于列表时尝试下一位。"""
         self._enter_exercise_page()
         rivals_status = MapPage(self._ctx).get_exercise_rival_status()
         _log.info('[OPS] 当前可挑战对手: {}', rivals_status)
-        for index, rival in enumerate(rivals_status.rivals, start=1):
-            if rival:
-                _log.info('[OPS] 正在挑战对手 {}', index)
-                self._results.append(self._challenge_rival(index))
-        _log.info('[OPS] 演习流程结束, 共完成 {} 场', len(self._results))
-        return self._results
+        results = []
+        last_error = None
+        for index, available in enumerate(rivals_status.rivals, start=1):
+            if not available:
+                continue
+            try:
+                result = self._challenge_rival(index)
+            except ExerciseSelectionTimeoutError as exc:
+                _log.warning('[OPS] {}，跳过该对手', exc)
+                last_error = exc
+                continue
+            if result is not None:
+                results.append(result)
+                if once:
+                    break
+        if not results and last_error is not None:
+            raise last_error
+        return results
 
     # ── 导航 ──
 
@@ -77,15 +92,15 @@ class ExerciseRunner:
 
     # ── 对手选择 ──
 
-    def _challenge_rival(self, rival: int) -> CombatResult:
-        """选择一个可挑战的对手。"""
-        self._enter_exercise_page()
+    def _challenge_rival(self, rival: int) -> CombatResult | None:
+        """挑战一个对手。复核时已不可挑战则跳过，不生成战斗结果。"""
         if rival < 1 or rival > 5:
             raise ValueError(f'无效的对手索引: {rival} (应在 1-5 之间)')
+        self._enter_exercise_page()
         _log.info('[OPS] 选择对手 {}', rival)
         map_page = MapPage(self._ctx)
-        map_page.select_exercise_rival(rival)
-        map_page.enter_exercise_battle()
+        if not map_page.challenge_rival(rival):
+            return None
         ship_stats = self._prepare_for_battle()
         return self._do_combat(ship_stats)
 
@@ -142,17 +157,13 @@ class ExerciseOnceRunner(ExerciseRunner):
 
     # 单场调度返回一场结果，父类返回批次列表。
     def run(self) -> CombatResult:  # ty: ignore[incompatible-method-override]
-        """挑战下一个可用对手; 无对手返回 ``SKIP_FIGHT``。"""
-        self._enter_exercise_page()
-        rivals_status = MapPage(self._ctx).get_exercise_rival_status()
-        rivals = rivals_status.rivals
-        _log.info('[OPS] 单次演习, 当前可挑战对手: {}', rivals)
-
-        for index, available in enumerate(rivals, start=1):
-            if available:
-                _log.info('[OPS] 单次演习: 挑战对手 {}', index)
-                return self._challenge_rival(index)
-
+        """挑战下一个可用对手。只有确认没有对手时才返回 SKIP_FIGHT。"""
+        try:
+            results = self._run_available(once=True)
+        except ExerciseSelectionTimeoutError:
+            return CombatResult(flag=ConditionFlag.ACTION_FAILED)
+        if results:
+            return results[0]
         _log.info('[OPS] 无可挑战对手, 本时段演习已打满')
         return CombatResult(flag=ConditionFlag.SKIP_FIGHT)
 
@@ -162,8 +173,9 @@ def run_exercise(
     fleet_id: int = 1,
     rival: int | None = 1,
 ) -> list[CombatResult]:
-    """执行演习的便捷函数。"""
+    """指定对手不可挑战时返回空列表，传入 None 时挑战全部可用对手。"""
     runner = ExerciseRunner(ctx, fleet_id)
     if rival is None:
         return runner.run()
-    return [runner._challenge_rival(rival)]
+    result = runner._challenge_rival(rival)
+    return [result] if result is not None else []

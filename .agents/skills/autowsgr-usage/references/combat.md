@@ -121,5 +121,6 @@ enemy_rules:
 
 - [战役](../../../../autowsgr/ops/campaign.py)用 `ops.CampaignRunner(ctx, campaign_name='困难航母', times=1).run()`。战役名为简单或困难加航母、潜艇、驱逐、巡洋、战列之一。核对 `daily_automation.auto_set_support`，开启时即使单次运行也可能启动支援。
 - [演习](../../../../autowsgr/ops/exercise.py)只挑战一位对手时，从 `autowsgr.ops.exercise` 导入 `ExerciseOnceRunner`，调用 `ExerciseOnceRunner(ctx, fleet_id=1).run()`，无可用对手返回 `SKIP_FIGHT`。只有明确要挑战全部可用对手时才用 `ops.ExerciseRunner(ctx, fleet_id=1).run()`。
+- 演习会跳过已有挑战结果的对手。指定对手时用 `run_exercise(ctx, fleet_id=1, rival=2)`（同模块，按需替换编号 1–5），返回空列表表示未挑战，不会改打其他人。单次调度遇到对手无响应且没有开战时返回 `ACTION_FAILED`，按[日常演习](daily.md#日常演习)核对重试。
 
 核对[计划解析](../../../../autowsgr/combat/plan.py)、[索敌规则](../../../../autowsgr/combat/rules.py)、[节点处理](../../../../autowsgr/combat/handlers.py)与[次数判断](../../../../autowsgr/scheduler/triggers.py)。
