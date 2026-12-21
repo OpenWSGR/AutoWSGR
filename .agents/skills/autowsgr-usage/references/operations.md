@@ -18,7 +18,7 @@ finally:
 | 用户目标 | 单次调用 | 核验与影响 |
 | --- | --- | --- |
 | 返回母港 | `ops.goto_page(ctx, '主页面')` | 用 `ops.identify_current_page(ctx)` 复查，`None` 代表未识别。 |
-| 收任务奖励 | `ops.collect_rewards(ctx)` | 无可领奖励时可返回 `False`。 |
+| 收任务奖励 | `ops.collect_rewards(ctx)` | 优先「全部领取」，否则尝试单条「领取奖励」。没有可领项或点击后列表无变化时返回 `False`。插画可能没有确认框。若弹窗未关闭或出现网络、异地登录提示，保留现场并报告异常。 |
 | 收远征并重派 | `ops.collect_expedition(ctx)` | 判断是否实际收取。此接口会重新派遣，无法满足“只收不派”。 |
 | 食堂做菜 | `ops.cook(ctx, position=1, force_cook=False)` | 按用户选的 1–3 号菜谱执行，默认保留正在生效的菜。 |
 | 浴室全部修理 | `ops.repair_in_bath(ctx)` | 会点击“全部修理”。指定单舰时从 [repair](../../../../autowsgr/ops/repair.py) 导入 `repair_ship_by_name`，调用 `repair_ship_by_name(ctx, 舰名)`。`repair_one_available` 会尝试填满所有空闲槽。 |

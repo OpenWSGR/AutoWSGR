@@ -33,9 +33,15 @@ from autowsgr.ui.mission_page.data import (
     MissionPanel,
     get_all_mission_names,
 )
-from autowsgr.ui.mission_page.recognition import find_button_rows, recognize_row
+from autowsgr.ui.mission_page.recognition import (
+    find_button_rows,
+    is_stable_reward_image,
+    recognize_row,
+)
+from autowsgr.ui.page import get_current_page
 from autowsgr.ui.tabbed_page import TabbedPageType, check_tabbed_page, get_active_tab_index
-from autowsgr.ui.utils import click_and_wait_for_page
+from autowsgr.ui.utils import NavigationError, click_and_wait_for_page
+from autowsgr.ui.utils.navigation import check_stop
 from autowsgr.vision import ImageChecker, PageMatch
 
 
@@ -44,9 +50,13 @@ if TYPE_CHECKING:
 
     from autowsgr.context import GameContext
     from autowsgr.ui.mission_page.data import MissionInfo
+    from autowsgr.vision import ImageTemplate
 
 
 _log = get_logger('ui')
+
+_REWARD_TIMEOUT = 5.0
+"""每次领奖交互后等待画面响应的最长时间（秒）。"""
 
 
 class MissionPage:
@@ -111,18 +121,67 @@ class MissionPage:
         _log.info('[UI] 任务页面 -> 关闭奖励弹窗')
         self._ctrl.click(*CLICK_CONFIRM_CENTER)
 
-    def _try_confirm(self, *, timeout: float = 5.0) -> bool:
-        """等待并点击确认弹窗。"""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+    def _finish_reward(self, button: ImageTemplate) -> bool:
+        """处理可选的确认框和无按钮的插画，回到任务页才算领取完成。"""
+        stop = self._ctx.stop_event
+        deadline = time.monotonic() + _REWARD_TIMEOUT
+        confirmed = dismissed = False
+        was_complete = False
+        previous: np.ndarray | None = None
+        errors = [
+            Templates.Error.BAD_NETWORK_1,
+            Templates.Error.BAD_NETWORK_2,
+            Templates.Error.NETWORK_RETRY,
+            Templates.Error.REMOTE_LOGIN,
+        ]
+        while True:
+            check_stop(stop)
             screen = self._ctrl.screenshot()
-            detail = ImageChecker.find_any(screen, Templates.Confirm.all())
-            if detail is not None:
-                self._ctrl.click(*detail.center)
-                time.sleep(0.5)
+            check_stop(stop)
+            if ImageChecker.template_exists(screen, errors):
+                raise NavigationError('领取任务奖励时出现网络或异地登录提示', screen=screen)
+
+            confirm = ImageChecker.find_any(screen, Templates.Confirm.all())
+            on_mission = confirm is None and bool(self.is_current_page(screen))
+            # 旧帧仍有领取按钮，列表刷新后也可能短暂露出一帧再弹出插画。
+            complete = on_mission and (
+                confirmed or dismissed or not ImageChecker.template_exists(screen, button)
+            )
+            if complete and was_complete:
                 return True
-            time.sleep(0.3)
-        return False
+            was_complete = complete
+
+            if confirm is not None or on_mission:
+                previous = None
+                # 通用确认按钮也可能出现在母港等其他页面，不能借此确认无关操作。
+                if (
+                    confirm is not None
+                    and not confirmed
+                    and get_current_page(screen) in (None, PageName.MISSION)
+                ):
+                    check_stop(stop)
+                    self._ctrl.click(*confirm.center)
+                    confirmed = True
+                    deadline = time.monotonic() + _REWARD_TIMEOUT
+            elif not dismissed:
+                # 插画没有固定图案或确认按钮。等过场结束，排除其他页面后只点一次。
+                if (
+                    is_stable_reward_image(previous, screen)
+                    and not ImageChecker.template_exists(screen, button)
+                    and get_current_page(screen) is None
+                ):
+                    check_stop(stop)
+                    self.dismiss_reward_popup()
+                    dismissed = True
+                    deadline = time.monotonic() + _REWARD_TIMEOUT
+                else:
+                    previous = screen.copy()
+
+            if time.monotonic() >= deadline:
+                if on_mission:
+                    return False
+                raise NavigationError('领取任务奖励后未能返回任务页面', screen=screen)
+            stop.wait(0.3)
 
     def collect_rewards(self) -> bool:
         """在任务页面收取奖励。
@@ -133,26 +192,24 @@ class MissionPage:
         -------
         bool
             是否成功领取了奖励。
-        """
-        # 尝试 "一键领取"
-        screen = self._ctrl.screenshot()
-        detail = ImageChecker.find_template(screen, Templates.GameUI.REWARD_COLLECT_ALL)
-        if detail is not None:
-            self._ctrl.click(*detail.center)
-            time.sleep(0.5)
-            self.dismiss_reward_popup()
-            time.sleep(0.3)
-            self._try_confirm(timeout=5.0)
-            return True
 
-        # 尝试 "单个领取"
+        Raises
+        ------
+        NavigationError
+            领奖遇到错误提示或奖励画面未能关闭。
+        """
+        stop = self._ctx.stop_event
+        check_stop(stop)
         screen = self._ctrl.screenshot()
-        detail = ImageChecker.find_template(screen, Templates.GameUI.REWARD_COLLECT)
-        if detail is not None:
-            self._ctrl.click(*detail.center)
-            time.sleep(0.5)
-            self._try_confirm(timeout=5.0)
-            return True
+        if not self.is_current_page(screen):
+            raise NavigationError('领取任务奖励前未能确认任务页面', screen=screen)
+        for button in (Templates.GameUI.REWARD_COLLECT_ALL, Templates.GameUI.REWARD_COLLECT):
+            detail = ImageChecker.find_template(screen, button)
+            if detail is not None:
+                check_stop(stop)
+                self._ctrl.click(*detail.center)
+                stop.wait(0.5)
+                return self._finish_reward(button)
 
         return False
 
