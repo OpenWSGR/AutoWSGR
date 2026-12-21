@@ -294,6 +294,31 @@ class CombatRecognizer:
             return PhaseSignature(template_key=None, default_timeout=10.0)
         return sig
 
+    def _check_stop(self) -> None:
+        if self._ctx.stop_event.is_set():
+            raise CombatStopRequestedError('任务被用户停止')
+
+    def _next_frame(self, previous: CapturedFrame | None, deadline: float) -> CapturedFrame | None:
+        """首轮读缓存，之后优先等解码通知。没有帧标识时仍逐次识别。"""
+        if previous is None:
+            return self.capture_frame()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        wait = getattr(self._device, 'wait_for_new_frame', None)
+        if previous.sequence is not None and callable(wait):
+            frame = wait(previous, timeout=remaining, stop_event=self._ctx.stop_event)
+            if frame is None:
+                return None
+            if isinstance(frame, CapturedFrame):
+                self.last_frame = frame
+                return frame
+
+        # 兼容仅实现截图或 capture_frame 的旧控制器，限制空转。
+        self._ctx.stop_event.wait(min(remaining, 0.01))
+        self._check_stop()
+        return self.capture_frame() if time.monotonic() < deadline else None
+
     def wait_for_phase(
         self,
         candidates: list[CombatPhase],
@@ -332,7 +357,8 @@ class CombatRecognizer:
             max_timeout = max(max_timeout, sig.default_timeout)
             phase_sigs.append((phase, sig))
 
-        deadline = time.time() + max_timeout
+        deadline = time.monotonic() + max_timeout
+        previous = None
         self.last_match = None
 
         _log.debug(
@@ -341,15 +367,25 @@ class CombatRecognizer:
             max_timeout,
         )
 
-        while time.time() < deadline:
-            # 检查停止信号
-            if self._ctx.stop_event.is_set():
-                raise CombatStopRequestedError('任务被用户停止')
-
-            frame = self.capture_frame()
+        while time.monotonic() < deadline:
+            self._check_stop()
+            frame = (
+                self.capture_frame()
+                if poll_action is not None
+                else self._next_frame(previous, deadline)
+            )
+            self._check_stop()
+            if frame is None or time.monotonic() >= deadline:
+                break
             screen = frame.image
             if poll_action is not None:
                 poll_action(screen)
+                self._check_stop()
+            elif frame.sequence is not None and not frame.is_newer_than(
+                previous, allow_static=False
+            ):
+                continue
+            previous = frame
 
             for phase, sig in phase_sigs:
                 if phase_allowed is not None and not phase_allowed(phase, frame):
@@ -361,9 +397,10 @@ class CombatRecognizer:
                 ):
                     continue
                 if self._match_phase(screen, sig):
-                    self.last_match = frame
                     if sig.after_match_delay > 0:
-                        time.sleep(sig.after_match_delay)
+                        self._ctx.stop_event.wait(sig.after_match_delay)
+                    self._check_stop()
+                    self.last_match = frame
                     _log.debug('[Combat] 匹配到状态: {}', phase.name)
                     return phase
         # 超时

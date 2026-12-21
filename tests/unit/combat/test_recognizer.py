@@ -16,6 +16,7 @@ from autowsgr.combat.recognizer import (
     PhaseSignature,
 )
 from autowsgr.combat.state import CombatPhase
+from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.image_resources import TemplateKey
 
 
@@ -286,9 +287,116 @@ class TestWaitForPhase:
             patch('autowsgr.combat.recognizer.time') as clock,
             patch.object(recognizer, '_match_phase', return_value=False),
         ):
-            clock.time.side_effect = [0, 1, 100]
+            clock.monotonic.side_effect = [0, 1, 2, 3, 100]
             with pytest.raises(CombatRecognitionTimeoutError, match='PROCEED'):
                 recognizer.wait_for_phase([CombatPhase.PROCEED], poll_action=poll)
         assert recognizer.last_match is None
         assert recognizer.last_frame is not None
         poll.assert_called_once_with(recognizer.last_frame.image)
+
+
+def _frame(sequence: int | None, stream: int = 1) -> CapturedFrame:
+    return CapturedFrame(np.zeros((2, 2, 3), dtype=np.uint8), sequence, 10.0, stream)
+
+
+def _context() -> MagicMock:
+    ctx = MagicMock()
+    ctx.stop_event.is_set.return_value = False
+    ctx.stop_event.wait.return_value = False
+    return ctx
+
+
+def test_passive_wait_matches_each_decode_once() -> None:
+    ctx = _context()
+    frames = [_frame(i) for i in (100, 100, 100, 101, 101, 102)]
+    ctx.ctrl.capture_frame.side_effect = frames
+    ctx.ctrl.wait_for_new_frame = None  # 旧设备只有带序号的 capture_frame
+    recognizer = CombatRecognizer(ctx)
+    allowed = MagicMock(return_value=True)
+    with patch.object(recognizer, '_match_phase', side_effect=[False, False, True]) as match:
+        result = recognizer.wait_for_phase([CombatPhase.FORMATION], phase_allowed=allowed)
+    assert result == CombatPhase.FORMATION
+    assert match.call_count == 3
+    assert [c.args[1].sequence for c in allowed.call_args_list] == [100, 101, 102]
+    assert recognizer.last_frame is recognizer.last_match is frames[-1]
+    assert ctx.ctrl.capture_frame.call_count == 6
+    assert ctx.stop_event.wait.call_count == 5
+
+
+def test_change_of_stream_and_new_candidate_list_each_match_again() -> None:
+    ctx = _context()
+    first = _frame(7)
+    switched = _frame(7, stream=2)
+    ctx.ctrl.capture_frame.side_effect = [first, switched]
+    ctx.ctrl.wait_for_new_frame.return_value = switched
+    recognizer = CombatRecognizer(ctx)
+    with patch.object(recognizer, '_match_phase', side_effect=[False, True, True]) as match:
+        assert recognizer.wait_for_phase([CombatPhase.PROCEED]) == CombatPhase.PROCEED
+        assert recognizer.last_match is switched
+        assert recognizer.wait_for_phase([CombatPhase.RESULT]) == CombatPhase.RESULT
+    assert match.call_count == 3
+    assert recognizer.last_match is switched
+    ctx.ctrl.wait_for_new_frame.assert_called_once()
+    call = ctx.ctrl.wait_for_new_frame.call_args
+    assert call.args[0] is first
+    assert call.kwargs['stop_event'] is ctx.stop_event
+    assert (
+        0 < call.kwargs['timeout'] <= recognizer.get_signature(CombatPhase.PROCEED).default_timeout
+    )
+
+
+def test_no_frame_id_does_not_cache_recognition() -> None:
+    ctx = _context()
+    ctx.ctrl.capture_frame.return_value = _frame(None)
+    recognizer = CombatRecognizer(ctx)
+    with patch.object(recognizer, '_match_phase', side_effect=[False, True]) as match:
+        assert recognizer.wait_for_phase([CombatPhase.RESULT]) == CombatPhase.RESULT
+    assert match.call_count == 2
+    ctx.stop_event.wait.assert_called_once()
+    ctx.ctrl.wait_for_new_frame.assert_not_called()
+
+
+@pytest.mark.parametrize('cancel', [False, True])
+def test_no_update_does_not_extend_deadline_or_replace_last_observation(cancel: bool) -> None:
+    ctx = _context()
+    first = _frame(1)
+    ctx.ctrl.capture_frame.return_value = first
+    recognizer = CombatRecognizer(ctx)
+    budget = recognizer.get_signature(CombatPhase.RESULT).default_timeout
+    now = [10.0]
+
+    def wait(after: CapturedFrame, *, timeout: float, stop_event: MagicMock) -> None:
+        assert after is first
+        assert timeout == pytest.approx(budget - 1)
+        now[0] += timeout
+        stop_event.is_set.return_value = cancel
+
+    def miss(*_args: object) -> bool:
+        now[0] += 1
+        return False
+
+    ctx.ctrl.wait_for_new_frame.side_effect = wait
+    with (
+        patch('autowsgr.combat.recognizer.time.monotonic', side_effect=lambda: now[0]),
+        patch.object(recognizer, '_match_phase', side_effect=miss) as match,
+        pytest.raises(CombatStopRequestedError if cancel else CombatRecognitionTimeoutError),
+    ):
+        recognizer.wait_for_phase([CombatPhase.RESULT])
+    match.assert_called_once()
+    assert recognizer.last_match is None
+    assert recognizer.last_frame is first
+    assert now[0] == pytest.approx(10 + budget)
+
+
+def test_cancel_during_animation_prevents_dispatch() -> None:
+    ctx = _context()
+    ctx.ctrl.capture_frame.return_value = _frame(42)
+    ctx.stop_event.is_set.side_effect = [False, False, True]
+    recognizer = CombatRecognizer(ctx)
+    with (
+        patch.object(recognizer, '_match_phase', return_value=True),
+        pytest.raises(CombatStopRequestedError),
+    ):
+        recognizer.wait_for_phase([CombatPhase.PROCEED])
+    ctx.stop_event.wait.assert_called_once_with(0.5)
+    assert recognizer.last_match is None
