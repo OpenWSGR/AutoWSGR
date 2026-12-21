@@ -275,7 +275,7 @@ def go_main_page(
 ) -> None:
     """导航到主页面。普通返回按日去重，登录后重新检查并确认浮层已消失。"""
     _log.info('[Startup] 导航到主页面')
-    goto_page(ctx, PageName.MAIN)
+    goto_page(ctx, PageName.MAIN, dismiss_user_info=dismiss_overlays)
     if not dismiss_overlays or not handle_daily_overlays(ctx, force=after_login):
         return
     try:

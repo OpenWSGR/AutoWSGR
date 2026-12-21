@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from autowsgr.combat import CombatResult
 from autowsgr.infra.logger import get_logger
+from autowsgr.scheduler.retry import FailureBackoff
 from autowsgr.types import ConditionFlag
 
 
@@ -157,6 +158,7 @@ class TaskScheduler:
         self._idle_sleep = idle_sleep
         self._tasks: list[FightTask] = []
         self._last_expedition_time: float = 0.0
+        self._overlay_backoff = FailureBackoff()
         # 触发器调度 (auto_daily 长期挂机)
         self._triggers: list[Trigger] = []
         self._queue: list[FightTask | ScheduledAction] = []
@@ -265,15 +267,22 @@ class TaskScheduler:
         每天 0 点后第一次调用才真正截图检测并消除, 当天已处理过则直接返回,
         不干扰正常流程。
         """
+        # 等待战斗重试时队列可能为空，不能每次空闲轮询都重试同一个关不掉的弹窗。
+        if time.monotonic() < self._overlay_backoff.retry_at:
+            return
         try:
             from autowsgr.ops.startup import handle_daily_overlays
 
             handle_daily_overlays(self._ctx)
         except Exception as exc:
+            delay = self._overlay_backoff.fail(time.monotonic())
             _log.opt(exception=True).warning(
-                '[Scheduler] 主页面浮层检查失败: {}',
+                '[Scheduler] 主页面浮层检查失败，{:.0f} 秒后重试: {}',
+                delay,
                 exc,
             )
+        else:
+            self._overlay_backoff.reset()
 
     def _run_task(self, task: FightTask, *, check_expedition: bool = True) -> None:
         """执行单个任务的全部轮次。"""
@@ -512,6 +521,7 @@ class TaskScheduler:
         self._ctx.dropped_ship_count = 0
         self._ctx.dropped_loot_count = 0
         self._ctx.quick_repair_used = 0
+        self._overlay_backoff.reset()
         self._last_date = today
 
     # ── 启动校准 ──

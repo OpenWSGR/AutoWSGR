@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from autowsgr.combat import GradeCondition, grade_condition_met
 from autowsgr.infra.logger import get_logger
+from autowsgr.scheduler.retry import FailureBackoff
 from autowsgr.scheduler.scheduler import FightTask
 from autowsgr.types import ConditionFlag
 
@@ -108,7 +109,43 @@ class Trigger:
         )
 
 
-class ExhaustibleTrigger(Trigger):
+class _FightTrigger(Trigger):
+    """战斗操作失败后延迟重试。等待只影响本触发器，定时任务照常派发。"""
+
+    def __init__(
+        self,
+        *,
+        priority: int,
+        name: str,
+        task_factory: TaskFactory | None = None,
+        retry_interval: float = 0.0,
+    ) -> None:
+        super().__init__(priority=priority, name=name, task_factory=task_factory)
+        self._retry_interval = retry_interval
+        self._backoff = FailureBackoff()
+
+    def _ready(self) -> bool:
+        return self._idle and time.monotonic() >= self._backoff.retry_at
+
+    def _on_done(self, result: CombatResult) -> None:
+        self._idle = True
+        if result.flag is ConditionFlag.ACTION_FAILED:
+            delay = self._backoff.fail(time.monotonic(), minimum=self._retry_interval)
+        else:
+            self._backoff.reset()
+            # SL 和未解决的船坞满沿用原有间隔，不累计操作失败次数。
+            dock_full = result.flag is ConditionFlag.DOCK_FULL and not result.dock_full_destroyed
+            delay = self._retry_interval if result.flag is ConditionFlag.SL or dock_full else 0.0
+            if delay:
+                self._backoff.retry_at = time.monotonic() + delay
+        if delay:
+            _log.warning('[调度] {} 本次未完成，{:.0f} 秒后重试', self.name, delay)
+
+    def reset(self) -> None:
+        self._backoff.reset()
+
+
+class ExhaustibleTrigger(_FightTrigger):
     """返回标志驱动的可耗尽触发器 (战役/演习)。
 
     runner 返回的 ``CombatResult.flag`` 若命中 ``exhaust_flags``, 则标记
@@ -126,20 +163,20 @@ class ExhaustibleTrigger(Trigger):
         name: str,
         retry_interval: float = 0.0,
     ) -> None:
-        super().__init__(priority=priority, name=name, task_factory=task_factory)
+        super().__init__(
+            priority=priority, name=name, task_factory=task_factory, retry_interval=retry_interval
+        )
         self._exhausted = False
-        self._retry_interval = retry_interval
-        self._retry_after = 0.0
 
     def should_fire(self, ctx: GameContext) -> FightTask | None:
-        if not self._idle or self._exhausted or time.monotonic() < self._retry_after:
+        if self._exhausted or not self._ready():
             return None
         task = self._build_task(ctx, on_done=self._on_done)
         self._idle = False
         return task
 
     def _on_done(self, result: CombatResult) -> None:
-        self._idle = True
+        super()._on_done(result)
         if result.flag in self.exhaust_flags:
             self._exhausted = True
             _log.info(
@@ -147,17 +184,10 @@ class ExhaustibleTrigger(Trigger):
                 self.name,
                 result.flag,
             )
-        elif self._retry_interval and (
-            result.flag in (ConditionFlag.ACTION_FAILED, ConditionFlag.SL)
-            or (result.flag is ConditionFlag.DOCK_FULL and not result.dock_full_destroyed)
-        ):
-            # 决战等待维修时，避免未能完成的日常任务立即反复抢占设备。
-            self._retry_after = time.monotonic() + self._retry_interval
-            _log.warning('[调度] {} 本次未完成，{:.0f} 秒后重试', self.name, self._retry_interval)
 
     def reset(self) -> None:
+        super().reset()
         self._exhausted = False
-        self._retry_after = 0.0
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -292,7 +322,7 @@ class NormalFightPlan:
     completed: int = 0
 
 
-class NormalFightTrigger(Trigger):
+class NormalFightTrigger(_FightTrigger):
     """常规战触发器: 多 plan 列表 + 全局上限, 空闲填充 (priority 最低)。
 
     每次产出一个未达 ``target`` 的 plan 的任务;全部 plan 达 target, 或 ``ctx``
@@ -351,7 +381,7 @@ class NormalFightTrigger(Trigger):
     def should_fire(self, ctx: GameContext) -> FightTask | None:
         if self._disabled:
             return None
-        if not self._idle:
+        if not self._ready():
             return None
         if self._is_exhausted(ctx):
             return None
@@ -401,7 +431,7 @@ class NormalFightTrigger(Trigger):
         return not self._has_plan()
 
     def _on_done(self, result: CombatResult) -> None:
-        self._idle = True
+        super()._on_done(result)
         if self._current is None:
             return
         # 仅成功打完一场才计数 (对齐 classic: SUCCESS/SL 才算);
@@ -446,6 +476,7 @@ class NormalFightTrigger(Trigger):
             )
 
     def reset(self) -> None:
+        super().reset()
         for plan in self._plans:
             plan.completed = 0
         self._round_robin = 0

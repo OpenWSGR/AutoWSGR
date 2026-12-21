@@ -316,7 +316,7 @@ def test_go_main_page_handles_overlays_after_navigation(
 
     startup.go_main_page(ctx, dismiss_overlays=dismiss_overlays)
 
-    goto.assert_called_once_with(ctx, PageName.MAIN)
+    goto.assert_called_once_with(ctx, PageName.MAIN, dismiss_user_info=dismiss_overlays)
     assert handle.call_count == expected_calls
     assert wait.call_count == expected_calls
     if dismiss_overlays:
@@ -407,7 +407,7 @@ def test_running_game_navigates_once_without_repeating_daily_checks(
     startup.ensure_game_ready(ctx, app='test.package')
 
     ctx.ctrl.is_app_running.assert_called_once_with('test.package')
-    goto.assert_called_once_with(ctx, PageName.MAIN)
+    goto.assert_called_once_with(ctx, PageName.MAIN, dismiss_user_info=True)
     ctx.ctrl.screenshot.assert_called_once_with()
     ctx.ctrl.start_app.assert_not_called()
 
@@ -454,7 +454,7 @@ def test_running_game_enters_title_once_and_rechecks_overlays_after_login(
 
     title.return_value.click_enter.assert_called_once_with(deadline=20.0)
     ctx.ctrl.stop_app.assert_not_called()
-    goto.assert_called_once_with(ctx, PageName.MAIN)
+    goto.assert_called_once_with(ctx, PageName.MAIN, dismiss_user_info=dismiss_overlays)
     if dismiss_overlays:
         handle.assert_called_once_with(ctx, force=True)
         wait.assert_called_once()
@@ -550,7 +550,7 @@ def test_recovery_retries_navigation_before_restarting(monkeypatch: pytest.Monke
 
     startup.recover_to_main_or_restart(ctx, 'test.package', dismiss_overlays=False)
 
-    assert goto.call_args_list == [call(ctx, PageName.MAIN), call(ctx, PageName.MAIN)]
+    assert goto.call_args_list == [call(ctx, PageName.MAIN, dismiss_user_info=False)] * 2
     ctx.ctrl.stop_app.assert_not_called()
 
 

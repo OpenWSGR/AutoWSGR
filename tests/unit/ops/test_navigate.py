@@ -146,7 +146,7 @@ class TestGotoPageWrapper:
             'autowsgr.ops.navigate._goto_page',
         ) as mock_goto:
             goto_page(ctx, 'main_page')
-            mock_goto.assert_called_once_with(ctx, 'main_page')
+            mock_goto.assert_called_once_with(ctx, 'main_page', dismiss_user_info=True)
 
     def test_retry_on_navigation_error(self) -> None:
         ctx = MagicMock()

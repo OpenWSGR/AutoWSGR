@@ -153,6 +153,25 @@ def test_ensure_main_page_clean_does_not_interrupt_scheduler(
     logger.opt.return_value.warning.assert_called_once()
 
 
+def test_idle_overlay_failure_does_not_retry_every_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    """关不掉的提督信息不能在队列空闲时反复触发错误截图。"""
+    from autowsgr.ops import startup
+    from autowsgr.scheduler import scheduler
+    from autowsgr.ui.utils import NavigationError
+
+    clock = MagicMock()
+    monkeypatch.setattr(scheduler, 'time', clock)
+    error = NavigationError('提督信息关闭超时')
+    handle = MagicMock(side_effect=[error, error, True, False])
+    monkeypatch.setattr(startup, 'handle_daily_overlays', handle)
+    sched = TaskScheduler(_FakeCtx())
+
+    for now, calls in [(100, 1), (105, 1), (160, 2), (275, 2), (280, 3), (285, 4)]:
+        clock.monotonic.return_value = now
+        sched._ensure_main_page_clean()
+        assert handle.call_count == calls
+
+
 def test_run_checks_daily_overlays_before_each_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -669,6 +688,97 @@ def test_normal_fight_trigger_condition_not_met_not_counted():
     assert plan.completed == 0
     assert trigger._idle is True
     assert trigger.should_fire(ctx) is not None  # 未达标 → 下轮继续产出
+
+
+def test_navigation_failure_defers_normal_fight_without_blocking_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#517 导航异常后让出队列，重试不扣次数，成功后恢复正常频率。"""
+    from autowsgr.scheduler import triggers
+    from autowsgr.ui.utils import NavigationError
+
+    clock = MagicMock()
+    clock.monotonic.return_value = 100.0
+    monkeypatch.setattr(triggers, 'time', clock)
+    run = MagicMock(side_effect=NavigationError('无法识别当前页面'))
+    plan = NormalFightPlan(
+        factory=lambda _: types.SimpleNamespace(run=run), name='H5', fleet_id=1, target=2
+    )
+    trigger = NormalFightTrigger(priority=100, name='常规战', plans=[plan])
+    ctx = _FakeCtx()
+    scheduler = TaskScheduler(ctx).register_trigger(trigger)
+    success = CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
+    other = FightTask(runner=_SingleRunner(success), priority=200)
+    scheduler._enqueue(other)
+
+    for delay in (60, 120, 240, 480, 600, 600):
+        assert scheduler._run_ready()
+        if not other.completed:
+            assert scheduler._run_ready()
+            assert other.completed == 1
+        assert plan.completed == 0
+        assert not trigger._is_exhausted(ctx)
+        clock.monotonic.return_value += delay - 1
+        assert not scheduler._run_ready()
+        clock.monotonic.return_value += 1
+
+    run.side_effect = [success, NavigationError('导航失败'), success]
+    assert scheduler._run_ready()
+    assert plan.completed == 1
+    assert scheduler._run_ready()
+    assert not scheduler._run_ready()
+    clock.monotonic.return_value += 60
+    assert scheduler._run_ready()
+    assert plan.completed == 2
+    assert not scheduler._run_ready()
+
+
+@pytest.mark.parametrize('kind', ['演习', '战役'])
+def test_daily_fight_failure_does_not_immediately_requeue(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """演习或固定战役也可能在同一画面导航失败。跨周期后允许重新检查。"""
+    from autowsgr.scheduler import triggers
+
+    clock = MagicMock()
+    clock.monotonic.return_value = 100.0
+    clock.localtime.return_value.tm_hour = 10
+    monkeypatch.setattr(triggers, 'time', clock)
+    cls = triggers.ExerciseTrigger if kind == '演习' else triggers.CampaignTrigger
+    trigger = cls(priority=10, name=kind, task_factory=lambda _: object())
+    ctx = _FakeCtx()
+    task = trigger.should_fire(ctx)
+    assert task is not None
+    assert task.on_done is not None
+    task.on_done(CombatResult(flag=ConditionFlag.ACTION_FAILED))
+    assert trigger.should_fire(ctx) is None
+    trigger.reset()
+    assert trigger.should_fire(ctx) is not None
+
+
+@pytest.mark.parametrize('flag', [ConditionFlag.SL, ConditionFlag.DOCK_FULL])
+def test_daily_fight_keeps_fixed_retry_interval(
+    monkeypatch: pytest.MonkeyPatch, flag: ConditionFlag
+) -> None:
+    """重开或船坞满沿用固定间隔，打断连续操作失败的计数。"""
+    from autowsgr.scheduler import triggers
+
+    clock = MagicMock()
+    clock.monotonic.return_value = 100.0
+    monkeypatch.setattr(triggers, 'time', clock)
+    trigger = triggers.CampaignTrigger(
+        priority=5, name='战役', task_factory=lambda _: object(), retry_interval=60
+    )
+    ctx = _FakeCtx()
+    for outcome in (ConditionFlag.ACTION_FAILED, flag, ConditionFlag.ACTION_FAILED):
+        task = trigger.should_fire(ctx)
+        assert task is not None
+        assert task.on_done is not None
+        task.on_done(CombatResult(flag=outcome))
+        clock.monotonic.return_value += 59
+        assert trigger.should_fire(ctx) is None
+        clock.monotonic.return_value += 1
+    assert trigger.should_fire(ctx) is not None
 
 
 def test_normal_fight_trigger_dock_full_resolved_not_counted_retries():

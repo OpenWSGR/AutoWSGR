@@ -4,6 +4,8 @@
 
 - **NEWS** (新闻公告): 登录后可能出现，带「不再显示」复选框
 - **SIGN** (每日签到): 登录后可能出现签到奖励弹窗
+- **BOOKING** (活动预约)
+- **USER_INFO** (提督信息): 返回主页面时可能误开，遮罩会影响红点检测
 
 使用方式::
 
@@ -21,6 +23,8 @@ from typing import TYPE_CHECKING
 
 from autowsgr.image_resources import Templates
 from autowsgr.infra.logger import get_logger
+from autowsgr.types import PageName
+from autowsgr.ui.utils import click_and_wait_for_page
 from autowsgr.vision import ImageChecker, PixelChecker
 
 from .constants import DismissCoord, OverlayKind, Sig
@@ -49,6 +53,11 @@ _SIGN_CONFIRM_TIMEOUT: float = 8.0
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def has_user_info(screen: np.ndarray) -> bool:
+    """提督信息浮层打开时，底下的主页模板仍可命中。"""
+    return ImageChecker.template_exists(screen, Templates.MainPage.USER_INFO, confidence=0.85)
+
+
 def detect_overlay(screen: np.ndarray) -> OverlayKind | None:
     """检测截图中是否存在主页面浮层。
 
@@ -69,7 +78,7 @@ def detect_overlay(screen: np.ndarray) -> OverlayKind | None:
     if ImageChecker.template_exists(screen, page.BOOKING, confidence=0.85):
         _log.debug('[UI] 检测到浮层: 活动预约')
         return OverlayKind.BOOKING
-    if ImageChecker.template_exists(screen, page.USER_INFO, confidence=0.85):
+    if has_user_info(screen):
         _log.debug('[UI] 检测到浮层: 提督信息')
         return OverlayKind.USER_INFO
     return None
@@ -131,16 +140,25 @@ def dismiss_booking(ctrl: AndroidController) -> None:
         time.sleep(1.0)
 
 
+def dismiss_user_info(ctrl: AndroidController) -> None:
+    """只点一次关闭，等提督信息消失且主页重新可见，避免在遮罩下继续操作。"""
+    _log.info('[UI] 提督信息: 关闭')
+    click_and_wait_for_page(
+        ctrl,
+        click_coord=DismissCoord.USER_INFO_CLOSE.xy,
+        checker=lambda screen: (
+            not has_user_info(screen)
+            and ImageChecker.template_exists(screen, Templates.MainPage.MAIN, confidence=0.85)
+        ),
+        source=OverlayKind.USER_INFO.value,
+        target=PageName.MAIN,
+        candidates={PageName.MAIN},
+    )
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 消除 — 统一分发
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-def dismiss_user_info(ctrl: AndroidController) -> None:
-    """关闭提督信息浮层 (全屏个人资料)。"""
-    _log.info('[UI] 提督信息: 关闭')
-    ctrl.click(*DismissCoord.USER_INFO_CLOSE.xy)
-    time.sleep(0.5)
 
 
 def dismiss_overlay(ctrl: AndroidController, overlay: OverlayKind) -> None:
