@@ -19,7 +19,7 @@ from .constants import (
     Target,
     ThemeColor,
 )
-from .overlays import detect_overlay, dismiss_overlay
+from .overlays import detect_overlay, dismiss_overlay, dismiss_user_info, has_user_info
 
 
 if TYPE_CHECKING:
@@ -116,7 +116,7 @@ class MainPage:
 
     @staticmethod
     def is_base_page(screen: np.ndarray) -> bool:
-        """判断截图是否为主页面基础状态 (不含浮层)。"""
+        """检测主页面基础模板。提督信息打开时仍可能命中，需另行检查浮层。"""
         return ImageChecker.template_exists(screen, Templates.MainPage.MAIN, confidence=0.85)
 
     @staticmethod
@@ -145,6 +145,11 @@ class MainPage:
         ).near(tc.color, tc.tolerance)
 
     # ── 浮层处理 ──────────────────────────────────────────────────────────
+
+    def dismiss_user_info_if_present(self) -> None:
+        """返回主页后先排除误开的提督信息，登录浮层仍由每日流程处理。"""
+        if has_user_info(self._ctrl.screenshot()):
+            dismiss_user_info(self._ctrl)
 
     def dismiss_current_overlay(self) -> bool:
         """检测并消除当前浮层。返回 ``True`` 表示已处理。"""

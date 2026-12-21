@@ -19,10 +19,10 @@ class MainPage:
     def is_current_page(screen) -> bool: ...
     @staticmethod
     def is_base_page(screen) -> bool:
-        """判断是否为主页面基础状态 (不含浮层)。"""
+        """检测主页基础模板。提督信息打开时仍可能命中。"""
     @staticmethod
     def detect_overlay(screen) -> OverlayKind | None:
-        """检测当前浮层类型 (新闻/签到/预约)。"""
+        """检测当前浮层类型 (新闻/签到/预约/提督信息)。"""
     @staticmethod
     def has_expedition_ready(screen) -> bool:
         """检测是否有远征完成可收取。"""
@@ -31,6 +31,8 @@ class MainPage:
         """检测是否有任务奖励可领取。"""
 
     # 操作
+    def dismiss_user_info_if_present(self) -> None:
+        """如有提督信息，关闭后确认浮层消失且主页可见。"""
     def dismiss_current_overlay(self) -> bool:
         """检测并消除当前浮层，返回 True 表示已处理。"""
     def navigate_to(self, target: Target) -> None:

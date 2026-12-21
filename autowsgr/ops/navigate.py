@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import PageName
+from autowsgr.ui.main_page import MainPage
 from autowsgr.ui.navigation import find_path
 from autowsgr.ui.page import get_current_page
 from autowsgr.ui.utils import NavigationError
@@ -92,7 +93,7 @@ def _sync_ctx_page(ctx: GameContext, name: str) -> None:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-def _goto_page(ctx: GameContext, target: str) -> None:
+def _goto_page(ctx: GameContext, target: str, *, dismiss_user_info: bool = True) -> None:
     """从当前页面导航到目标页面。
 
     采用逐步重规划策略 (Step-by-Step Re-planning):
@@ -128,6 +129,9 @@ def _goto_page(ctx: GameContext, target: str) -> None:
 
         # 2. 检查
         if current == target:
+            if target == PageName.MAIN and dismiss_user_info:
+                # 直接回港后就会读取远征/任务红点，不能等到下次离开主页才关遮罩。
+                MainPage(ctx).dismiss_user_info_if_present()
             _log.info('[OPS] 已在目标页面: {}', target)
             return
 
@@ -164,18 +168,21 @@ def _goto_page(ctx: GameContext, target: str) -> None:
     )
 
 
-def goto_page(ctx: GameContext, target: str) -> None:
+def goto_page(ctx: GameContext, target: str, *, dismiss_user_info: bool = True) -> None:
     """导航到目标页面，失败时自动重试一次。
+
+    目标为主页面时默认关闭误开的提督信息。需要保留浮层时传入
+    ``dismiss_user_info=False``。登录浮层由启动流程另行处理。
 
     首次失败时先用 ``ui_stack.resync`` 全量识别重建栈 (漂移后的栈
     会把真实页面排除在候选外, 直接重试大概率再失败), 再重试导航。
     """
     try:
-        _goto_page(ctx, target)
+        _goto_page(ctx, target, dismiss_user_info=dismiss_user_info)
     except NavigationError as e:
         _log.error('[OPS] 导航失败: {}', e)
         resynced = ctx.ui_stack.resync(ctx.ctrl.screenshot())
         _log.info('[OPS] 栈重建 (resync): {}, 执行一次重试', resynced or '识别失败')
         current_page = identify_current_page(ctx)
         _log.info('[OPS] 当前页面: {}, 执行一次重试', current_page)
-        _goto_page(ctx, target)
+        _goto_page(ctx, target, dismiss_user_info=dismiss_user_info)
