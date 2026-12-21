@@ -20,10 +20,11 @@ from autowsgr.vision import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     import numpy as np
 
+    from autowsgr.combat.polling import MovementPoll
     from autowsgr.context import GameContext
     from autowsgr.vision import ImageTemplate
 
@@ -319,11 +320,70 @@ class CombatRecognizer:
         self._check_stop()
         return self.capture_frame() if time.monotonic() < deadline else None
 
+    def _read_poll_frame(
+        self,
+        previous: CapturedFrame | None,
+        deadline: float,
+        movement: MovementPoll | None,
+        match_interval: float,
+    ) -> CapturedFrame | None:
+        if match_interval > 0:
+            # 战斗动画阶段先节流再读当前帧。
+            self._ctx.stop_event.wait(min(match_interval, max(0.0, deadline - time.monotonic())))
+            self._check_stop()
+            return self.capture_frame() if time.monotonic() < deadline else None
+        if movement is None:
+            return self._next_frame(previous, deadline)
+        frame = self._next_frame(previous, min(deadline, movement.next_action_at))
+        if frame is not None or time.monotonic() >= deadline:
+            return frame
+        # 到了动作时间。再读一次最新缓存，复核连接、换屏和同时到达的画面。
+        self._check_stop()
+        return self.capture_frame()
+
+    def _poll_frames(
+        self,
+        deadline: float,
+        poll_action: Callable[[np.ndarray], None] | None,
+        movement: MovementPoll | None,
+        match_interval: float,
+    ) -> Iterator[CapturedFrame]:
+        """先交给状态机匹配，只有未命中时才继续执行待发动作。"""
+        previous = None
+        while time.monotonic() < deadline:
+            self._check_stop()
+            frame = (
+                self.capture_frame()
+                if poll_action is not None
+                else self._read_poll_frame(previous, deadline, movement, match_interval)
+            )
+            self._check_stop()
+            if frame is None or time.monotonic() >= deadline:
+                return
+            if poll_action is not None:
+                poll_action(frame.image)
+                self._check_stop()
+            due = movement is not None and time.monotonic() >= movement.next_action_at
+            if frame.sequence is None or frame.is_newer_than(previous, allow_static=False):
+                if movement is not None:
+                    movement.observe(frame, previous)
+                previous = frame
+                yield frame
+                if movement is not None:
+                    movement.unmatched(frame)
+            # 匹配期间才到期的定时器留到下一轮，先检查动画期间到达的画面。
+            if due and movement is not None:
+                self._check_stop()
+                if time.monotonic() < deadline:
+                    movement.tick()
+
     def wait_for_phase(
         self,
         candidates: list[CombatPhase],
         *,
         poll_action: Callable[[np.ndarray], None] | None = None,
+        movement: MovementPoll | None = None,
+        match_interval: float = 0.0,
         phase_allowed: Callable[[CombatPhase, CapturedFrame], bool] | None = None,
     ) -> CombatPhase:
         """等待候选状态之一出现。
@@ -335,7 +395,11 @@ class CombatRecognizer:
         candidates:
             候选状态列表。
         poll_action:
-            每轮匹配前执行的动作（如点击加速、节点追踪等）。
+            兼容外部回调，仍在每轮去重和匹配前执行。
+        movement:
+            地图移动或单点战开场动作，按时钟调度点击，按新帧观察画面。
+        match_interval:
+            动画阶段两次读取之间的最小间隔（秒）。
         phase_allowed:
             按本帧采集时间排除尚不可能出现的阶段，不重置等待超时。
 
@@ -358,7 +422,6 @@ class CombatRecognizer:
             phase_sigs.append((phase, sig))
 
         deadline = time.monotonic() + max_timeout
-        previous = None
         self.last_match = None
 
         _log.debug(
@@ -367,26 +430,8 @@ class CombatRecognizer:
             max_timeout,
         )
 
-        while time.monotonic() < deadline:
-            self._check_stop()
-            frame = (
-                self.capture_frame()
-                if poll_action is not None
-                else self._next_frame(previous, deadline)
-            )
-            self._check_stop()
-            if frame is None or time.monotonic() >= deadline:
-                break
+        for frame in self._poll_frames(deadline, poll_action, movement, match_interval):
             screen = frame.image
-            if poll_action is not None:
-                poll_action(screen)
-                self._check_stop()
-            elif frame.sequence is not None and not frame.is_newer_than(
-                previous, allow_static=False
-            ):
-                continue
-            previous = frame
-
             for phase, sig in phase_sigs:
                 if phase_allowed is not None and not phase_allowed(phase, frame):
                     continue

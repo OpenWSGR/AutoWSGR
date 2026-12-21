@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 
 from autowsgr.combat import actions as actions_module
-from autowsgr.combat import engine as engine_module
 from autowsgr.combat import handlers as handlers_module
 from autowsgr.combat.engine import CombatEngine
 from autowsgr.combat.node_fusion import FusionObservation, NodeEstimate
@@ -349,19 +348,17 @@ def test_click_time_proxy_keeps_shared_click_interface(
 
 
 def test_motion_never_reuses_missing_position_or_applies_target(
-    monkeypatch: pytest.MonkeyPatch, frame: CapturedFrame, tmp_path: Path
+    frame: CapturedFrame, tmp_path: Path
 ) -> None:
     engine = make_engine(frame, tmp_path)
     _recording(engine).result = replace(
         estimate('0->Z', stage='NAVIGATING'),
         target_weights={'Z': 1.0},
     )
-    monkeypatch.setattr(engine_module, 'click_speed_up', lambda *_: None)
-    monkeypatch.setattr(engine_module, 'dismiss_resource_confirm', lambda *_: None)
-    poll = engine._get_poll_action(CombatPhase.PROCEED)
+    poll = engine._movement_poll(CombatPhase.PROCEED)
     assert poll is not None
-    poll(frame.image)
-    poll(frame.image)
+    poll.observe(frame, None)
+    poll.observe(frame, frame)
     assert len(_tracker(engine).observations) == 1
     observation = _tracker(engine).observations[0]
     assert observation.position is None

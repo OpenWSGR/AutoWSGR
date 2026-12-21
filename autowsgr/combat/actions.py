@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from numpy import ndarray
 
     from autowsgr.emulator import AndroidController
+    from autowsgr.vision import ImageMatchDetail
     from autowsgr.vision.ocr import OCREngine
 
 
@@ -186,7 +187,13 @@ def click_garrison_cancel(device: AndroidController) -> None:
     device.click(*Coords.GARRISON_CANCEL)
 
 
-def click_speed_up(device: AndroidController, *, battle_mode: bool = False) -> None:
+SPEED_UP_INTERVAL = 0.05
+RESOURCE_CONFIRM_DELAY = 0.25
+
+
+def click_speed_up(
+    device: AndroidController, *, battle_mode: bool = False, wait_before: bool = True
+) -> None:
     """点击加速（移动中或战役中）。
 
     Parameters
@@ -195,11 +202,14 @@ def click_speed_up(device: AndroidController, *, battle_mode: bool = False) -> N
         设备控制器。
     battle_mode:
         ``True`` 使用战役加速坐标，``False`` 使用常规战坐标。
+    wait_before:
+        由轮询定时器保证间隔时传入 ``False``，避免重复等待。
     """
     coords = Coords.SPEED_UP_BATTLE if battle_mode else Coords.SPEED_UP_NORMAL
 
     # 由于加速过快可能导致卡顿, 增加极短延迟以确保点击生效
-    time.sleep(0.05)
+    if wait_before:
+        time.sleep(SPEED_UP_INTERVAL)
     device.click(*coords, delay=False)
 
 
@@ -422,23 +432,24 @@ def detect_ship_stats(
     return result
 
 
-def dismiss_resource_confirm(device: AndroidController, screen: ndarray) -> None:
-    """检测并关闭地图移动中弹出的资源获取/失去确认弹窗。
+def find_resource_confirm(screen: ndarray) -> ImageMatchDetail | None:
+    """检查当前地图帧是否有资源确认按钮。"""
+    return ImageChecker.find_any(screen, [Templates.Confirm.CONFIRM_1], confidence=0.75)
 
-    仅对当前帧做一次快速检测（不阻塞等待），找到任意确认按钮模板就点击。
-    """
-    detail = ImageChecker.find_any(
-        screen,
-        [Templates.Confirm.CONFIRM_1],
-        confidence=0.75,
+
+def click_resource_confirm(device: AndroidController, detail: ImageMatchDetail) -> None:
+    """点击已复核的资源确认按钮，随后立即继续观察地图。"""
+    device.click(*detail.center, delay=False)
+    _log.info(
+        "[Combat] 点掉资源确认弹窗: '{}' ({:.4f}, {:.4f})",
+        detail.template_name,
+        *detail.center,
     )
-    if detail is not None:
-        time.sleep(0.25)
 
-        # 由于在地图移动的过程中，点击后必须立刻获取当前画面，因此不能加延迟
-        device.click(*detail.center, delay=False)
-        _log.info(
-            "[Combat] 点掉资源确认弹窗: '{}' ({:.4f}, {:.4f})",
-            detail.template_name,
-            *detail.center,
-        )
+
+def dismiss_resource_confirm(device: AndroidController, screen: ndarray) -> None:
+    """单次截图调用的兼容入口。战斗轮询使用可取消的定时确认。"""
+    detail = find_resource_confirm(screen)
+    if detail is not None:
+        time.sleep(RESOURCE_CONFIRM_DELAY)
+        click_resource_confirm(device, detail)

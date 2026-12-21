@@ -39,8 +39,8 @@ fight(plan)
          ├─ _step()
          │   ├─ _update_state()           # 等待+识别下一阶段
          │   │   ├─ resolve_successors()  # 查转移表 → 候选列表
-         │   │   ├─ _get_poll_action()    # 构建轮询间动作
-         │   │   └─ recognizer.wait_for_phase(candidates, poll_action=..., phase_allowed=...)
+         │   │   ├─ _movement_poll()      # 地图移动和开场加速
+         │   │   └─ recognizer.wait_for_phase(candidates, movement=..., phase_allowed=...)
          │   │
          │   └─ _make_decision(phase)     # 分发到对应 handler
          │       └─ _handle_*()           # 执行操作 → 返回 ConditionFlag
@@ -299,37 +299,23 @@ class PhaseSignature:
 
 签名注册表 `PHASE_SIGNATURES: dict[CombatPhase, PhaseSignature]` 定义了所有阶段的视觉特征。
 
-### wait_for_phase(candidates, *, poll_action=None, phase_allowed=None)
+### wait_for_phase
 
 引擎用 `phase_allowed` 按帧的采集时刻筛选候选阶段，超时恢复也做相同检查。
 常规图点击迂回后，航行时间未达到 `FusionProfile` 的下限时，重现的索敌页仍属于原遭遇。
 此时继续跟踪船位，允许识别迂回失败后的阵型页和战斗页。未点到按钮或活动图没有航行下限时，
 不跳过索敌。轮询期间的阶段筛选不延长超时。
 
-每次调用独立使用单调时钟截止时间。没有轮询动作时先读缓存，未命中再等待
-下一帧，同一视频流的已知序号只匹配一次。新调用和新流重新判断。无序号时
-短暂等待后继续截图。命中时 `last_match` 和 `last_frame` 保留原帧及原始采集时间。
+每次调用独立使用单调时钟截止时间。同一流的已知序号只匹配一次。新调用和新流
+重新判断。无序号时继续按间隔截图。命中时 `last_match` 和 `last_frame` 保留原帧与采集时间。
 
-```
-while not timeout:
-    frame = capture_frame() if poll_action else next_frame(previous, deadline)
-    if frame is None: break
-    previous = frame
-    screen = frame.image
-    if poll_action: poll_action(screen)    # 加速点击/节点追踪
-    for phase in candidates:
-        if phase_allowed and not phase_allowed(phase, frame):
-            continue
-        sig = PHASE_SIGNATURES[phase]
-        if sig.template_key:
-            match = ImageChecker.is_matching(screen, ...)
-        elif sig.pixel_signature:
-            match = PixelChecker.is_matching(screen, sig.pixel_signature)
-        if match:
-            sleep(sig.after_match_delay)
-            return phase
-raise CombatRecognitionTimeout
-```
+- 被动等待先读缓存，再等解码通知。战斗动画阶段每隔 0.5 秒读取最新画面。
+- 地图移动和单点战开场独立调度加速。每次点击完成后至少等 50 毫秒，
+  不补发错过的点击。帧和定时器同时到达时优先判断页面，命中后取消待发动作。
+- 地图新帧送入船位追踪，仍由 `TrackingSession.motion` 控制采样间隔。
+  未命中决策页时检查资源确认弹窗。等待 0.25 秒期间使用最新画面复核，
+  弹窗消失、换流或停止时取消原操作。确认后必须等新帧才能继续点击。
+- 外部 `poll_action` 回调仍在每轮匹配前执行，去重仅影响后续识别。
 
 ### 异常处理
 

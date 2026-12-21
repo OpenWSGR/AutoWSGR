@@ -391,7 +391,11 @@ def test_no_update_does_not_extend_deadline_or_replace_last_observation(cancel: 
 def test_cancel_during_animation_prevents_dispatch() -> None:
     ctx = _context()
     ctx.ctrl.capture_frame.return_value = _frame(42)
-    ctx.stop_event.is_set.side_effect = [False, False, True]
+
+    def cancel(_delay: float) -> None:
+        ctx.stop_event.is_set.return_value = True
+
+    ctx.stop_event.wait.side_effect = cancel
     recognizer = CombatRecognizer(ctx)
     with (
         patch.object(recognizer, '_match_phase', return_value=True),
