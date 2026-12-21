@@ -37,6 +37,50 @@ def battle(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return io
 
 
+@pytest.mark.parametrize(
+    ('mode', 'counts', 'name', 'index', 'difficulty'),
+    [
+        ('困难自动', (0, 0, 20, 3, 4), '困难驱逐', 1, 'hard'),
+        ('简单自动', (5, 1, 2, 3, 4), '简单巡洋', 2, 'easy'),
+        ('困难自动', (10, 8, 2, 3, 4), '困难战列', 3, 'hard'),
+        ('简单自动', (10, 8, 7, 3, 3), '简单航母', 4, 'easy'),
+        ('困难自动', (12, 8, 4, 9, 0), '困难潜艇', 5, 'hard'),
+        ('简单战列', None, '简单战列', 3, 'easy'),
+    ],
+)
+def test_daily_campaign_selects_one_concrete_battle(
+    battle: MagicMock,
+    mode: str,
+    counts: tuple[int, ...] | None,
+    name: str,
+    index: int,
+    difficulty: str,
+) -> None:
+    battle.map_page.get_campaign_core_counts.return_value = counts
+    battle.engine.fight.return_value = CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
+    runner = campaign.DailyCampaignRunner(battle.ctx, mode)
+    battle.goto.assert_not_called()
+    (result,) = runner.run()
+    assert result.flag == ConditionFlag.OPERATION_SUCCESS
+    assert battle.map_page.get_campaign_core_counts.call_count == int(counts is not None)
+    battle.map_page.enter_campaign.assert_called_once_with(
+        map_index=index, difficulty=difficulty, campaign_name=name
+    )
+    assert battle.engine.fight.call_args.args[0].name == f'战役-{name}'
+    battle.prep.start_battle.assert_called_once()
+
+
+def test_no_selection_never_starts_or_caches_a_fallback(battle: MagicMock) -> None:
+    battle.map_page.get_campaign_core_counts.side_effect = [None, (3, 2, 5, 1, 6)]
+    runner = campaign.DailyCampaignRunner(battle.ctx, '困难自动')
+    (result,) = runner.run()
+    assert result.flag == ConditionFlag.ACTION_FAILED
+    battle.map_page.enter_campaign.assert_not_called()
+    battle.prep.start_battle.assert_not_called()
+    battle.engine.fight.assert_not_called()
+    assert runner.select_campaign() == '困难航母'
+
+
 @pytest.mark.parametrize('stop', [ConditionFlag.DOCK_FULL, ConditionFlag.BATTLE_TIMES_EXCEED])
 def test_retry_then_sync_and_stop_on_terminal_result(
     battle: MagicMock, stop: ConditionFlag

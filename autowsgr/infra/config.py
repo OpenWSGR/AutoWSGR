@@ -267,6 +267,8 @@ class DailyAutomationConfig(BaseModel):
     auto_battle: bool = True
     """自动打完每日战役次数"""
     battle_type: Literal[
+        '简单自动',
+        '困难自动',
         '简单航母',
         '简单潜艇',
         '简单驱逐',
@@ -277,8 +279,8 @@ class DailyAutomationConfig(BaseModel):
         '困难驱逐',
         '困难巡洋',
         '困难战列',
-    ] = '困难潜艇'
-    """打哪个战役"""
+    ] = '困难自动'
+    """战役难度与舰种。自动模式每天选取改造核心库存最少的舰种。"""
 
     # 演习
     auto_exercise: bool = True

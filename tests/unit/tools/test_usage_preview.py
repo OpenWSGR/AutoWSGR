@@ -49,6 +49,7 @@ def test_preview_resolves_defaults_and_plan(
     assert data['dock_full_mode'] == 1
     assert data['dock_full_action'] == 'destroy'
     assert data['daily_automation']['auto_battle'] is True
+    assert data['daily_automation']['battle_type'] == '困难自动'
     (task,) = data['daily_automation']['normal_fight_tasks']
     assert task['times'] is None
     assert task['unlimited'] is True

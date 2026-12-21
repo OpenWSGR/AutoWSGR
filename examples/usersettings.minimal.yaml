@@ -20,6 +20,6 @@ account:
 # ── 日常自动化 ──
 daily_automation:
   auto_battle: true
-  battle_type: 困难潜艇
+  battle_type: 困难自动
   auto_exercise: true
   exercise_fleet_id: 2

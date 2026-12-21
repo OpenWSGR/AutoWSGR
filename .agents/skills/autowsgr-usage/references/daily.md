@@ -31,10 +31,16 @@ daily_automation:
 | --- | --- |
 | `auto_expedition` | 收取并重新派遣已安排的远征。用户不允许重派时不要调用。 |
 | `auto_gain_bonus` | 按远征检查周期尝试领奖，可独立开启。 |
-| `auto_battle` | 战役按 `battle_type` 执行至次数耗尽，默认困难潜艇。`auto_set_support` 默认关。 |
+| `auto_battle` | 战役按 `battle_type` 执行至次数耗尽，默认 `困难自动`。`auto_set_support` 默认关。 |
 | `auto_exercise` | 分时段挑战可用对手，核对 `exercise_fleet_id`，未指定时使用第 1 舰队。 |
 | `auto_normal_fight` | 按 `normal_fight_tasks` 执行常规或活动战，列表默认为空。 |
 | `auto_bath_repair` | 空闲时尝试填满可用修理槽，用 `bath_repair_blacklist` 排除指定中文舰名。无限出击可能长期占用队列。 |
+
+## 日常战役
+
+- `困难自动` 和 `简单自动` 保留所选难度，首次执行时读取战役页的五种改造核心库存，选库存最少的舰种。并列时按驱逐、巡洋、战列、航母、潜艇的顺序取第一个。同一计划当天沿用该目标，跨过本地零点或重启计划后重新选择。
+- 只有连续两帧确认全部库存才会选关。识别失败会暂缓战役，普通日常至少等 60 秒再试，决战等待维修期间至少等 10 分钟。离线预览只显示配置模式，实际选关查看运行日志。
+- 旧配置明确写了 `困难潜艇` 等[固定战役](combat.md#战役与演习)时仍按原目标执行。用户要求自动选择时，修改已有的 `daily_automation.battle_type`，并确认 `auto_battle` 已开启。
 
 ## 日常出击
 

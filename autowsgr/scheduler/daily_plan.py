@@ -64,6 +64,8 @@ DEFAULT_EXPEDITION_INTERVAL = 600.0
 
 # 决战等待维修时，战役或演习失败后的冷却独立于远征轮询间隔。
 _DECISIVE_DAILY_RETRY_SECONDS = 600.0
+# 库存暂时读不全时让其他日常任务先执行，避免自动战役持续抢占队列。
+_AUTO_CAMPAIGN_RETRY_SECONDS = 60.0
 
 
 class _FunctionRunner:
@@ -170,16 +172,16 @@ def build_daily_plan(
 
     # ── 战役 (条件, prio 5) ──
     if cfg.auto_battle:
-        from autowsgr.ops.campaign import CampaignRunner
+        from autowsgr.ops.campaign import DailyCampaignRunner
 
-        battle_type = cfg.battle_type
+        campaign = DailyCampaignRunner(ctx, cfg.battle_type)
+        campaign_retry = _AUTO_CAMPAIGN_RETRY_SECONDS if campaign.automatic else 0.0
         scheduler.register_trigger(
             CampaignTrigger(
-                # times=1: 每个任务打一场, 场间允许远征插队; 次数耗尽由 BATTLE_TIMES_EXCEED 自适应
-                task_factory=lambda c: CampaignRunner(c, battle_type, times=1),
+                task_factory=lambda _: campaign,
                 priority=PRIO_CAMPAIGN,
-                name=f'战役/{battle_type}',
-                retry_interval=retry_interval,
+                name=f'战役/{cfg.battle_type}',
+                retry_interval=retry_interval or campaign_retry,
             ),
         )
 

@@ -309,13 +309,18 @@ def parse_map_title(text: str) -> MapIdentity | None:
 # ── 战役坐标 ──
 
 CAMPAIGN_POSITIONS: dict[int, tuple[float, float]] = {
-    1: (0.17, 0.5),  # 驱逐 (carrier)
-    2: (0.34, 0.5),  # 巡洋 (submarine)
-    3: (0.51, 0.5),  # 战列 (destroyer)
-    4: (0.68, 0.5),  # 航母 (cruiser)
-    5: (0.85, 0.5),  # 潜艇 (battleship)
+    1: (0.17, 0.5),  # 驱逐
+    2: (0.34, 0.5),  # 巡洋
+    3: (0.51, 0.5),  # 战列
+    4: (0.68, 0.5),  # 航母
+    5: (0.85, 0.5),  # 潜艇
 }
 """5 种战役类型的点击位置。"""
+
+CAMPAIGN_CORE_CROPS = tuple(
+    (x / 1280, 90 / 720, (x + 75) / 1280, 121 / 720) for x in (153, 303, 453, 603, 753)
+)
+"""顶部五格改造核心库存，顺序同战役编号。数字间距与下方关卡间距不同。"""
 
 
 CLICK_DIFFICULTY: tuple[float, float] = (0.800, 0.130)
