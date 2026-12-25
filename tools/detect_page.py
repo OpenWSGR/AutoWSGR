@@ -38,10 +38,10 @@ _THRESHOLD = 0.6
 
 _TAB_LABELS: dict[str, tuple[str, ...]] = {
     '地图页面': ('出征', '演习', '远征', '战役', '决战'),
-    '建造页面': ('建造', '解体', '开发', '废弃'),
-    '强化页面': ('强化', '改修', '技能'),
+    '建造页面': ('建造', '解装', '开发', '废弃'),
+    '强化页面': ('强化', '改造', '技能'),
     '任务页面': ('全部', '主线', '日常', '周常', '限时'),
-    '好友页面': ('好友', '访问', '搜索', '申请'),
+    '好友页面': ('好友', '申请', '添加', '推荐'),
 }
 """各标签页的标签文字 — 与 :mod:`autowsgr.ui.tabbed_page` 模块文档里的对应表一致。"""
 
@@ -89,11 +89,11 @@ def report_tabbed(screen: np.ndarray) -> None:
 
     matched = tp._match_page_type(screen) if tabbed else None
 
-    print(f'\n=== 页面类型排序覆盖度 (统一 {tp._ref_width(tp._CROP_X_MAP)} px 条带) ===')
+    print(f'\n=== 页面类型排序覆盖度 (统一 {tp._STRIP_W} px 条带, 已抹除气泡) ===')
     for page_type, score in ranked:
         mark = '  <== 最终命中' if matched is not None and matched[0] is page_type else ''
         print(f'  {_page_name(page_type):6s} {score:.4f}  {_bar(score)}{mark}')
-    print(f'  排序分母统一; 最终命中还需在候选原生宽度上覆盖度 > {_THRESHOLD:.2f}')
+    print(f'  分母统一; 最高覆盖度 > {_THRESHOLD:.2f} 才命中, 否则视为识别失败')
 
 
 def report_verdict(screen: np.ndarray) -> None:
