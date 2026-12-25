@@ -14,11 +14,10 @@
 1. **标签栏探测** — 5 个固定位置，恰好 1 个蓝色 + 其余暗色
    → 确认为标签页，蓝色索引 = 激活标签 (0-4)
 
-2. **模板匹配** — 对标签栏区域 (顶部 7.5%) 进行自适应二值化，
-   缩放到标准尺寸后与 5 个参考模板逐一比较，取覆盖度 (coverage)
-   最高者为页面类型。裁剪宽度按页面区分: 地图页取左侧 78%
-   (含第 5 个标签「决战」)，其余页面取 63%；对应标准宽度
-   743 / 600 像素 (同一线性比例)。
+2. **模板匹配** — 对标签栏区域 (顶部 7.5%) 统一裁到左侧 76.5%
+   (729 标准像素宽，含第 5 个标签) 做一次自适应二值化，与 5 个参考模板
+   逐一比较覆盖度 (coverage) 排序；候选排序共用同一分母。0.6 命中阈值
+   按各模板自身的原生裁剪宽度覆盖度复核 (见 ``_match_page_type``)。
 
 模板匹配原理
 ------------
@@ -34,14 +33,21 @@
 覆盖度越高，说明测试图像的亮区域越接近该模板。
 参考模板由多张截图 OR 合成，覆盖了各标签激活状态。
 
+**统一条带排序**: 若按候选各裁一个宽度比较，同一块屏幕区域在不同候选里
+占分母的比例不同——分母小的候选遇到叠加物 (活动徽章、资源计数器等)
+时涨得更快，分数失去可比性。因此排序统一在同一条 729 px 条带上计算
+(见 :func:`score_all_pages`)。但补空后的窄模板 (建造/强化/好友) 在右侧
+``0.63~0.765`` 区间若遇到额外白字只涨分母不涨分子，因此 ``0.6`` 阈值
+在候选各自的原生裁剪宽度上复核，避免非模板区域的文字把候选压到阈值下。
+
 标签与页面对应::
 
     索引  地图(5标签)  建造(4标签)  强化(3标签)  任务(5标签)  好友(4标签)
-      0    出征         建造         强化         任务         好友
-      1    演习         解体         改修          —           访问
-      2    远征         开发         技能          —           搜索
-      3    战役         废弃          —            —           申请
-      4    决战          —            —            —            —
+      0    出征         建造         强化         全部         好友
+      1    演习         解体         改修          主线         访问
+      2    远征         开发         技能          日常         搜索
+      3    战役         废弃          —           周常         申请
+      4    决战          —            —           限时          —
 
 使用方式::
 
@@ -144,19 +150,24 @@ _CROP_Y: float = 0.075
 """标签栏裁剪高度比例 (顶部 7.5%)。"""
 
 _CROP_X: float = 0.63
-"""标签栏默认裁剪宽度比例 (左侧 63%) — 建造/强化/任务/好友页。"""
+"""标签栏默认裁剪宽度比例 (左侧 63%) — 建造/强化/好友模板自身的原生宽度。"""
 
-_CROP_X_MAP: float = 0.78
-"""地图页裁剪宽度比例 — 需含第 5 个标签「决战」(中心 x≈0.698, tab 右缘 ≈0.76)。"""
+_CROP_X_MAP: float = 0.765
+"""统一条带与五标签模板裁剪宽度比例 (左侧 76.5%，标准宽度 729 px)。
+
+需含第 5 个标签 (「决战」文字右缘 ≈0.7622、「限时」文字在 0.68~0.72)。
+上界取 0.765 而非 0.78: 右侧资源计数器方框左缘在 rel 0.769，0.78 会把
+方框切进条带，带来随状态出现/消失的非模板白像素。
+"""
 
 _STRIP_CROP_X: dict[TabbedPageType, float] = {
     TabbedPageType.MAP: _CROP_X_MAP,
     TabbedPageType.BUILD: _CROP_X,
     TabbedPageType.INTENSIFY: _CROP_X,
-    TabbedPageType.MISSION: _CROP_X,
+    TabbedPageType.MISSION: _CROP_X_MAP,
     TabbedPageType.FRIEND: _CROP_X,
 }
-"""各页面类型对应的标签栏裁剪宽度 (屏幕宽度比例)。"""
+"""各模板自身的原生裁剪宽度比例，用于加载模板与复核 0.6 命中阈值。"""
 
 _REF_W: int = 600
 """基准标准宽度 (像素) — 对应裁剪宽度 ``_CROP_X`` (0.63)。"""
@@ -165,7 +176,7 @@ _REF_W: int = 600
 def _ref_width(x_end: float) -> int:
     """裁剪宽度 *x_end* 对应的标准宽度 (像素)。
 
-    与基准保持同一线性比例: 0.63 → 600, 0.78 → 743。
+    与基准保持同一线性比例: 0.63 → 600, 0.765 → 729。
     """
     return round(_REF_W * x_end / _CROP_X)
 
@@ -181,15 +192,15 @@ _ADAPTIVE_C: int = -5
 
 
 def _load_templates() -> dict[TabbedPageType, np.ndarray]:
-    """从 ``autowsgr/ui/templates/`` 加载 5 个参考模板。
+    """从模板目录加载 5 个参考模板并裁到各自原生标准宽度。
 
-    模板为二值 PNG (0/255)，尺寸与页面类型的裁剪宽度对应:
-    地图页 743x40 (含决战 tab)，其余 600x40。
+    模板为二值 PNG (0/255)。地图页文件为 743x40，加载时右侧多出的列被
+    裁掉 (只含决战 tab 斜边框，文字完整保留)；任务页为 729x40；其余为 600x40。
 
     Returns
     -------
     dict[TabbedPageType, np.ndarray]
-        布尔数组 (True = 白色像素)。
+        布尔数组 (True = 白色像素)，宽度为 ``_ref_width(_STRIP_CROP_X[page_type])``。
     """
     mapping = {
         TabbedPageType.MAP: 'map.png',
@@ -205,7 +216,7 @@ def _load_templates() -> dict[TabbedPageType, np.ndarray]:
         img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
         if img is None:
             raise RuntimeError(f'无法加载模板: {path}')
-        result[page_type] = img > 0
+        result[page_type] = img[:, : _ref_width(_STRIP_CROP_X[page_type])] > 0
     return result
 
 
@@ -231,8 +242,8 @@ def _binarize_tabbar(screen: np.ndarray, x_end: float = _CROP_X) -> np.ndarray:
     screen:
         截图 (HxWx3, RGB 或 BGR 均可用于灰度转换)。
     x_end:
-        裁剪宽度 (屏幕宽度比例)。地图页需传 ``_CROP_X_MAP`` (0.78)
-        以包含决战 tab。
+        裁剪宽度 (屏幕宽度比例)。排序统一传 ``_CROP_X_MAP`` (0.765)
+        以包含第 5 个标签，同时避开右侧资源计数器方框。
 
     Returns
     -------
@@ -277,12 +288,67 @@ def _coverage(test: np.ndarray, template: np.ndarray) -> float:
     return float((test & template).sum()) / test_sum
 
 
+def _pad_template(template: np.ndarray, width: int) -> np.ndarray:
+    """把模板右侧补空白到 *width* 列 (若更宽则按左侧截断)。
+
+    补入的空白列恒为 ``False``，不会增加模板命中数；作用是让窄模板与
+    共用条带对齐，使覆盖度分母对所有候选一致。
+
+    Parameters
+    ----------
+    template:
+        参考模板布尔数组。
+    width:
+        目标宽度 (像素)。
+
+    Returns
+    -------
+    np.ndarray
+        宽度为 *width* 的布尔数组。
+    """
+    if template.shape[1] >= width:
+        return template[:, :width]
+    return np.pad(template, ((0, 0), (0, width - template.shape[1])), constant_values=False)
+
+
+def score_all_pages(screen: np.ndarray) -> dict[TabbedPageType, float]:
+    """在统一条带上对全部 5 个标签页面类型计算排序用覆盖度。
+
+    所有候选 (含任务页) 共用一条按 ``_CROP_X_MAP`` 裁切的条带，只二值化
+    一次；模板用 ``_pad_template`` 对齐到同宽后比较，分母完全一致。
+    返回值用于候选排序，不单独作为 0.6 命中门槛 (见 :func:`_match_page_type`)。
+
+    Parameters
+    ----------
+    screen:
+        截图 (HxWx3)。
+
+    Returns
+    -------
+    dict[TabbedPageType, float]
+        页面类型 → 共用条带覆盖度 [0.0, 1.0]; 无模板时返回空字典。
+    """
+    templates = _get_templates()
+    if not templates:
+        return {}
+
+    strip = _binarize_tabbar(screen, _CROP_X_MAP)
+    width = strip.shape[1]
+    return {
+        page_type: _coverage(strip, _pad_template(tmpl, width))
+        for page_type, tmpl in templates.items()
+    }
+
+
 def _match_page_type(screen: np.ndarray) -> tuple[TabbedPageType, float] | None:
     """通过模板匹配识别标签页面类型。
 
-    对标签栏区域二值化后，与 5 个参考模板逐一比较覆盖度，
-    取最高者。各页面类型使用各自的裁剪宽度 (见 ``_STRIP_CROP_X``)，
-    同一裁剪宽度的二值化结果只计算一次。
+    排序与命中门槛分离:
+
+    1. 按 :func:`score_all_pages` 的统一条带覆盖度从高到低排序 (同分母可比)；
+    2. 依次在候选自身的原生裁剪宽度 (``_STRIP_CROP_X``) 上复核覆盖度，
+       返回第一个超过 0.6 的候选及其原生覆盖度。这样建造/强化/好友模板
+       不会因 63%~76.5% 区间出现非模板白字而跌破阈值，候选之间排名仍公平。
 
     Parameters
     ----------
@@ -292,27 +358,26 @@ def _match_page_type(screen: np.ndarray) -> tuple[TabbedPageType, float] | None:
     Returns
     -------
     tuple[TabbedPageType, float] | None
-        ``(页面类型, 覆盖度)``;覆盖度需 > 0.6 才视为命中。
-        无模板或无命中时返回 ``None``。
+        ``(页面类型, 原生覆盖度)``，原生覆盖度 > 0.6；无命中时返回 ``None``。
     """
     templates = _get_templates()
     if not templates:
         return None
 
-    test_bins: dict[float, np.ndarray] = {}
-    best_type: TabbedPageType | None = None
-    best_score = -1.0
-    for page_type, tmpl in templates.items():
+    shared_scores = score_all_pages(screen)
+    ranked = sorted(shared_scores, key=lambda p: shared_scores[p], reverse=True)
+    own_bins: dict[float, np.ndarray] = {}
+    for page_type in ranked:
         x_end = _STRIP_CROP_X[page_type]
-        if x_end not in test_bins:
-            test_bins[x_end] = _binarize_tabbar(screen, x_end)
-        score = _coverage(test_bins[x_end], tmpl)
-        if score > 0.6 and score > best_score:
-            best_score = score
-            best_type = page_type
-    if best_type is None:
-        return None
-    return best_type, best_score
+        if x_end == _CROP_X_MAP:
+            own_score = shared_scores[page_type]
+        else:
+            if x_end not in own_bins:
+                own_bins[x_end] = _binarize_tabbar(screen, x_end)
+            own_score = _coverage(own_bins[x_end], templates[page_type])
+        if own_score > 0.6:
+            return page_type, own_score
+    return None
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -452,7 +517,7 @@ def check_tabbed_page(screen: np.ndarray, page_type: TabbedPageType) -> PageMatc
     Returns
     -------
     PageMatch
-        ``matched=True`` 时 ``score`` 为该页面的模板覆盖度 (0.6, 1.0]。
+        ``matched=True`` 时 ``score`` 为该页面在原生裁剪宽度上的覆盖度 (0.6, 1.0]。
     """
     page_name = str(page_type.value)
     if not is_tabbed_page(screen):
