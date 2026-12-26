@@ -5,6 +5,7 @@ import numpy as np
 
 from autowsgr.ui.map.data import PANEL_TO_INDEX, MapPanel
 from autowsgr.ui.tabbed_page import (
+    _CROP_X_MAP,
     TAB_BLUE,
     TAB_DARK,
     TAB_PROBES,
@@ -17,7 +18,7 @@ def map_screen(panel: MapPanel, width: int = 960) -> np.ndarray:
     h = width * 9 // 16
     screen = np.full((h, width, 3), 245, dtype=np.uint8)
     template = _get_templates()[TabbedPageType.MAP]
-    size = (int(width * 0.78), int(h * 0.075))
+    size = (int(width * _CROP_X_MAP), int(h * 0.075))
     bar = cv2.resize(template.astype(np.uint8) * 255, size, interpolation=cv2.INTER_NEAREST_EXACT)
     screen[: size[1], : size[0]] = bar[:, :, None]
     for i, (x, y) in enumerate(TAB_PROBES):
