@@ -11,6 +11,7 @@ import requests
 
 from autowsgr.contracts.vessel_types import FLEET_VESSEL_TYPES
 from check_vessel_types import WikiVessel, differences, normalize_code
+from ship_candidate import unique_fields
 
 
 _DATABASE = '模块:数据库/舰娘'
@@ -59,12 +60,6 @@ def fetch_sources() -> bytes:
             return bytes(data)
 
 
-def _unique(pairs: list[tuple[str, object]]) -> dict:
-    if len(pairs) != len(dict(pairs)):
-        raise ValueError('快照 JSON 字段重复')
-    return dict(pairs)
-
-
 def read_sources(raw: bytes) -> tuple[dict[str, str], dict]:
     documents = {}
     sources = {}
@@ -72,7 +67,7 @@ def read_sources(raw: bytes) -> tuple[dict[str, str], dict]:
     if len(raw) > _LIMIT:
         raise ValueError('百科快照过大')
     try:
-        payload = json.loads(raw, object_pairs_hook=_unique)
+        payload = json.loads(raw, object_pairs_hook=unique_fields)
         if payload['batchcomplete'] is not True or 'continue' in payload or 'error' in payload:
             raise ValueError('百科查询未完成')
         for page in payload['query']['pages']:
