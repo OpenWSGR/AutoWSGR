@@ -489,7 +489,7 @@ def test_sync_initial_counts_disables_normal_fight_on_failure():
     sched.register_trigger(trigger)
     sched._sync_initial_counts()  # 不抛
 
-    assert trigger._disabled is True
+    assert trigger.disabled_reason == 'OCR 不可用'
     assert trigger.should_fire(ctx) is None  # 禁用后不再产出
 
 
@@ -584,7 +584,7 @@ def test_normal_fight_trigger_disable_stops_production():
     assert trigger.should_fire(ctx) is not None  # 未禁用能产出
 
     trigger.disable(reason='OCR 不可用')
-    assert trigger._disabled is True
+    assert trigger.disabled_reason == 'OCR 不可用'
     assert trigger.should_fire(ctx) is None  # 禁用后不产出
 
 
@@ -598,7 +598,7 @@ def test_normal_fight_trigger_disable_survives_reset():
     trigger.disable(reason='OCR 不可用')
     trigger.reset()
 
-    assert trigger._disabled is True
+    assert trigger.disabled_reason == 'OCR 不可用'
     assert trigger.should_fire(ctx) is None
 
 

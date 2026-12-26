@@ -398,8 +398,11 @@ class TaskScheduler:
         )
         return self
 
-    def run_daily(self) -> None:
+    def run_daily(self, *, until: Callable[[], bool] | None = None) -> None:
         """触发器驱动的长期挂机主循环 (auto_daily)。
+
+        一次性计划可传入 ``until``，启动校准后及每轮派发前同步检查。
+        返回真则置停止信号并结束调度，异常直接交给调用方。外部停止信号优先。
 
         循环逻辑::
 
@@ -420,6 +423,9 @@ class TaskScheduler:
         self._sync_initial_counts()
 
         while not self._ctx.stop_event.is_set():
+            if until is not None and until():
+                self._ctx.stop_event.set()
+                break
             if not self._run_ready():
                 # 队列空:所有触发器暂无任务 (常规战打满 / 只等远征定时) → 挂机等待
                 # 挂机期间顺带做常驻弹窗检查, 保证回到主页面时浮层不残留
