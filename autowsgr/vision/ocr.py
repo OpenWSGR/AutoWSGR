@@ -778,6 +778,33 @@ def _fuzzy_match(text: str, candidates: list[str], threshold: int = 3) -> str | 
     return None
 
 
+def _number_prefix_alternatives(text: str, candidates: list[str]) -> set[str] | None:
+    """数字前缀冲突时只保留严格近于补全的最近舰名。空集须重读，None 表示无冲突。"""
+    if (
+        _ship_name_match_confidence <= 0
+        or len(text) < _MIN_TRUNCATED_OCR_LENGTH
+        or not text[-1].isdigit()
+        or text in candidates
+    ):
+        return None
+    matches = [name for name in candidates if name.startswith(text)]
+    if not any(name[len(text)].isdigit() for name in matches):
+        return None
+    distance = min(map(len, matches)) - len(text)
+    targets = {normalize_ship_name(name) for name in matches}
+    competitors = set(candidates)
+    if not targets.isdisjoint(SHIPNAMES):
+        competitors.update(SHIPNAMES)
+    _, best, nearest = _unique_distance_match(
+        text,
+        [(name, name) for name in competitors if abs(len(name) - len(text)) <= distance],
+        distance,
+    )
+    if len(targets) == 1 and targets == set(nearest):
+        return None
+    return set(nearest) if best < distance else set()
+
+
 def _fuzzy_match_pool_aware(  # noqa: PLR0911
     text: str,
     candidates: list[str],
@@ -830,6 +857,8 @@ def _fuzzy_match_pool_aware(  # noqa: PLR0911
         matched_length = len(matches[0]) if len(matches) == 1 else 0
         compared_text_length = len(text) - 1
     elif truncated_matches:
+        if _number_prefix_alternatives(text, candidates) is not None:
+            return None, True
         matches = truncated_matches
         match_type = 'truncated OCR'
         matched_length = len(text)
@@ -848,7 +877,8 @@ def _fuzzy_match_pool_aware(  # noqa: PLR0911
             _log.warning("[OCR] pool_match: '{}' 前缀候选不唯一: {}", text, standard_names)
         return None, True
 
-    matched_candidate = matches[0]
+    # 同一舰的多个前缀写法取最高匹配分，避免用户别名登记顺序影响结果。
+    matched_candidate = min(matches, key=len)
     name = standard_names[0]
     # 唯一的四字符以上原文片段已经包含完整文字证据，不按目标总长度降权。
     confidence = (

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-from autowsgr.constants import ship_name_identity
+from autowsgr.constants import (
+    get_ship_name_group_id,
+    get_ship_name_variants,
+    ship_metadata,
+    ship_name_identity,
+)
 from autowsgr.context import GameContext
 from autowsgr.emulator.frame import CapturedFrame
 from autowsgr.infra import ActionFailedError, DecisiveConfig, EmulatorConfig, UserConfig
@@ -34,6 +40,10 @@ from autowsgr.ui.decisive.preparation import (
 from autowsgr.ui.utils.navigation import NavigationError
 from autowsgr.vision import Color
 from autowsgr.vision.ocr import OCRResult
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class _RepairController(DecisiveController):
@@ -237,7 +247,23 @@ def test_blind_recheck_survives_stage_change_without_transferring_ownership() ->
     assert not repairs.due_identities
 
 
-def test_registered_aliases_share_the_same_repair_record() -> None:
+@pytest.mark.parametrize('state', ['valid', 'missing', 'broken'])
+def test_registered_aliases_share_the_same_repair_record(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    state: str,
+) -> None:
+    if state != 'valid':
+        path = tmp_path / 'ship_metadata.json'
+        if state == 'broken':
+            path.write_text('{', encoding='utf-8')
+        ships, aliases = ship_metadata._load_metadata(path)
+        monkeypatch.setattr(ship_metadata, '_SHIPS', ships)
+        monkeypatch.setattr(ship_metadata, '_ALIAS_CANDIDATES', aliases)
+        assert get_ship_name_group_id('塞尔弗里奇') is None
+        assert not ship_metadata.is_drop_name('赛尔弗里吉')
+        assert ship_metadata.resolve_drop_name('塞尔弗里奇', 'DD') is None
+    assert get_ship_name_variants('赛尔弗里吉') == ['赛尔弗里吉', '塞尔弗里奇']
     ctrl, clock = _controller()
     canonical = ctrl._ctx.get_ship('赛尔弗里吉')
     canonical.record_bath(clock() + 17)
