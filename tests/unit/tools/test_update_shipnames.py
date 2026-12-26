@@ -265,8 +265,12 @@ def test_weekly_replay_and_quiet_after_update(
     monkeypatch.setattr(names, 'fetch_html', lambda: pytest.fail('offline'))
     monkeypatch.setattr(check.ship_metadata, 'fetch_sources', lambda: pytest.fail('offline'))
     offline = ['--input', str(snapshot)]
-    assert check.main(offline) == 1
+    transfer = library.parent / 'transfer'
+    assert check.main([*offline, '--output', str(transfer), '--actions-base', 'f' * 40]) == 1
     assert capsys.readouterr().out == first
+    pair = (transfer / 'pair.env').read_text(encoding='ascii')
+    assert [line.split('=', 1)[0] for line in pair.splitlines()] == ['seal', 'names', 'metadata']
+    assert (transfer / 'candidate.patch').read_bytes() == (review / 'candidate.patch').read_bytes()
     assert names.main([*offline, '--write']) == 1
     library.with_name('ship_metadata.json').write_bytes(upstream.return_value[0])
     capsys.readouterr()
@@ -284,7 +288,7 @@ def test_weekly_conflict_and_failure(library: Path, upstream: Mock, capsys: pyte
     assert check.main(['--output', str(review)]) == 2
     assert not review.exists()
     upstream.side_effect = check.MetadataConflictError('::warning::secret')
-    assert check.main(['--output', str(review)]) == 1
+    assert check.main(['--output', str(review), '--actions-base', 'a' * 40]) == 1
     assert [p.name for p in review.iterdir()] == ['report.json']
     assert json.loads((review / 'report.json').read_bytes())['status'] == 'conflict'
     output = capsys.readouterr()

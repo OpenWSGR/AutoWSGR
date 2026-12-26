@@ -38,6 +38,7 @@ def _step(tmp_path: Path, step: str, **env: str) -> tuple[int, str, str]:
         cwd=tmp_path,
         env={
             'PATH': os.environ['PATH'],
+            'RUNNER_TEMP': str(tmp_path),
             'GITHUB_OUTPUT': str(output),
             'GITHUB_STEP_SUMMARY': str(summary),
             'GITHUB_REPOSITORY': 'OpenWSGR/AutoWSGR',
@@ -114,3 +115,21 @@ def test_check_exact_main_before_checkout(tmp_path: Path):
         )[0]
         != 0
     )
+
+
+def test_only_this_runs_candidate_reaches_publisher(tmp_path: Path):
+    workflow = yaml.safe_load(WORKFLOW.read_bytes())
+    assert workflow['permissions'] == {'actions': 'read', 'contents': 'read'}
+    check, publish = (workflow['jobs'][name] for name in ('check', 'publish'))
+    assert 'permissions' not in check
+    assert publish['permissions'] == {'contents': 'write', 'pull-requests': 'write'}
+    assert publish['needs'] == 'check'
+    assert "needs.check.outputs.candidate == 'true'" in publish['if']
+    assert publish['steps'][0]['run'] == check['steps'][0]['run']
+    assert publish['steps'][1]['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': False}
+    pair = check['steps'][-1]
+    assert pair['if'] == "startsWith(steps.check.outputs.name, 'ship-candidate-')"
+    assert _step(tmp_path, 'pair')[0] != 0
+    (tmp_path / 'review').mkdir()
+    (tmp_path / 'review/pair.env').write_bytes(b'names=YQ==\n')
+    assert _step(tmp_path, 'pair') == (0, 'names=YQ==\ncandidate=true\n', '')

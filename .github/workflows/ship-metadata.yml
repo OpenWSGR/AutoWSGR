@@ -9,10 +9,17 @@ permissions:
   contents: read
   actions: read
 
+concurrency: ship-metadata-main
+
 jobs:
   check:
     if: github.repository == 'OpenWSGR/AutoWSGR' && github.ref == 'refs/heads/main'
-    concurrency: ship-metadata-main
+    outputs:
+      report: ${{ steps.check.outputs.name }}
+      candidate: ${{ steps.pair.outputs.candidate }}
+      names: ${{ steps.pair.outputs.names }}
+      metadata: ${{ steps.pair.outputs.metadata }}
+      seal: ${{ steps.pair.outputs.seal }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,7 +42,7 @@ jobs:
         shell: bash
         run: |
           rc=0
-          key=$(uv run --extra dev --frozen python .agents/skills/autowsgr-vision/scripts/check_ship_metadata.py --output "$RUNNER_TEMP/review") || rc=$?
+          key=$(uv run --extra dev --frozen python .agents/skills/autowsgr-vision/scripts/check_ship_metadata.py --output "$RUNNER_TEMP/review" --actions-base "$GITHUB_SHA" 2>"$RUNNER_TEMP/check.log") || rc=$?
           if (( rc == 0 )); then exit 0; fi
           if (( rc != 1 )) || [[ ! "$key" =~ ^(candidate|conflict)-[a-f0-9]{64}$ ]]; then
             echo '::error::百科抓取、结构校验或生成失败，请在本地复核来源。'
@@ -96,3 +103,44 @@ jobs:
             ${{ runner.temp }}/review/candidate.patch
           if-no-files-found: error
           retention-days: 60
+
+      # 只传本次生成的两份数据，不复用报告中的补丁，也不上传第三个文件。
+      - name: Pass current candidate
+        id: pair
+        if: startsWith(steps.check.outputs.name, 'ship-candidate-')
+        shell: bash
+        run: |
+          cat "$RUNNER_TEMP/review/pair.env" >> "$GITHUB_OUTPUT"
+          echo 'candidate=true' >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: check
+    if: >-
+      github.repository == 'OpenWSGR/AutoWSGR' && github.ref == 'refs/heads/main' &&
+      needs.check.outputs.candidate == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Verify exact repository and ref
+        shell: bash
+        run: |
+          [[ "$GITHUB_REPOSITORY" == OpenWSGR/AutoWSGR && "$GITHUB_REF" == refs/heads/main ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify data and maintain review PR
+        env:
+          REPORT: ${{ needs.check.outputs.report }}
+          NAMES: ${{ needs.check.outputs.names }}
+          METADATA: ${{ needs.check.outputs.metadata }}
+          SEAL: ${{ needs.check.outputs.seal }}
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: .
+        run: python3 -S .agents/skills/autowsgr-vision/scripts/publish_ship_metadata.py
+      - name: Explain missing confirmation
+        if: failure()
+        run: echo '### 未确认待审 PR。分支或 PR 可能已写入，请先核对 main、专用分支和 PR 头以及 Actions 写权限，再重跑周检。审核包见 check 作业。' >> "$GITHUB_STEP_SUMMARY"
