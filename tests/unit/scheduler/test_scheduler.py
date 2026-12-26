@@ -456,59 +456,31 @@ def _ctx_with_da(da: _FakeDA | None) -> _FakeCtx:
     return ctx
 
 
-def test_sync_initial_counts_skipped_when_no_stop_limit():
-    """未启用 stop_max_ship/loot → 不校准 (常规战无限打, 计数器无需校准)。"""
-    ctx = _ctx_with_da(_FakeDA(stop_max_ship=False, stop_max_loot=False))
-    called: list = []
-    ctx.sync_daily_drop_counts = lambda: called.append(1)
+@pytest.mark.parametrize(
+    ('da', 'expected_calls'),
+    [
+        (None, 0),
+        (_FakeDA(), 0),
+        (_FakeDA(stop_max_ship=True), 1),
+        (_FakeDA(stop_max_loot=True), 1),
+    ],
+)
+def test_sync_initial_counts_only_when_limits_enabled(da: _FakeDA | None, expected_calls: int):
+    from autowsgr.ui.map.panels import LootShipCount
 
-    sched = TaskScheduler(ctx, expedition_interval=0)
-    sched._sync_initial_counts()
-    assert called == []
-
-
-def test_sync_initial_counts_runs_when_stop_max_ship():
-    """启用 stop_max_ship → 调 ctx.sync_daily_drop_counts 校准。"""
-    ctx = _ctx_with_da(_FakeDA(stop_max_ship=True))
-    called: list = []
-    ctx.sync_daily_drop_counts = lambda: called.append(1)
-
-    sched = TaskScheduler(ctx, expedition_interval=0)
-    sched._sync_initial_counts()
-    assert called == [1]
-
-
-def test_sync_initial_counts_runs_when_stop_max_loot():
-    """启用 stop_max_loot (未启用 ship) → 仍校准。"""
-    ctx = _ctx_with_da(_FakeDA(stop_max_loot=True))
-    called: list = []
-    ctx.sync_daily_drop_counts = lambda: called.append(1)
-
-    sched = TaskScheduler(ctx, expedition_interval=0)
-    sched._sync_initial_counts()
-    assert called == [1]
-
-
-def test_sync_initial_counts_skipped_when_da_none():
-    """未配置 daily_automation (None) → 不校准。"""
-    ctx = _ctx_with_da(None)
-    called: list = []
-    ctx.sync_daily_drop_counts = lambda: called.append(1)
-
-    sched = TaskScheduler(ctx, expedition_interval=0)
-    sched._sync_initial_counts()
-    assert called == []
+    ctx = _ctx_with_da(da)
+    sync = MagicMock(return_value=LootShipCount(ship=0, loot=0))
+    ctx.sync_daily_drop_counts = sync
+    TaskScheduler(ctx, expedition_interval=0)._sync_initial_counts()
+    assert sync.call_count == expected_calls
 
 
 def test_sync_initial_counts_disables_normal_fight_on_failure():
     """校准抛异常 → 不降级, 直接禁用 NormalFightTrigger 并提示 (不阻塞主循环)。"""
     from autowsgr.scheduler.triggers import NormalFightPlan, NormalFightTrigger
 
-    def boom() -> None:
-        raise RuntimeError('OCR 不可用')
-
     ctx = _ctx_with_da(_FakeDA(stop_max_ship=True))
-    ctx.sync_daily_drop_counts = boom
+    ctx.sync_daily_drop_counts = MagicMock(side_effect=RuntimeError('OCR 不可用'))
 
     plan = NormalFightPlan(factory=lambda _c: object(), name='x', fleet_id=1)
     trigger = NormalFightTrigger(priority=100, name='常规战', plans=[plan])

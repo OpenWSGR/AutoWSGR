@@ -339,6 +339,10 @@ def get_ship_drop(device: AndroidController, ocr: OCREngine) -> str | None:
     """
 
     screen = device.screenshot()
+    # GET_SHIP 阶段也接收物品页。用舰名 OCR 的同一帧排除物品，避免将物品文字
+    # 模糊纠正为有效舰名；不能用检测阶段的旧帧判断当前 OCR 的来源。
+    if ImageChecker.find_any(screen, TemplateKey.GET_ITEM.templates, confidence=0.8) is not None:
+        return None
     result = recognize_ship_drop(screen, ocr)
     if result.ship_name:
         _log.info('[Combat] 掉落识别: {} ({})', result.ship_name, result.ship_type or '未知')

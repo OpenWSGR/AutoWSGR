@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from autowsgr.combat.history import CombatEvent, CombatResult, EventType
 from autowsgr.context.game_context import GameContext
 from autowsgr.context.ship import Ship
 from autowsgr.types import ConditionFlag, ShipDamageState
@@ -73,6 +74,20 @@ def test_sync_before_combat() -> None:
     assert ctx.dropped_loot_count == 10
     assert ctx.dropped_ship_count == 3
     assert ctx.get_ship('Z1').level == 80
+
+
+@pytest.mark.parametrize('with_result', [False, True])
+def test_drop_count_uses_named_events_once_per_drop(with_result: bool) -> None:
+    ctx = _make_ctx()
+    ctx.sync_before_combat(1, loot_count=7, ship_acquired_count=20)
+    result = CombatResult(flag=ConditionFlag.OPERATION_SUCCESS)
+    for node, name in zip('ABCDE', ('空想', '', '战利品', '未知', '空想'), strict=True):
+        if with_result:
+            result.history.add(CombatEvent(EventType.RESULT, node=node, result='S'))
+        result.history.add(CombatEvent(EventType.GET_SHIP, node=node, result=name))
+    ctx.sync_after_combat(1, result)
+    assert ctx.dropped_ship_count == 22
+    assert ctx.dropped_loot_count == 7
 
 
 def test_sync_after_combat_updates_damage() -> None:

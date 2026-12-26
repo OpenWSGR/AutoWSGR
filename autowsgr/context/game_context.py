@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from autowsgr.constants import normalize_ship_name
+from autowsgr.constants import SHIPNAMES, normalize_ship_name
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import ShipDamageState
 from autowsgr.ui.stack import UIStack
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from autowsgr.emulator import AndroidController
     from autowsgr.infra import UserConfig
     from autowsgr.types import PageName
+    from autowsgr.ui.map.panels import LootShipCount
     from autowsgr.vision import OCREngine
 
 
@@ -206,6 +207,7 @@ class GameContext:
         result:
             战斗结果。
         """
+        from autowsgr.combat.history import EventType
         from autowsgr.types import ConditionFlag
 
         if result.flag not in (
@@ -224,9 +226,13 @@ class GameContext:
                     if ship.name:
                         self.get_ship(ship.name).damage_state = state
 
-        # 统计本次掉落舰船数
-        fight_results = result.fight_results
-        new_drops = sum(1 for fr in fight_results if fr.dropped_ship)
+        # 快速模式不写 RESULT。快慢模式都只统计掉落事件，不从共用的物品页猜战利品。
+        new_drops = sum(
+            1
+            for event in result.history.events
+            if event.event_type is EventType.GET_SHIP
+            and normalize_ship_name(event.result) in SHIPNAMES
+        )
         if new_drops:
             self.dropped_ship_count += new_drops
             _log.info('[Context] 本次掉落 {} 艘, 今日累计 {}', new_drops, self.dropped_ship_count)
@@ -237,8 +243,8 @@ class GameContext:
             [s.damage_state.name for s in fleet.ships],
         )
 
-    def sync_daily_drop_counts(self) -> None:
-        """导航到出征面板, 识别今日已获取舰船/战利品数并同步每日计数器。
+    def sync_daily_drop_counts(self) -> LootShipCount:
+        """同步每日计数器，返回本次面板读数，以区分未识别与真实的零。
 
         ``dropped_ship_count`` / ``dropped_loot_count`` 初始为 0, 仅靠战斗后
         同步不可靠 (战斗未必掉落舰船/战利品), 故调度层在 ``run_daily`` 启动时
@@ -271,7 +277,5 @@ class GameContext:
             counts.ship,
             counts.loot,
         )
-        try:
-            goto_page(self, PageName.MAIN)
-        except Exception:
-            _log.warning('[Context] 每日掉落计数同步后返回主页面失败')
+        goto_page(self, PageName.MAIN)
+        return counts

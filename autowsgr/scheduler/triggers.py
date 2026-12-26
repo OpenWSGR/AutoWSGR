@@ -391,6 +391,12 @@ class NormalFightTrigger(_FightTrigger):
         self._idle = False
         self._current = plan
         runner = plan.factory(ctx)
+        if self._stop_max_ship or self._stop_max_loot:
+            from autowsgr.ops.normal_fight import NormalFightRunner
+
+            if isinstance(runner, NormalFightRunner):
+                # 排队期间别的任务也可能改变计数。只给启用上限的日常出击挂接复核。
+                runner.drop_limit_reached = self._drop_limit_reached
         return FightTask(
             runner=runner,
             times=1,
@@ -415,11 +421,21 @@ class NormalFightTrigger(_FightTrigger):
             return plan
         return None
 
+    def _drop_limit_reached(self, ship: int | None, loot: int | None) -> bool:
+        """到限时正常跳过；开启的计数读不到时按操作失败退避。"""
+        if self._stop_max_ship and ship is not None and ship >= self._ship_limit:
+            return True
+        if self._stop_max_loot and loot is not None and loot >= self._loot_limit:
+            return True
+        if (self._stop_max_ship and ship is None) or (self._stop_max_loot and loot is None):
+            raise RuntimeError('无法确认今日掉落数量，暂缓出击')
+        return False
+
     def _is_exhausted(self, ctx: GameContext) -> bool:
         """是否本周期常规战已全部完成 / 达上限。"""
-        if self._stop_max_ship and ctx.dropped_ship_count >= self._ship_limit:
-            return True
-        if self._stop_max_loot and ctx.dropped_loot_count >= self._loot_limit:
+        if (self._stop_max_ship or self._stop_max_loot) and self._drop_limit_reached(
+            ctx.dropped_ship_count, ctx.dropped_loot_count
+        ):
             return True
         if (
             self._quick_repair_limit is not None
