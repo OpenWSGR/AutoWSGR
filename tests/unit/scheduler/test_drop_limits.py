@@ -16,6 +16,7 @@ from autowsgr.context import GameContext
 from autowsgr.image_resources import TemplateKey
 from autowsgr.infra.config import DailyAutomationConfig
 from autowsgr.ops.normal_fight import NormalFightRunner
+from autowsgr.scheduler import run_yaml_plan
 from autowsgr.scheduler.scheduler import FightTask, TaskScheduler
 from autowsgr.scheduler.triggers import NormalFightPlan, NormalFightTrigger
 from autowsgr.types import ConditionFlag
@@ -55,6 +56,135 @@ def _daily(
     )
     scheduler = TaskScheduler(ctx).register_trigger(trigger)
     return ctx, scheduler, plan
+
+
+@pytest.mark.parametrize(
+    ('ship', 'loot', 'counts', 'reason'),
+    [
+        (False, False, LootShipCount(ship=0), None),
+        (True, False, LootShipCount(ship=0), None),
+        (False, True, LootShipCount(ship=0), '战利品'),
+        (True, True, LootShipCount(ship=0), '战利品'),
+        (True, False, LootShipCount(loot=0), '舰船'),
+        (False, True, LootShipCount(loot=0), None),
+        (True, True, LootShipCount(ship=0, loot=0), None),
+        # 一次性计划参与启动校准，但不继承日常触发器的停止上限。
+        (True, True, LootShipCount(ship=500, loot=50), None),
+    ],
+)
+def test_yaml_plan_calibration(
+    panel: MagicMock, ship: bool, loot: bool, counts: LootShipCount, reason: str | None
+) -> None:
+    ctx, _, _ = _daily(ship=ship, loot=loot)
+    panel.get_loot_and_ship_count.return_value = counts
+    # 一旦进入空闲循环就终止测试，避免回归时一直等待。
+    with patch(
+        'autowsgr.ops.startup.handle_daily_overlays', side_effect=lambda c: c.stop_event.set()
+    ) as idle:
+        if reason:
+            with pytest.raises(RuntimeError, match=f'已禁用.*{reason}'):
+                run_yaml_plan(ctx, '9-2速刷胖次')
+            panel.enter_sortie.assert_not_called()
+            panel.start_battle.assert_not_called()
+            assert panel.get_loot_and_ship_count.call_count == 1
+        else:
+            run_yaml_plan(ctx, '9-2速刷胖次', times=2)
+            assert panel.start_battle.call_count == 2
+            assert panel.get_loot_and_ship_count.call_count == 2 + int(ship or loot)
+    idle.assert_not_called()
+    assert ctx.stop_event.is_set()
+
+
+@pytest.mark.parametrize('times', [0, -1])
+def test_exhausted_yaml_plan_ignores_missing_loot(panel: MagicMock, times: int) -> None:
+    ctx, _, _ = _daily(loot=True)
+    panel.get_loot_and_ship_count.return_value = LootShipCount(ship=0)
+    with patch.object(ctx.stop_event, 'wait', side_effect=AssertionError('次数已耗尽仍在等待')):
+        assert run_yaml_plan(ctx, '9-2速刷胖次', times=times) == []
+    panel.get_loot_and_ship_count.assert_called_once()
+    panel.enter_sortie.assert_not_called()
+    panel.start_battle.assert_not_called()
+    assert ctx.stop_event.is_set()
+
+
+@pytest.mark.parametrize('before_start', [True, False])
+def test_yaml_plan_stop_takes_precedence_over_missing_loot(
+    panel: MagicMock, before_start: bool
+) -> None:
+    ctx, _, _ = _daily(loot=True)
+
+    def cancel() -> LootShipCount:
+        ctx.stop_event.set()
+        return LootShipCount(ship=0)
+
+    panel.get_loot_and_ship_count.side_effect = cancel
+    if before_start:
+        ctx.stop_event.set()
+    assert run_yaml_plan(ctx, '9-2速刷胖次') == []
+    assert ctx.stop_event.is_set()
+    assert panel.get_loot_and_ship_count.call_count == int(not before_start)
+    panel.enter_sortie.assert_not_called()
+
+
+def test_yaml_plan_propagates_interrupt_during_calibration(panel: MagicMock) -> None:
+    ctx, _, _ = _daily(loot=True)
+    panel.get_loot_and_ship_count.side_effect = KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        run_yaml_plan(ctx, '9-2速刷胖次')
+    assert ctx.stop_event.is_set()
+    panel.enter_sortie.assert_not_called()
+
+
+def test_yaml_plan_stops_when_dock_full(panel: MagicMock) -> None:
+    ctx, _, _ = _daily()
+    panel.get_loot_and_ship_count.return_value = LootShipCount(ship=0)
+    panel.combat.return_value = CombatResult(flag=ConditionFlag.DOCK_FULL)
+    with (
+        patch.object(ctx.config, 'dock_full_mode', 0),
+        patch.object(ctx.stop_event, 'wait', side_effect=AssertionError('满仓后仍在等待')),
+    ):
+        run_yaml_plan(ctx, '9-2速刷胖次', times=2)
+    panel.start_battle.assert_called_once()
+    assert ctx.stop_event.is_set()
+
+
+def test_yaml_plan_retries_transient_failure_after_backoff(panel: MagicMock) -> None:
+    ctx, _, _ = _daily()
+    panel.get_loot_and_ship_count.return_value = LootShipCount(ship=0)
+    panel.combat.side_effect = [
+        RuntimeError('暂时失败'),
+        CombatResult(flag=ConditionFlag.OPERATION_SUCCESS),
+    ]
+    now = 0.0
+
+    def wait(delay: float) -> bool:
+        nonlocal now
+        now += delay
+        assert now <= 60
+        return False
+
+    with (
+        patch('autowsgr.scheduler.triggers.time') as clock,
+        patch('autowsgr.ops.startup.handle_daily_overlays'),
+        patch.object(ctx.stop_event, 'wait', wait),
+    ):
+        clock.monotonic.side_effect = lambda: now
+        run_yaml_plan(ctx, '9-2速刷胖次')
+    assert now == 60
+    assert panel.start_battle.call_count == 2
+    assert ctx.stop_event.is_set()
+
+
+def test_daily_keeps_other_tasks_after_failed_calibration(panel: MagicMock) -> None:
+    ctx, scheduler, plan = _daily(loot=True)
+    panel.get_loot_and_ship_count.return_value = LootShipCount(ship=0)
+    other = MagicMock()
+    other.run.side_effect = ctx.stop_event.set
+    scheduler._enqueue(other)
+    scheduler.run_daily()
+    other.run.assert_called_once()
+    assert plan.completed == 0
+    panel.enter_sortie.assert_not_called()
 
 
 @pytest.mark.parametrize(

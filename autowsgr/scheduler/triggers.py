@@ -357,7 +357,7 @@ class NormalFightTrigger(_FightTrigger):
         self._round_robin = 0
         # 是否被禁用 (不再产出任务)。启动校准计数器失败 (OCR 不可用) 等场景由
         # 调度层设置; 持续整个会话, reset() 不清除 (OCR 可用性不跨日变化)。
-        self._disabled = False
+        self._disabled_reason: str | None = None
         # 船坞已满且未解装 → 会话级停止产出。reset() 不清除: 船坞满是物理
         # 阻塞, 不因跨日自动缓解, 需清船/解装后重启脚本。
         self._dock_full_stopped = False
@@ -367,6 +367,11 @@ class NormalFightTrigger(_FightTrigger):
         """本触发器是否已因船坞满且未解装而停止 (会话级, reset 不清除)。"""
         return self._dock_full_stopped
 
+    @property
+    def disabled_reason(self) -> str | None:
+        """未禁用时返回 None，禁用后保留首次原因（可能为空字符串）。"""
+        return self._disabled_reason
+
     def disable(self, reason: str = '') -> None:
         """禁用本触发器 (不再产出任务)。
 
@@ -374,12 +379,12 @@ class NormalFightTrigger(_FightTrigger):
         靠首场战斗自行校准 (战斗未必掉落, 计数器可能一直为 0 → 持续误触发),
         不如直接禁用并提示用户。持续整个会话, :meth:`reset` 不清除。
         """
-        if not self._disabled:
-            self._disabled = True
+        if self._disabled_reason is None:
+            self._disabled_reason = reason
             _log.warning('[Trigger] 常规战触发器已禁用: {}', reason)
 
     def should_fire(self, ctx: GameContext) -> FightTask | None:
-        if self._disabled:
+        if self._disabled_reason is not None:
             return None
         if not self._ready():
             return None
