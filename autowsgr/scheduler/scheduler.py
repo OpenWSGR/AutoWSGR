@@ -544,7 +544,11 @@ class TaskScheduler:
         if da is None or not (da.stop_max_ship or da.stop_max_loot):
             return
         try:
-            self._ctx.sync_daily_drop_counts()
+            counts = self._ctx.sync_daily_drop_counts()
+            if da.stop_max_ship and counts.ship is None:
+                raise RuntimeError('未能识别今日舰船数量')
+            if da.stop_max_loot and counts.loot is None:
+                raise RuntimeError('未能识别今日战利品数量')
         except Exception as exc:
             _log.opt(exception=True).error(
                 '[Scheduler] 每日掉落计数器校准失败, 已禁用常规战触发器以避免误触发: {}',
