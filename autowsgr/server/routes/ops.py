@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 
 from autowsgr.contracts.vessel_types import validate_destroy_filter
+from autowsgr.infra.exceptions import EmulatorConnectionError, EmulatorDisconnectedError
 from autowsgr.infra.logger import get_logger
 from autowsgr.server.device_lease import exclusive_device_operation
 from autowsgr.server.intensify_preview_dependencies import (
@@ -354,10 +357,40 @@ async def build_start(request: BuildStartRequest) -> ApiResponse:
 # ── 任务奖励 ──
 
 
+def _is_device_disconnect(error: Exception) -> bool:
+    from adbutils import errors
+
+    from autowsgr.emulator.controller.scrcpy import ScrcpyControlDisconnectedError
+
+    if isinstance(error, (EmulatorDisconnectedError, ScrcpyControlDisconnectedError)):
+        return True
+    # 自动重启会包装重建视频通道时的 ADB 错误，只检查明确的直接原因。
+    if type(error) is EmulatorConnectionError and isinstance(error.__cause__, errors.AdbError):
+        error = error.__cause__
+    if not isinstance(error, errors.AdbError):
+        return False
+    # 兼容没有单独导出连接异常的 adbutils 版本。
+    if isinstance(error, getattr(errors, 'AdbConnectionError', ())):
+        return True
+    # adbutils 也用普通 AdbError 传递 ADB 的 FAIL 文本或读应答时的 EOF。
+    message = str(error).strip().lower().removeprefix('error: ')
+    return (
+        message
+        in {
+            'closed',
+            'connection closed',
+            'connection is closed',
+            'device offline',
+            "unknown data: b''",
+        }
+        or re.fullmatch(r"device '[^']+' not found", message) is not None
+    )
+
+
 @router.post('/api/reward/collect', response_model=ApiResponse)
 @exclusive_device_operation('api:reward-collect')
-async def reward_collect() -> ApiResponse:
-    """收取任务奖励。"""
+async def reward_collect() -> ApiResponse | JSONResponse:
+    """收取任务奖励。设备断链时返回 503，code 和 X-Error-Code 为 device_connection_interrupted。"""
     try:
         ctx = get_context()
     except RuntimeError as e:
@@ -369,6 +402,17 @@ async def reward_collect() -> ApiResponse:
         collected = await asyncio.to_thread(collect_rewards, ctx)
         return ApiResponse(success=True, data={'collected': collected}, message='奖励收取完成')
     except Exception as e:
+        # 收取后回主页面时也可能断链，不能重放整个操作。
+        if _is_device_disconnect(e):
+            code = 'device_connection_interrupted'
+            detail = '设备连接中断，奖励收取结果未知，请先核对任务状态'
+            _log.warning('[API] {} ({})', detail, type(e).__name__)
+            body = ApiResponse(success=False, error=detail).model_dump()
+            return JSONResponse(
+                status_code=503,
+                content={**body, 'detail': detail, 'code': code},
+                headers={'X-Error-Code': code},
+            )
         _log.opt(exception=True).warning('[API] 收取奖励失败: {}', e)
         return ApiResponse(success=False, error=str(e))
 
