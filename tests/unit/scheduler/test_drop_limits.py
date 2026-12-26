@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from autowsgr.combat import CombatPlan, CombatResult
+from autowsgr.combat.actions import get_ship_drop
 from autowsgr.combat.engine import CombatEngine
 from autowsgr.combat.history import CombatEvent, EventType
 from autowsgr.combat.recognizer import CombatRecognizer
@@ -22,6 +23,7 @@ from autowsgr.scheduler.triggers import NormalFightPlan, NormalFightTrigger
 from autowsgr.types import ConditionFlag
 from autowsgr.ui import MapPage
 from autowsgr.ui.map.panels import LootShipCount
+from autowsgr.vision import ROI, ImageChecker
 from autowsgr.vision.ocr import FastOCREngine, OCRResult
 
 
@@ -354,15 +356,51 @@ def test_loot_is_read_from_panel_not_guessed_from_drop(panel: MagicMock) -> None
 
 
 @pytest.mark.parametrize('slow', [False, True])
-@pytest.mark.parametrize('item', [False, True])
+@pytest.mark.parametrize(
+    ('menu', 'item_pos', 'text', 'ship_type', 'expected'),
+    [
+        (True, None, '空想', '', '空想'),
+        (True, None, '空想', '驱逐舰', '空想'),
+        (True, (753, 165), '空想', '驱逐舰', ''),
+        (True, None, '柿', '驱逐舰', '敷波'),
+        (True, (753, 165), '柿', '驱逐舰', '敷波'),
+        (True, (753, 165), '岚', '驱逐舰', '岚'),
+        (True, (784, 151), '岚', '驱逐舰', '岚'),
+        (True, (815, 138), '岚', '驱逐舰', '岚'),
+        (True, (845, 125), '岚', '驱逐舰', '岚'),
+        (True, (845, 165), '岚', '驱逐舰', ''),
+        (True, (753, 165), '岚', '航空母舰', ''),
+        (True, (753, 165), '赤城', '驱逐舰', ''),
+        (True, (753, 165), '柿', '驱逐舰|战列舰', ''),
+        (True, (753, 165), '岚|敷波', '驱逐舰', ''),
+        (True, (753, 165), '核心', '驱逐舰', ''),
+        (True, (753, 165), '岚', '', ''),
+        (True, (753, 165), '柚', '驱逐舰', ''),
+        (False, (0, 0), '核心', '', ''),
+        (False, (753, 165), '柿', '驱逐舰', ''),
+        (True, (0, 0), '敷波', '驱逐舰', ''),
+    ],
+)
 def test_drop_template_and_raw_ocr_drive_limit_together(
-    panel: MagicMock, slow: bool, item: bool
+    panel: MagicMock,
+    slow: bool,
+    menu: bool,
+    item_pos: tuple[int, int] | None,
+    text: str,
+    ship_type: str,
+    expected: str,
 ) -> None:
     ctx, scheduler, plan = _daily(ship=True)
     panel.get_loot_and_ship_count.return_value = LootShipCount(ship=499)
     screen = np.zeros((540, 960, 3), dtype=np.uint8)
-    template = (TemplateKey.GET_ITEM if item else TemplateKey.GET_SHIP).templates[0]
-    screen[: template.height, : template.width] = template.image
+    # 按掉舰页实测布局合成左下菜单和右上稀有度星标，另放物品模板作对照。
+    if menu:
+        template = TemplateKey.GET_SHIP.templates[0]
+        screen[436 : 436 + template.height, 38 : 38 + template.width] = template.image
+    if item_pos is not None:
+        x, y = item_pos
+        template = TemplateKey.GET_ITEM.templates[0]
+        screen[y : y + template.height, x : x + template.width] = template.image
     assert CombatRecognizer.identify_current(screen, [CombatPhase.GET_SHIP]) is CombatPhase.GET_SHIP
     ctrl = MagicMock()
     ctrl.screenshot.return_value = screen
@@ -374,11 +412,14 @@ def test_drop_template_and_raw_ocr_drive_limit_together(
     combat.collect_result_info = slow
     phases = [CombatPhase.RESULT, CombatPhase.GET_SHIP, combat.end_phase]
     # 对照：不看来源，物品文字「核心」也能被真实模糊匹配纠正为舰名「热心」。
-    raw = [OCRResult('核心' if item else '空想', 1.0)]
+    raw = [OCRResult(name, 1.0) for name in text.split('|')]
+    types = [OCRResult(kind, 1.0) for kind in ship_type.split('|')]
     with patch.object(ocr, 'recognize', return_value=raw):
-        assert ocr.recognize_ship_name(screen) == ('热心' if item else '空想')
+        assert ocr.recognize_ship_name(screen) == {'核心': '热心', '柿': None, '柚': None}.get(
+            text, raw[0].text
+        )
     with (
-        patch.object(ocr, 'recognize', side_effect=[raw, []]),
+        patch.object(ocr, 'recognize', side_effect=[raw, types]),
         patch.object(engine, '_update_state', side_effect=phases),
         patch.object(engine, '_start_tracking'),
         patch.object(engine, '_click_result_until_closed'),
@@ -393,12 +434,33 @@ def test_drop_template_and_raw_ocr_drive_limit_together(
     assert ctrl.screenshot.call_count == 1 + int(slow)
     assert sum(e.event_type is EventType.RESULT for e in engine.history.events) == int(slow)
     assert [e.result for e in engine.history.events if e.event_type is EventType.GET_SHIP] == [
-        '' if item else '空想'
+        expected
     ]
-    assert ctx.dropped_ship_count == (499 if item else 500)
+    assert ctx.dropped_ship_count == (500 if expected else 499)
     assert ctx.dropped_loot_count == 0
     panel.combat.side_effect = None
-    assert scheduler._run_ready() is item
+    assert scheduler._run_ready() is (not expected)
+
+
+def test_item_menu_wins_even_when_star_scores_higher() -> None:
+    screen = np.zeros((540, 960, 3), dtype=np.uint8)
+    item = TemplateKey.GET_ITEM.templates[0]
+    menu = TemplateKey.GET_SHIP.templates[0]
+    screen[436 : 436 + menu.height, 38 : 38 + menu.width] = menu.image
+    screen[165 : 165 + item.height, 753 : 753 + item.width] = item.image
+    noise = np.random.default_rng(23).normal(0, 12, item.image.shape)
+    screen[410 : 410 + item.height, 12 : 12 + item.width] = np.clip(item.image + noise, 0, 255)
+    lower = ImageChecker.find_template(screen, item, roi=ROI(0, 0.7, 0.16, 1), confidence=0.8)
+    strongest = ImageChecker.find_template(screen, item, confidence=0.8)
+    assert lower
+    assert strongest
+    assert lower.confidence < strongest.confidence
+    ctrl = MagicMock()
+    ctrl.screenshot.return_value = screen
+    ocr = _fast_ocr(MagicMock())
+    with patch.object(ocr, 'recognize') as read:
+        assert get_ship_drop(ctrl, ocr) is None
+        read.assert_not_called()
 
 
 def test_fast_drop_exhausts_ship_limit_without_another_sortie(panel: MagicMock) -> None:

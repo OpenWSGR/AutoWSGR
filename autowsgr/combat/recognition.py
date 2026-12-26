@@ -17,8 +17,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PIL import Image
 
+from autowsgr.constants import normalize_ship_name
+from autowsgr.image_resources import CombatTemplates
 from autowsgr.infra.logger import get_logger
-from autowsgr.vision import ROI, ApiDll, PixelChecker, get_api_dll
+from autowsgr.vision import ROI, ApiDll, ImageChecker, PixelChecker, get_api_dll
 from autowsgr.vision.pixel import MatchStrategy, PixelRule, PixelSignature
 
 
@@ -291,9 +293,21 @@ class ShipDropResult:
     """舰种显示名称 (如 '驱逐舰')，识别失败时为 None。"""
 
 
+_DROP_MENU = ROI(0.0, 0.7, 0.16, 1.0)
+
+
+def has_item_menu(screen: np.ndarray) -> bool:
+    """独立查左下物品菜单，防止右上星标的更高分遮住物品证据。"""
+    return ImageChecker.template_exists(
+        screen, CombatTemplates.GET_ITEM, roi=_DROP_MENU, confidence=0.8
+    )
+
+
 def recognize_ship_drop(
     screen: np.ndarray,
     ocr: OCREngine,
+    *,
+    require_exact: bool = False,
 ) -> ShipDropResult:
     """识别舰船掉落页面的舰名和舰种。
 
@@ -306,6 +320,8 @@ def recognize_ship_drop(
         舰船掉落页面截图 (HxWx3, RGB)。
     ocr:
         OCR 引擎实例。
+    require_exact:
+        物品模板也命中时，要求舰种全称和单框舰名原文均可确认。
 
     Returns
     -------
@@ -314,16 +330,41 @@ def recognize_ship_drop(
     """
     # 裁切舰名区域
     name_img = PixelChecker.crop_rotated(screen, *_SHIP_NAME_CROP)
-    ship_name = ocr.recognize_ship_name(name_img)
-    _log.debug('[识别] 掉落舰名: {}', ship_name or '未识别')
+    names = ocr.recognize(name_img)
+    raw = names[0].text.strip() if len(names) == 1 else ''
 
     # 裁切舰种区域
     type_img = PixelChecker.crop_rotated(screen, *_SHIP_TYPE_CROP)
-    type_result = ocr.recognize_single(type_img)
-    ship_type = type_result.text.strip() or None
+    strict = require_exact or raw == '柿'
+    if strict:
+        types = ocr.recognize(type_img)
+        ship_type = types[0].text.strip() if len(types) == 1 else ''
+    else:
+        ship_type = ocr.recognize_single(type_img).text.strip()
     _log.debug('[识别] 掉落舰种: {}', ship_type or '未识别')
 
-    return ShipDropResult(ship_name=ship_name, ship_type=ship_type)
+    ship_name = ocr.match_ship_name(names)
+    if strict:
+        # 只放行实帧确认过的驱逐舰组合。图鉴 73 的显示名「柿」允许同目标
+        # 别名和纠错，其他目标有冲突。决战直接调用本函数，也要排除物品菜单。
+        if (
+            ship_type != '驱逐舰'
+            or has_item_menu(screen)
+            or not ImageChecker.template_exists(
+                screen, CombatTemplates.GET_SHIP, roi=_DROP_MENU, confidence=0.8
+            )
+        ):
+            ship_name = None
+        elif (
+            raw == '柿'
+            and normalize_ship_name(raw) in ('柿', '敷波')
+            and ship_name in (None, '敷波')
+        ):
+            ship_name = '敷波'
+        elif raw not in ('敷波', '岚') or raw != ship_name:
+            ship_name = None
+    _log.debug('[识别] 掉落舰名: {}', ship_name or '未识别')
+    return ShipDropResult(ship_name=ship_name, ship_type=ship_type or None)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -361,9 +402,6 @@ def detect_mvp(
     int | None
         MVP 舰船的位置 (1-6, 1-indexed)，未识别到返回 None。
     """
-    from autowsgr.image_resources.combat import CombatTemplates
-    from autowsgr.vision import ImageChecker
-
     tmpl = CombatTemplates.MVP_BADGE
     detail = ImageChecker.find_template(screen, tmpl, confidence=confidence)
     if detail is None:

@@ -283,11 +283,18 @@ class OCREngine(ABC):
         str | None
             匹配到的舰船名，或 None。
         """
+        return self.match_ship_name(self.recognize(image), candidates, threshold)
+
+    def match_ship_name(
+        self,
+        results: list[OCRResult],
+        candidates: list[str] | None = None,
+        threshold: int = 3,
+    ) -> str | None:
+        """匹配已有的单舰 OCR 结果，供需要同时核对原文的调用方复用。"""
         if candidates is None:
             candidates = SHIPNAMES
-        results = merge_ship_name_fragments(
-            self.recognize(image), candidates, threshold, single_name=True
-        )
+        results = merge_ship_name_fragments(results, candidates, threshold, single_name=True)
         result = max(results, key=lambda r: r.confidence, default=None)
         _log_fn = _log.debug if self.verbose else _log.trace
         if result is None or not result.text:
