@@ -1,0 +1,98 @@
+name: Ship metadata
+
+on:
+  schedule:
+    - cron: '17 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    if: github.repository == 'OpenWSGR/AutoWSGR' && github.ref == 'refs/heads/main'
+    concurrency: ship-metadata-main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Actions 表达式比较不区分大小写。检出前再精确限制仓库和分支。
+      - name: Verify exact repository and ref
+        id: guard
+        shell: bash
+        run: |
+          [[ "$GITHUB_REPOSITORY" == OpenWSGR/AutoWSGR && "$GITHUB_REF" == refs/heads/main ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          require-checksums: true
+          version: latest-known
+      - name: Check public wiki data
+        id: check
+        shell: bash
+        run: |
+          rc=0
+          key=$(uv run --extra dev --frozen python .agents/skills/autowsgr-vision/scripts/check_ship_metadata.py --output "$RUNNER_TEMP/review") || rc=$?
+          if (( rc == 0 )); then exit 0; fi
+          if (( rc != 1 )) || [[ ! "$key" =~ ^(candidate|conflict)-[a-f0-9]{64}$ ]]; then
+            echo '::error::百科抓取、结构校验或生成失败，请在本地复核来源。'
+            exit 1
+          fi
+          echo "name=ship-$key" >> "$GITHUB_OUTPUT"
+
+      - name: Locate existing report from this workflow
+        if: steps.check.outputs.name
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.check.outputs.name }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          matches=$(gh api --paginate "$api/artifacts?name=$NAME&per_page=100" |
+            jq -sr --arg name "$NAME" '
+              if length == 0 or any(.[]; (.artifacts | type) != "array")
+              then error("invalid artifact list") else .[].artifacts[] end |
+              if (.name|type) != "string" or (.expired|type) != "boolean"
+                 or any(.id, .workflow_run.id; type != "number")
+                 or (.workflow_run.head_branch|type) != "string"
+              then error("invalid artifact") else . end |
+              select(.name == $name and .expired == false and .workflow_run.head_branch == "main") |
+              [.workflow_run.id, .id] | @tsv')
+          while read -r run artifact; do
+            [[ -n "$run$artifact" ]] || continue
+            [[ "$run" =~ ^[0-9]+$ && "$artifact" =~ ^[0-9]+$ ]] || exit 1
+            decision=$(gh api "$api/runs/$run" | jq -ser '
+              if length != 1 then error("invalid run response") else .[0] end |
+              if any(.path, .head_repository.full_name, .head_branch, .event; type != "string")
+                 or (has("conclusion") | not) or (.conclusion != null and (.conclusion|type) != "string")
+              then error("invalid run details")
+              elif .path == ".github/workflows/ship-metadata.yml"
+                 and .head_repository.full_name == "OpenWSGR/AutoWSGR" and .head_branch == "main"
+                 and (.event == "schedule" or .event == "workflow_dispatch")
+                 and .conclusion == "success"
+              then "reuse" else "skip" end')
+            if [[ "$decision" == reuse ]]; then
+              echo "### [复用同一差异的报告]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run/artifacts/$artifact)" >> "$GITHUB_STEP_SUMMARY"
+              echo 'found=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <<< "$matches"
+          if [[ "$NAME" == ship-conflict-* ]]; then
+            echo '### 来源与已审核数据冲突，请人工核对报告。' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '### 检出差异，请审核报告和候选补丁。' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.check.outputs.name && !steps.lookup.outputs.found
+        with:
+          name: ${{ steps.check.outputs.name }}
+          path: |
+            ${{ runner.temp }}/review/report.json
+            ${{ runner.temp }}/review/candidate.patch
+          if-no-files-found: error
+          retention-days: 60
