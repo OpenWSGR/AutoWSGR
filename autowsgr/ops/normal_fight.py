@@ -279,26 +279,19 @@ class NormalFightRunner:
 
             # 获取最后一个节点的战果
             fight_results = r.fight_results
-            if not fight_results:
+            last_result = fight_results[-1] if fight_results else None
+            if last_result is None:
                 _log.warning('[OPS] 条件战斗，未获取到有效战果')
-                continue
-
-            last_result = fight_results[-1]
-            fight_result_index = result_list.index(last_result.grade)
-            # 检查是否满足条件
-            finish = (
-                last_result.node == last_point.upper() and fight_result_index >= target_result_index
-            )
-
-            if not finish:
+            elif (
+                result_list.index(last_result.grade) < target_result_index
+                or last_result.node != last_point.upper()
+            ):
                 _log.info(
                     '[OPS] 不满足预设条件 (节点={}, 战果={}), 此次战斗不计入次数，剩余次数: {}',
                     last_result.node,
                     last_result.grade,
                     times,
                 )
-                if time.time() - start_time > insist_time:
-                    return False
             else:
                 start_time = time.time()
                 times -= 1
@@ -306,6 +299,10 @@ class NormalFightRunner:
                     '[OPS] 完成了一次满足预设条件的战斗，剩余次数: {}',
                     times,
                 )
+                continue
+
+            if time.time() - start_time > insist_time:
+                return False
 
         return self._results
 

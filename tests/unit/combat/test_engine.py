@@ -19,8 +19,9 @@ from autowsgr.combat.recognizer import (
 from autowsgr.combat.state import CombatPhase
 from autowsgr.contracts.vessel_types import ENEMY_VESSEL_LABELS
 from autowsgr.emulator.frame import CapturedFrame
+from autowsgr.infra.config import AccountConfig
 from autowsgr.ops.normal_fight import get_normal_fight_plan
-from autowsgr.types import ConditionFlag, Formation, ShipDamageState
+from autowsgr.types import ConditionFlag, Formation, GameAPP, ShipDamageState
 
 
 @pytest.fixture
@@ -120,6 +121,51 @@ def _enemy(codes: str, *, detour: bool | None) -> EnemyObservation:
         detour=detour,
         detour_score=None,
     )
+
+
+@pytest.mark.parametrize(
+    ('account', 'package'),
+    [
+        (AccountConfig(), 'com.huanmeng.zhanjian2'),
+        (AccountConfig(game_app=GameAPP.xiaomi), 'com.hoolai.zjsnr.mi'),
+        (AccountConfig(game_app=GameAPP.tencent), 'com.tencent.tmgp.zhanjian2'),
+    ],
+)
+def test_9_2_missing_detour_restarts_configured_app(
+    engine: CombatEngine, account: AccountConfig, package: str
+) -> None:
+    """A 点索敌时可迂回，但实际查找按钮超时；走完整 SL 停止和启动路径。"""
+    plan = get_normal_fight_plan('9-2ADGHM')
+    frame = CapturedFrame(np.zeros((540, 960, 3), dtype=np.uint8), 1, 18.843)
+    spot = CombatRecognizer.get_signature(CombatPhase.SPOT_ENEMY_SUCCESS)
+    with (
+        patch.object(engine._ctx.config, 'account', account),
+        patch.object(engine._device, 'capture_frame', side_effect=[frame]),
+        patch.object(CombatRecognizer, '_match_phase', side_effect=lambda _, sig: sig is spot),
+        patch('autowsgr.combat.polling.click_speed_up'),
+        patch('autowsgr.combat.polling.find_resource_confirm', return_value=None),
+        patch(
+            'autowsgr.combat.node_fusion.integration.observe_enemy',
+            return_value=_enemy('BB BB CVL CA CL DD', detour=True),
+        ),
+        patch('autowsgr.combat.actions.ImageChecker.find_any', return_value=None),
+        patch('autowsgr.combat.actions.time') as clock,
+        patch('autowsgr.ops.startup.time'),
+        patch('autowsgr.ops.startup._wait_for_login'),
+        patch.object(engine._device, 'click') as click,
+        patch.object(engine._device, 'stop_app') as stop,
+        patch.object(engine._device, 'start_app') as start,
+    ):
+        clock.time.side_effect = [0, 0, 2.5]
+        result = engine.fight(plan, None)
+
+    assert result.flag is ConditionFlag.SL
+    assert engine.current_node == 'A'
+    assert engine._detour_clicked_at is None
+    assert not result.history.events
+    click.assert_not_called()
+    stop.assert_called_once_with(package)
+    start.assert_called_once_with(package)
 
 
 @pytest.mark.parametrize('next_phase', [CombatPhase.SPOT_ENEMY_SUCCESS, CombatPhase.FORMATION])
