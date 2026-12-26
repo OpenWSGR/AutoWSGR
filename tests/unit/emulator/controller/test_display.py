@@ -13,11 +13,12 @@ from pydantic import ValidationError
 from autowsgr.emulator.controller import scrcpy
 from autowsgr.emulator.controller.display import find_package_display
 from autowsgr.emulator.controller.scrcpy import ScrcpyController
-from autowsgr.infra import EmulatorConfig, EmulatorConnectionError
+from autowsgr.infra import EmulatorConfig, EmulatorConnectionError, EmulatorDisconnectedError
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 PACKAGE = 'com.huanmeng.zhanjian2'
@@ -391,10 +392,12 @@ def test_stream_ending_during_display_poll_discards_cached_frame(session: Displa
     assert len(session.servers) == 2
 
 
-def test_screenshot_stops_if_reconnected_stream_also_ends(
-    session: DisplaySession, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize('wait_for_frame', [False, True])
+def test_capture_stops_if_reconnected_stream_also_ends(
+    session: DisplaySession, monkeypatch: pytest.MonkeyPatch, wait_for_frame: bool
 ) -> None:
     ctrl = session.ctrl
+    first = ctrl.capture_frame()
     ctrl._alive = False
     reopen = ctrl._reopen_stream
 
@@ -404,8 +407,23 @@ def test_screenshot_stops_if_reconnected_stream_also_ends(
         ctrl._alive = False
 
     monkeypatch.setattr(ctrl, '_reopen_stream', reopen_then_drop)
-    with pytest.raises(EmulatorConnectionError, match='再次中断'):
+    with pytest.raises(EmulatorDisconnectedError, match='再次中断'):
+        if wait_for_frame:
+            ctrl.wait_for_new_frame(first, timeout=1)
+        else:
+            ctrl.screenshot()
+
+
+def test_missing_server_is_not_a_disconnect(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ctrl = ScrcpyController()
+    with pytest.raises(EmulatorDisconnectedError, match='设备未连接'):
         ctrl.screenshot()
+    monkeypatch.setattr(scrcpy, '_SCRCPY_SERVER_JAR', tmp_path / 'missing.jar')
+    with pytest.raises(EmulatorConnectionError, match='找不到') as exc:
+        ctrl.screenshot()
+    assert not isinstance(exc.value, EmulatorDisconnectedError)
 
 
 @pytest.mark.parametrize('failure', ['video', 'write'])
@@ -418,8 +436,9 @@ def test_reconnect_never_replays_a_game_click_on_the_desktop(
     else:
         session.sockets[-1].sendall.side_effect = BrokenPipeError
 
-    with pytest.raises(EmulatorConnectionError, match='显示屏已切换'):
+    with pytest.raises(EmulatorConnectionError, match='显示屏已切换') as exc:
         session.ctrl.click(0.5, 0.5, delay=False)
+    assert not isinstance(exc.value, EmulatorDisconnectedError)
 
     assert np.all(session.ctrl.screenshot() == 0)
     session.sockets[-1].sendall.assert_not_called()

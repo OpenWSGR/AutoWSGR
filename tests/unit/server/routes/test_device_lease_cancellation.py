@@ -8,9 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from adbutils.errors import AdbError
 from fastapi import HTTPException
 
-from autowsgr.server import main
+from autowsgr.server import device_lease, main
 from autowsgr.server.device_lease import (
     DeviceOperationBusyError,
     DeviceOperationToken,
@@ -88,6 +89,38 @@ def test_cancelled_expedition_rejects_repeated_stop_until_worker_exits(
         assert main._ctx is None
 
     asyncio.run(run())
+
+
+def test_cancelled_reward_disconnect_logs_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = threading.Event()
+    finish = threading.Event()
+    log = Mock()
+
+    def collect(_context: object) -> None:
+        started.set()
+        assert finish.wait(5)
+        raise AdbError('closed')
+
+    monkeypatch.setattr(main, '_ctx', object())
+    monkeypatch.setattr('autowsgr.ops.collect_rewards', collect)
+    monkeypatch.setattr(ops, '_log', log)
+    monkeypatch.setattr(device_lease, '_log', log)
+
+    async def run() -> None:
+        request = asyncio.create_task(ops.reward_collect())
+        try:
+            await _cancel_request(request, started)
+            assert device_operation_lease.owner == 'api:reward-collect'
+            (operation,) = device_lease._detached_operations
+        finally:
+            finish.set()
+        await asyncio.wait({operation}, timeout=2)
+        assert device_operation_lease.owner is None
+        assert operation not in device_lease._detached_operations
+
+    asyncio.run(run())
+    log.warning.assert_called_once()
+    log.opt.assert_not_called()
 
 
 @pytest.mark.parametrize('fail', [False, True], ids=['success', 'failure'])
