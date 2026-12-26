@@ -23,6 +23,7 @@ from autowsgr.combat.fleet import (
     exact_fleet_rules,
     resolve_fleet_selection,
 )
+from autowsgr.combat.history import CombatEvent, EventType
 from autowsgr.infra import ActionFailedError
 from autowsgr.ops.normal_fight import NormalFightRunner, _require_fleet_change
 from autowsgr.types import ConditionFlag, PageName, ShipDamageState, ShipType
@@ -45,6 +46,31 @@ def _make_ctx() -> GameContext:
 
     cfg = SimpleNamespace(dock_full_destroy=False, destroy_ship_types=None)
     return cast('GameContext', SimpleNamespace(ctrl=None, config=cfg))
+
+
+class TestRunForTimesCondition:
+    def test_empty_results_time_out(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        runner = NormalFightRunner(_make_ctx(), CombatPlan())
+        run = MagicMock(side_effect=[CombatResult(), CombatResult()])
+        monkeypatch.setattr(runner, 'run', run)
+        clock = SimpleNamespace(time=MagicMock(side_effect=[0, 10, 11]))
+        monkeypatch.setattr(normal_fight_module, 'time', clock)
+
+        assert runner.run_for_times_condition(1, 'A', insist_time=10) is False
+        assert run.call_count == 2
+
+    def test_only_matching_results_reset_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        runner = NormalFightRunner(_make_ctx(), CombatPlan())
+        success = CombatResult()
+        success.history.add(CombatEvent(event_type=EventType.RESULT, node='A', result='S'))
+        missed = CombatResult()
+        missed.history.add(CombatEvent(event_type=EventType.RESULT, node='A', result='B'))
+        attempts = [success, missed, CombatResult(), success]
+        monkeypatch.setattr(runner, 'run', MagicMock(side_effect=attempts))
+        clock = SimpleNamespace(time=MagicMock(side_effect=[0, 9, 12, 19, 21]))
+        monkeypatch.setattr(normal_fight_module, 'time', clock)
+
+        assert runner.run_for_times_condition(2, 'A', insist_time=10) == attempts
 
 
 class TestFleetChangeResult:

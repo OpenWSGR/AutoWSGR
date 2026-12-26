@@ -332,7 +332,8 @@ class PhaseHandlersMixin:
                     )
                     page_left = left_frame is not None
                 else:
-                    _log.warning('[Combat] 未找到迂回按钮')
+                    _log.warning('[Combat] 等待迂回按钮超时，未点击，执行 SL')
+                    return ConditionFlag.SL
             finally:
                 self._tracking_action(
                     'detour', clicked=clicked, page_left=page_left, timestamp=action_at

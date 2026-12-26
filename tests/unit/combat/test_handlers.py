@@ -1,6 +1,6 @@
 """用真实计划和状态机验证阶段派发，仅替换屏幕操作。"""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
@@ -31,6 +31,27 @@ def test_fight_condition_records_choice(engine: CombatEngine) -> None:
         assert engine._make_decision(CombatPhase.FIGHT_CONDITION) is ConditionFlag.FIGHT_CONTINUE
     click.assert_called_once_with(engine._device, engine._plan.fight_condition)
     assert engine._last_action == str(engine._plan.fight_condition.value)
+
+
+def test_missing_detour_button_stops_without_recording_a_click(engine: CombatEngine) -> None:
+    engine._plan.default_node.detour = True
+    previous_action = engine._last_action
+    with (
+        patch.object(engine, '_collect_spot_evidence', return_value=({}, '', None)),
+        patch('autowsgr.combat.handlers.image_exist', return_value=True),
+        patch('autowsgr.combat.handlers.click_image', return_value=False) as attempt,
+        patch('autowsgr.combat.handlers.wait_leave_page') as wait,
+        patch.object(engine._device, 'click') as click,
+        patch.object(engine, '_tracking_action') as track,
+    ):
+        assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.SL
+
+    attempt.assert_called_once()
+    click.assert_not_called()
+    wait.assert_not_called()
+    track.assert_called_once_with('detour', clicked=False, page_left=None, timestamp=ANY)
+    assert engine._last_action == previous_action
+    assert not engine.history.events
 
 
 @pytest.mark.parametrize(
