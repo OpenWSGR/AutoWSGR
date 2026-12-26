@@ -11,18 +11,38 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, call, patch
 
+import cv2
 import numpy as np
 import pytest
 
+from autowsgr.combat import CombatPlan
+from autowsgr.context import GameContext
+from autowsgr.emulator.frame import CapturedFrame
+from autowsgr.image_resources import Templates
+from autowsgr.image_resources._lazy import load_template
 from autowsgr.infra.exceptions import ActionFailedError
+from autowsgr.ops.event_fight import EventFightRunner
 from autowsgr.types import PageName
+from autowsgr.ui.battle.constants import FLEET_ACTIVE, FLEET_PROBE
+from autowsgr.ui.battle.preparation import BattlePreparationPage
 from autowsgr.ui.event.event_page import (
     CLICK_BACK,
     CLICK_CLOSE_NODE_OVERLAY,
+    CLICK_ENTRANCE_ALPHA,
+    CLICK_ENTRANCE_BETA,
+    CLICK_FIGHT_BUTTON,
+    ENTRANCE_ALPHA_COLOR,
+    ENTRANCE_ALPHA_PROBE,
     NODE_POSITIONS_BY_EVENT,
     BaseEventPage,
 )
+from autowsgr.ui.map.data import MapPanel
+from autowsgr.ui.page import get_current_page
+from autowsgr.ui.utils import NavigationError
 from autowsgr.vision import ImageMatchDetail
+
+from tests.unit.ui.map.panels._helpers import map_screen
+from tests.unit.vision._helpers import embed_template_in_screen
 
 
 def _gradient_screen(lo: int = 80, hi: int = 180) -> np.ndarray:
@@ -71,6 +91,154 @@ def _mock_fight_button(
 # ─────────────────────────────────────────────
 # is_current_page (三层锚点)
 # ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize('fleet', [1, 2, 3, 4])
+def test_preparation_title_is_not_an_event_overlay(fleet: int) -> None:
+    # 用仓库内的相似按钮模拟左上标题，并保留右下「开始出征」和选中舰队。
+    screen = np.zeros((540, 960, 3), dtype=np.uint8)
+    title = load_template('event/fight_button_20260730_540p.png')
+    screen = embed_template_in_screen(screen, title, 38, 12)
+    screen = embed_template_in_screen(screen, Templates.Page.BATTLE_PREP, 746, 478)
+    screen = cv2.resize(screen, (1280, 720))
+    x, y = FLEET_PROBE[fleet]
+    screen[int(y * 720), int(x * 1280)] = FLEET_ACTIVE.as_rgb_tuple()
+
+    assert BattlePreparationPage.is_current_page(screen)
+    assert BattlePreparationPage.get_selected_fleet(screen) == fleet
+    assert BaseEventPage._fight_button_detail(screen) is None
+    assert not BaseEventPage.is_current_page(screen)
+    assert get_current_page(screen) != PageName.EVENT_MAP
+
+    page, ctrl = _make_page()
+    ctrl.screenshot.return_value = screen
+    page.ensure_no_overlay()
+    ctrl.click.assert_not_called()
+
+
+@pytest.mark.parametrize('event', ['20260730', '20260930'])
+def test_event_button_remains_clickable_with_similar_title(event: str) -> None:
+    screen = np.zeros((540, 960, 3), dtype=np.uint8)
+    button = load_template(f'event/fight_button_{event}_540p.png')
+    screen = embed_template_in_screen(screen, button, 40, 0)
+    screen = embed_template_in_screen(screen, button, 680, 410)
+    screen[410:415, 680:685] = 0  # 让标题得分略高于真实位置的按钮
+    detail = BaseEventPage._fight_button_detail(screen)
+    assert detail is not None
+    assert detail.center == pytest.approx(
+        ((680 + button.width / 2) / 960, (410 + button.height / 2) / 540)
+    )
+    assert get_current_page(screen) == PageName.EVENT_MAP
+
+
+@pytest.mark.parametrize(
+    'arrival', ['after_navigation', 'before_fallback', 'before_click', 'after_click']
+)
+def test_fast_repeat_checks_preparation_before_clicking(arrival: str) -> None:
+    blank = np.zeros((540, 960, 3), dtype=np.uint8)
+    button = load_template('event/fight_button_20260930_540p.png')
+    overlay = embed_template_in_screen(blank, button, 680, 410)
+    prep = embed_template_in_screen(blank, Templates.Page.BATTLE_PREP, 746, 478)
+    ctrl = MagicMock()
+    # 先由浮层确认导航，再根据定位帧选择模板或固定坐标，最终由点击前帧复核。
+    locate = {'after_navigation': prep, 'before_fallback': blank}.get(arrival, overlay)
+    ctrl.screenshot.side_effect = [overlay, locate, prep]
+    ctrl.capture_frame.return_value = CapturedFrame(
+        overlay if arrival == 'after_click' else prep, 1, 0
+    )
+    ctx = GameContext(ctrl=ctrl, config=MagicMock(), ocr=None)
+    runner = EventFightRunner(ctx, CombatPlan(chapter='H', map_id=1), event_name='20260930')
+    runner._skip_check = True
+
+    assert runner._enter_fight() is None
+    if arrival == 'after_click':
+        ctrl.click.assert_called_once_with(
+            pytest.approx((680 + button.width / 2) / 960),
+            pytest.approx((410 + button.height / 2) / 540),
+        )
+    else:
+        ctrl.click.assert_not_called()
+
+
+@pytest.mark.parametrize('alpha_selected', [False, True])
+@pytest.mark.parametrize('want_alpha', [False, True])
+def test_entrance_probe_requires_node_overlay(alpha_selected: bool, want_alpha: bool) -> None:
+    blank = np.zeros((540, 960, 3), dtype=np.uint8)
+    button = load_template('event/fight_button_20260730_540p.png')
+    overlay = embed_template_in_screen(blank, button, 680, 410)
+    prep = embed_template_in_screen(blank, Templates.Page.BATTLE_PREP, 746, 478)
+    if alpha_selected:
+        x, y = ENTRANCE_ALPHA_PROBE
+        for frame in (overlay, prep):
+            frame[int(y * 540), int(x * 960)] = ENTRANCE_ALPHA_COLOR.as_rgb_tuple()
+
+    ctrl = MagicMock()
+    page = BaseEventPage(
+        GameContext(ctrl=ctrl, config=MagicMock(), ocr=None), event_name='20260730'
+    )
+    # 战备页即使探针颜色与目标相符，也不能证明已选对入口。
+    ctrl.screenshot.return_value = prep
+    with pytest.raises(ActionFailedError, match='入口'):
+        page._select_entrance('alpha' if want_alpha else 'beta')
+    ctrl.click.assert_not_called()
+
+    ctrl.screenshot.return_value = overlay
+    page._select_entrance('alpha' if want_alpha else 'beta')
+    if want_alpha == alpha_selected:
+        ctrl.click.assert_not_called()
+    else:
+        coord = CLICK_ENTRANCE_ALPHA if want_alpha else CLICK_ENTRANCE_BETA
+        ctrl.click.assert_called_once_with(*coord)
+
+
+@pytest.mark.parametrize('target', [PageName.MAP, PageName.MAIN, PageName.EVENT_MAP])
+def test_fixed_fallback_rechecks_current_page(target: PageName) -> None:
+    blank = np.zeros((540, 960, 3), dtype=np.uint8)
+    if target == PageName.MAP:
+        last = map_screen(MapPanel.SORTIE)
+    elif target == PageName.MAIN:
+        last = embed_template_in_screen(blank, Templates.MainPage.MAIN, 845, 470)
+    else:
+        title = load_template('event/event_title_20260730_540p.png')
+        last = embed_template_in_screen(blank, title, 65, 10)
+    assert get_current_page(last) == target
+    ctrl = MagicMock()
+    ctrl.screenshot.side_effect = [
+        blank,
+        embed_template_in_screen(blank, Templates.Page.BATTLE_PREP, 746, 478),
+    ]
+    ctrl.capture_frame.return_value = CapturedFrame(last, 1, 0)
+    page = BaseEventPage(GameContext(ctrl=ctrl, config=MagicMock(), ocr=None))
+    if target == PageName.EVENT_MAP:
+        page.start_fight('E1', skip_check=True)
+        ctrl.click.assert_called_once_with(*CLICK_FIGHT_BUTTON)
+    else:
+        with (
+            patch('autowsgr.infra.logger.save_image'),
+            pytest.raises(NavigationError, match='点击前'),
+        ):
+            page.start_fight('E1', skip_check=True)
+        ctrl.click.assert_not_called()
+
+
+@pytest.mark.parametrize('arrived', [True, False])
+def test_fixed_fallback_still_requires_arrival(arrived: bool, fake_clock: MagicMock) -> None:
+    blank = np.zeros((540, 960, 3), dtype=np.uint8)
+    prep = embed_template_in_screen(blank, Templates.Page.BATTLE_PREP, 746, 478)
+    ctx = MagicMock(stop_event=None)
+    ctx.ctrl.screenshot.side_effect = lambda: prep if arrived and ctx.ctrl.click.called else blank
+    ctx.ctrl.capture_frame.side_effect = [CapturedFrame(blank, 1, 0), CapturedFrame(blank, 2, 6)]
+    page = BaseEventPage(ctx)
+    with (
+        patch('autowsgr.ui.utils.navigation.time', fake_clock),
+        patch('autowsgr.infra.logger.save_image'),
+    ):
+        if arrived:
+            page.start_fight('E1', skip_check=True)
+        else:
+            with pytest.raises(NavigationError, match='等待超时'):
+                page.start_fight('E1', skip_check=True)
+    ctx.ctrl.click.assert_called_once_with(*CLICK_FIGHT_BUTTON)
 
 
 class TestIsCurrentPage:

@@ -24,8 +24,11 @@ from typing import TYPE_CHECKING, Literal
 from autowsgr.infra.exceptions import ActionFailedError
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import PageName
+from autowsgr.ui.page import get_current_page
 from autowsgr.ui.utils import click_and_wait_for_page
+from autowsgr.ui.utils.navigation import check_stop, has_blocking_dialog
 from autowsgr.vision import (
+    ROI,
     Color,
     ImageChecker,
     ImageMatchDetail,
@@ -265,7 +268,11 @@ class BaseEventPage:
     @staticmethod
     def _fight_button_detail(screen: np.ndarray) -> ImageMatchDetail | None:
         """查找出击按钮 (浮层态锚点), 返回匹配详情 (``None`` = 浮层未开)。"""
-        return ImageChecker.find_best(screen, _get_fight_button_templates(), confidence=0.8)
+        # 战备页左上标题与活动按钮字样相似。先排除顶部标题栏，再选最佳匹配，
+        # 避免标题得分更高时遮蔽真正的浮层按钮。
+        return ImageChecker.find_best(
+            screen, _get_fight_button_templates(), roi=ROI(0.0, 0.1, 1.0, 1.0), confidence=0.8
+        )
 
     @staticmethod
     def _quiz_prompt_detail(screen: np.ndarray) -> ImageMatchDetail | None:
@@ -340,13 +347,28 @@ class BaseEventPage:
         detail = self._fight_button_detail(screen)
         if detail is not None:
             coord = detail.center
+        elif BattlePreparationPage.is_current_page(screen):
+            # 快速重复时，导航确认活动页后画面可能已经切到战备。
+            check_stop(self._ctx.stop_event)
+            return
         else:
             coord = CLICK_FIGHT_BUTTON
             _log.warning('[UI] 活动地图: 未匹配到出击按钮, 回退固定坐标点击')
 
-        def can_retry(image: np.ndarray) -> bool:
+        # 首击复核和超时补点共用此判定。只有首击可在没有模板时使用固定坐标。
+        allow_fallback = detail is None
+
+        def can_click(image: np.ndarray) -> bool:
+            nonlocal allow_fallback
             # 节点浮层和答题弹窗都可能被识别为活动页，需确认原坐标仍在出击按钮内。
             button = self._fight_button_detail(image)
+            if allow_fallback:
+                allow_fallback = False
+                # 模板缺失时保留一次兜底，但不能把旧坐标点到已识别的其他页面。
+                if get_current_page(image) not in (None, PageName.EVENT_MAP):
+                    return False
+                if button is None:
+                    return self._quiz_prompt_detail(image) is None
             return (
                 button is not None
                 and button.top_left[0] <= coord[0] <= button.bottom_right[0]
@@ -359,7 +381,8 @@ class BaseEventPage:
             self._ctrl,
             click_coord=coord,
             checker=BattlePreparationPage.is_current_page,
-            retry_if=can_retry,
+            retry_if=can_click,
+            verify_before_click=True,
             stop_event=self._ctx.stop_event,
             source=PageName.EVENT_MAP,
             target=PageName.BATTLE_PREP,
@@ -467,8 +490,18 @@ class BaseEventPage:
     # ── 入口选择 (alpha/beta) ─────────────────────────────────────────────
 
     def _is_alpha_entrance(self) -> bool:
-        """检测当前是否为 alpha 入口。"""
+        """仅在关卡浮层上读取入口颜色，避免把其他页面的非橙色误当成 β。"""
+        from autowsgr.ui.battle.preparation import BattlePreparationPage
+
         screen = self._ctrl.screenshot()
+        check_stop(self._ctx.stop_event)
+        if (
+            self._fight_button_detail(screen) is None
+            or BattlePreparationPage.is_current_page(screen)
+            or self._quiz_prompt_detail(screen) is not None
+            or has_blocking_dialog(screen)
+        ):
+            raise ActionFailedError('活动地图: 未确认关卡详情浮层，无法判断入口')
         x, y = ENTRANCE_ALPHA_PROBE
         pixel = PixelChecker.get_pixel(screen, x, y)
         return pixel.near(ENTRANCE_ALPHA_COLOR, 40.0)
@@ -484,6 +517,7 @@ class BaseEventPage:
             return
         coord = CLICK_ENTRANCE_ALPHA if want_alpha else CLICK_ENTRANCE_BETA
         _log.info('[UI] 活动地图: 切换入口 -> {}', entrance)
+        check_stop(self._ctx.stop_event)
         self._ctrl.click(*coord)
         time.sleep(0.3)
 
