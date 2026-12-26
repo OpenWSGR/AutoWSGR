@@ -7,7 +7,8 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from autowsgr.constants import SHIPNAMES, normalize_ship_name
+from autowsgr.constants import normalize_ship_name
+from autowsgr.constants.ship_metadata import is_drop_name
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import ShipDamageState
 from autowsgr.ui.stack import UIStack
@@ -231,7 +232,7 @@ class GameContext:
             1
             for event in result.history.events
             if event.event_type is EventType.GET_SHIP
-            and normalize_ship_name(event.result) in SHIPNAMES
+            and is_drop_name(normalize_ship_name(event.result) or '')
         )
         if new_drops:
             self.dropped_ship_count += new_drops

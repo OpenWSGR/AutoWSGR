@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from autowsgr.image_resources import CombatTemplates, TemplateKey, Templates
+from autowsgr.image_resources import TemplateKey, Templates
 from autowsgr.image_resources.keys import RESULT_GRADE_KEYS
 from autowsgr.infra import get_logger
 from autowsgr.types import FightCondition, Formation, RepairMode, ShipDamageState
@@ -23,7 +23,6 @@ from autowsgr.vision import ImageChecker, PixelChecker
 
 from .recognition import (
     RESULT_BLOOD_BAR_PROBE,
-    has_item_menu,
     recognize_enemy_formation,
     recognize_enemy_ships,
     recognize_ship_drop,
@@ -325,10 +324,6 @@ def click_image(device: AndroidController, template_key: TemplateKey, timeout: f
     return False
 
 
-# 斜排星标在 540p 至 1440p 的归一化中心。逐个核对，避免放行星标之间的物品。
-_DROP_STARS = ((0.792, 0.320), (0.824, 0.295), (0.857, 0.270), (0.888, 0.246))
-
-
 def get_ship_drop(device: AndroidController, ocr: OCREngine) -> str | None:
     """获取掉落舰船名称。
 
@@ -343,17 +338,8 @@ def get_ship_drop(device: AndroidController, ocr: OCREngine) -> str | None:
         掉落的舰船名称，或 ``None`` 如果未获取到。
     """
 
-    screen = device.screenshot()
-    # GET_SHIP 阶段也接收物品页。用舰名 OCR 的同一帧排除物品，避免将物品文字
-    # 模糊纠正为有效舰名；不能用检测阶段的旧帧判断当前 OCR 的来源。
-    if has_item_menu(screen):
-        return None
-    stars = ImageChecker.find_all_occurrences(screen, CombatTemplates.GET_ITEM, confidence=0.8)
-    for match in stars:
-        x, y = match.center
-        if not any(abs(x - sx) <= 0.005 and abs(y - sy) <= 0.008 for sx, sy in _DROP_STARS):
-            return None
-    result = recognize_ship_drop(screen, ocr, require_exact=bool(stars))
+    # 不能用阶段判定时的旧帧代替当前掉落页。
+    result = recognize_ship_drop(device.screenshot(), ocr)
     if result.ship_name:
         _log.info('[Combat] 掉落识别: {} ({})', result.ship_name, result.ship_type or '未知')
     return result.ship_name
