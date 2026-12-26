@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from autowsgr.combat.history import CombatEvent, CombatResult, EventType
+from autowsgr.constants import SHIPNAME_GROUPS, SHIPNAMES
 from autowsgr.context.game_context import GameContext
 from autowsgr.context.ship import Ship
 from autowsgr.types import ConditionFlag, ShipDamageState
@@ -88,6 +89,25 @@ def test_drop_count_uses_named_events_once_per_drop(with_result: bool) -> None:
     ctx.sync_after_combat(1, result)
     assert ctx.dropped_ship_count == 22
     assert ctx.dropped_loot_count == 7
+
+
+def test_drop_count_uses_roster_instead_of_mutable_ocr_candidates() -> None:
+    ctx = _make_ctx()
+    ctx.sync_before_combat(1, ship_acquired_count=498)
+    # 模拟旧 OCR 池缺少新舰名，又混有战例和决战临时追加的词。
+    pool = SHIPNAMES.copy()
+    try:
+        SHIPNAMES[:] = [*SHIPNAME_GROUPS['Other'], '额外技能']
+        invalid = [*SHIPNAMES, '无比', '虎', '豹', '鹰', '柿', '戈本']
+        for names, expected in ((invalid, 498), (['S-189'], 499), (['U-10'], 500)):
+            result = CombatResult(flag=ConditionFlag.FIGHT_END)
+            for name in names:
+                result.history.add(CombatEvent(EventType.GET_SHIP, result=name))
+            ctx.sync_after_combat(1, result)
+            assert ctx.dropped_ship_count == expected
+            assert ctx.dropped_loot_count == 0
+    finally:
+        SHIPNAMES[:] = pool
 
 
 def test_sync_after_combat_updates_damage() -> None:

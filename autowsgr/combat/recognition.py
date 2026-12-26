@@ -11,16 +11,22 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from string import punctuation
 from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image
 
-from autowsgr.constants import normalize_ship_name
+from autowsgr.constants import SHIPNAME_GROUPS, normalize_ship_name
+from autowsgr.constants.ship_metadata import is_drop_name, is_ship_name, resolve_drop_name
 from autowsgr.image_resources import CombatTemplates
 from autowsgr.infra.logger import get_logger
+from autowsgr.types import ShipType
 from autowsgr.vision import ROI, ApiDll, ImageChecker, PixelChecker, get_api_dll
+from autowsgr.vision.ocr import _neighboring_name_boxes
+from autowsgr.vision.ocr_rules import apply_ship_name_rules
 from autowsgr.vision.pixel import MatchStrategy, PixelRule, PixelSignature
 
 
@@ -256,31 +262,15 @@ _SHIP_NAME_CROP = (0.754, 0.268, 0.983, 0.009, 25)
 _SHIP_TYPE_CROP = (0.79, 0.29, 0.95, 0.1, 25)
 """舰种 OCR 裁切参数 (bl_x, bl_y, tr_x, tr_y, angle)。"""
 
-# 画面中显示的舰种全称 -> 标准中文短名
-_SHIP_TYPE_DISPLAY_MAP: dict[str, str] = {
-    '航空母舰': '航母',
-    '轻型航母': '轻母',
-    '装甲航母': '装母',
-    '战列舰': '战列',
-    '航空战列舰': '航战',
-    '战列巡洋舰': '战巡',
-    '重巡洋舰': '重巡',
-    '航空巡洋舰': '航巡',
-    '雷击巡洋舰': '雷巡',
-    '轻巡洋舰': '轻巡',
-    '重炮舰': '重炮',
-    '驱逐舰': '驱逐',
-    '导弹潜艇': '导潜',
-    '潜艇': '潜艇',
-    '炮击潜艇': '炮潜',
-    '补给舰': '补给',
-    '导弹驱逐舰': '导驱',
-    '防空驱逐舰': '防驱',
-    '导弹巡洋舰': '导巡',
-    '防空巡洋舰': '防巡',
-    '大型巡洋舰': '大巡',
-    '导弹战列舰': '导战',
-}
+_DROP_TYPE_CODES = {t.full_name: t.code for t in ShipType if t is not ShipType.OTHER}
+# 「柿」必须走单框严格匹配，不能在多框或带标点时经别名、纠错绕过校验。
+_NO_FUZZY_DROP_NAMES = {'柿', '柿子', *SHIPNAME_GROUPS.get('Other', ())}
+_DROP_EDGE = punctuation + '。，、；：！？'
+_DROP_ITEM = re.compile(
+    r'(?:(?:驱逐舰?|巡洋舰?|战列舰?|航母|潜艇)?(?:改造)?核心|旧照片)(?:[xX]?\d+)?'
+)
+# 斜排星标在 540p 至 1440p 的归一化中心。逐个核对，避免放行星标之间的物品。
+_DROP_STARS = ((0.792, 0.320), (0.824, 0.295), (0.857, 0.270), (0.888, 0.246))
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +293,70 @@ def has_item_menu(screen: np.ndarray) -> bool:
     )
 
 
+def _exact_drop_name(raw: str, ship_type: str) -> str | None:
+    """只用原文核对图鉴。用户别名和子串纠错只能否决冲突，不能补出证据。"""
+    name = resolve_drop_name(raw, _DROP_TYPE_CODES.get(ship_type, ''))
+    if not name:
+        return None
+    if normalize_ship_name(raw) not in (raw, name):
+        return None
+    if normalize_ship_name(apply_ship_name_rules(raw)) not in (raw, name):
+        return None
+    return name
+
+
+def _has_drop_item(names: list[OCRResult], parts: list[str]) -> bool:
+    """按单框、原顺序和同行从左到右的顺序检查物品，不改变舰名匹配输入。"""
+    if any(_DROP_ITEM.fullmatch(part) for part in (*parts, ''.join(parts))):
+        return True
+
+    # FastOCR 先按顶边排序，右框高一个像素就可能先返回。跳过其他行和重复框。
+    ordered = sorted(
+        (i for i, part in enumerate(parts) if part and names[i].bbox is not None),
+        key=lambda i: names[i].bbox or (),
+    )
+    for start, index in enumerate(ordered):
+        left = names[index]
+        text = parts[index]
+        for i in ordered[start + 1 :]:
+            if not _neighboring_name_boxes(left, names[i], (), single_name=False):
+                continue
+            text += parts[i]
+            if _DROP_ITEM.fullmatch(text):
+                return True
+            left = names[i]
+    return False
+
+
+def _ordinary_drop_name(ocr: OCREngine, names: list[OCRResult]) -> str | None:
+    """保留普通页的模糊匹配与别名，但不把「核心」误纠成「热心」。"""
+    parts = [re.sub(r'[\W_]', '', box.text) for box in names]
+    if _has_drop_item(names, parts):
+        return None
+
+    # 纯标点噪声框不能使完整舰名退回旧候选池。严格路径仍按原框数判断。
+    names = [box for box, part in zip(names, parts, strict=True) if part]
+    for box in names:
+        raw = box.text.strip()
+        text = raw.strip(_DROP_EDGE)
+        base = re.sub(r'(?:·改|[（(][^（）()]*[）)])[\W_]*$', '', raw).strip(_DROP_EDGE)
+        if base in _NO_FUZZY_DROP_NAMES or _DROP_ITEM.fullmatch(base):
+            return None
+        # 即使有额外噪声框，子串纠错也不能把已登记的原名或别名改指另一艘船。
+        known = normalize_ship_name(base)
+        if known and is_ship_name(known):
+            original = normalize_ship_name(raw)
+            if original and is_ship_name(original) and original != known:
+                return None
+            if normalize_ship_name(apply_ship_name_rules(text)) != known:
+                return None
+            # 单框标准名不经可变的 OCR 池，防止旧候选把 U-10 匹配成 U-103。
+            if len(names) == 1 and is_ship_name(text):
+                return known if is_drop_name(known) else None
+    name = ocr.match_ship_name(names)
+    return name if name and is_drop_name(name) else None
+
+
 def recognize_ship_drop(
     screen: np.ndarray,
     ocr: OCREngine,
@@ -312,7 +366,7 @@ def recognize_ship_drop(
     """识别舰船掉落页面的舰名和舰种。
 
     对截图中斜置的舰名和舰种文字区域进行旋转裁切后 OCR 识别。
-    舰名通过模糊匹配校正，舰种直接读取。
+    星标也命中物品模板时，要求舰种全称和单框舰名原文均可确认。
 
     Parameters
     ----------
@@ -321,13 +375,24 @@ def recognize_ship_drop(
     ocr:
         OCR 引擎实例。
     require_exact:
-        物品模板也命中时，要求舰种全称和单框舰名原文均可确认。
+        即使没有星标也要求精确识别。
 
     Returns
     -------
     ShipDropResult
         包含舰名和舰种的识别结果。
     """
+    # 普通战斗和决战都在 OCR 同一帧确认左下菜单。物品菜单优先于更高分的星标。
+    if has_item_menu(screen) or not ImageChecker.template_exists(
+        screen, CombatTemplates.GET_SHIP, roi=_DROP_MENU, confidence=0.8
+    ):
+        return ShipDropResult(None, None)
+    stars = ImageChecker.find_all_occurrences(screen, CombatTemplates.GET_ITEM, confidence=0.8)
+    for match in stars:
+        x, y = match.center
+        if not any(abs(x - sx) <= 0.005 and abs(y - sy) <= 0.008 for sx, sy in _DROP_STARS):
+            return ShipDropResult(None, None)
+
     # 裁切舰名区域
     name_img = PixelChecker.crop_rotated(screen, *_SHIP_NAME_CROP)
     names = ocr.recognize(name_img)
@@ -335,34 +400,14 @@ def recognize_ship_drop(
 
     # 裁切舰种区域
     type_img = PixelChecker.crop_rotated(screen, *_SHIP_TYPE_CROP)
-    strict = require_exact or raw == '柿'
-    if strict:
+    if require_exact or stars or raw == '柿':
         types = ocr.recognize(type_img)
         ship_type = types[0].text.strip() if len(types) == 1 else ''
+        ship_name = _exact_drop_name(raw, ship_type)
     else:
         ship_type = ocr.recognize_single(type_img).text.strip()
+        ship_name = _ordinary_drop_name(ocr, names)
     _log.debug('[识别] 掉落舰种: {}', ship_type or '未识别')
-
-    ship_name = ocr.match_ship_name(names)
-    if strict:
-        # 只放行实帧确认过的驱逐舰组合。图鉴 73 的显示名「柿」允许同目标
-        # 别名和纠错，其他目标有冲突。决战直接调用本函数，也要排除物品菜单。
-        if (
-            ship_type != '驱逐舰'
-            or has_item_menu(screen)
-            or not ImageChecker.template_exists(
-                screen, CombatTemplates.GET_SHIP, roi=_DROP_MENU, confidence=0.8
-            )
-        ):
-            ship_name = None
-        elif (
-            raw == '柿'
-            and normalize_ship_name(raw) in ('柿', '敷波')
-            and ship_name in (None, '敷波')
-        ):
-            ship_name = '敷波'
-        elif raw not in ('敷波', '岚') or raw != ship_name:
-            ship_name = None
     _log.debug('[识别] 掉落舰名: {}', ship_name or '未识别')
     return ShipDropResult(ship_name=ship_name, ship_type=ship_type or None)
 

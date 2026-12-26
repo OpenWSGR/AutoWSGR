@@ -25,6 +25,7 @@ from autowsgr.ui import MapPage
 from autowsgr.ui.map.panels import LootShipCount
 from autowsgr.vision import ROI, ImageChecker
 from autowsgr.vision.ocr import FastOCREngine, OCRResult
+from autowsgr.vision.ocr_rules import set_user_ship_name_corrections
 
 
 @pytest.fixture
@@ -361,7 +362,22 @@ def test_loot_is_read_from_panel_not_guessed_from_drop(panel: MagicMock) -> None
     [
         (True, None, '空想', '', '空想'),
         (True, None, '空想', '驱逐舰', '空想'),
-        (True, (753, 165), '空想', '驱逐舰', ''),
+        (True, (753, 165), '空想', '驱逐舰', '空想'),
+        (True, (753, 165), '赤城', '航空母舰', '赤城'),
+        (True, (753, 165), 'S-189', '潜水艇', 'S-189'),
+        (True, (753, 165), 'U-10', '潜水艇', 'U-10'),
+        (True, None, 'S-189', '潜水艇', 'S-189'),
+        (True, None, 'U-10', '潜水艇', 'U-10'),
+        (True, None, '核心', '驱逐舰', ''),
+        (True, None, '驱逐核心', '驱逐舰', ''),
+        (True, None, '改造核心', '', ''),
+        (True, None, '旧照片', '', ''),
+        (True, None, '片|旧照', '', ''),
+        (True, (753, 165), '旧照片', '重巡洋舰', ''),
+        (True, (753, 165), '驱逐核心', '驱逐舰', ''),
+        (True, None, '热心', '驱逐舰', '热心'),
+        (True, (753, 165), '热心', '驱逐舰', '热心'),
+        (True, None, '长跑训练', '驱逐舰', ''),
         (True, None, '柿', '驱逐舰', '敷波'),
         (True, (753, 165), '柿', '驱逐舰', '敷波'),
         (True, (753, 165), '岚', '驱逐舰', '岚'),
@@ -383,6 +399,8 @@ def test_loot_is_read_from_panel_not_guessed_from_drop(panel: MagicMock) -> None
 )
 def test_drop_template_and_raw_ocr_drive_limit_together(
     panel: MagicMock,
+    request: pytest.FixtureRequest,
+    *,
     slow: bool,
     menu: bool,
     item_pos: tuple[int, int] | None,
@@ -414,10 +432,23 @@ def test_drop_template_and_raw_ocr_drive_limit_together(
     # 对照：不看来源，物品文字「核心」也能被真实模糊匹配纠正为舰名「热心」。
     raw = [OCRResult(name, 1.0) for name in text.split('|')]
     types = [OCRResult(kind, 1.0) for kind in ship_type.split('|')]
+    if text == '片|旧照':
+        # FastOCR 先按顶边排序，右侧的「片」高一个像素时会先返回。
+        raw = [OCRResult('片', 0.92, (53, 1, 73, 22)), OCRResult('旧照', 0.98, (12, 2, 52, 23))]
+    if text in ('旧照片', '片|旧照'):
+        request.addfinalizer(lambda: set_user_ship_name_corrections({}))
+        assert set_user_ship_name_corrections({'旧照': '旧金山'}) == 1
+    generic = {
+        '核心': '热心',
+        '驱逐核心': '热心',
+        '改造核心': '热心',
+        '旧照片': '旧金山',
+        '片|旧照': '旧金山',
+        '柿': None,
+        '柚': None,
+    }
     with patch.object(ocr, 'recognize', return_value=raw):
-        assert ocr.recognize_ship_name(screen) == {'核心': '热心', '柿': None, '柚': None}.get(
-            text, raw[0].text
-        )
+        assert ocr.recognize_ship_name(screen) == generic.get(text, raw[0].text)
     with (
         patch.object(ocr, 'recognize', side_effect=[raw, types]),
         patch.object(engine, '_update_state', side_effect=phases),
@@ -440,6 +471,8 @@ def test_drop_template_and_raw_ocr_drive_limit_together(
     assert ctx.dropped_loot_count == 0
     panel.combat.side_effect = None
     assert scheduler._run_ready() is (not expected)
+    assert panel.start_battle.call_count == (1 if expected else 2)
+    assert panel.get_loot_and_ship_count.call_count == (1 if expected else 2)
 
 
 def test_item_menu_wins_even_when_star_scores_higher() -> None:

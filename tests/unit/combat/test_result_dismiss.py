@@ -82,6 +82,19 @@ def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestClickResultUntilClosed:
+    def test_drop_retries_without_another_event(self, monkeypatch: pytest.MonkeyPatch):
+        host, device, _ = _make_host(
+            [CombatPhase.GET_SHIP, CombatPhase.GET_SHIP, CombatPhase.PROCEED]
+        )
+        host._ocr = MagicMock()
+        read = MagicMock(return_value='空想')
+        monkeypatch.setattr(handlers_mod, 'get_ship_drop', read)
+        assert host._handle_get_ship() is ConditionFlag.FIGHT_CONTINUE
+        assert device.click.call_count == 3
+        read.assert_called_once()
+        host.history_mock.add.assert_called_once()
+        assert host.history_mock.add.call_args.args[0].result == '空想'
+
     def test_reaches_successor(self):
         """点击一次即识别到后继 (PROCEED) → 成功, 只点一次。"""
         host, device, recognizer = _make_host([CombatPhase.PROCEED])
