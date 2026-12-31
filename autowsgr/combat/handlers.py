@@ -118,7 +118,6 @@ class PhaseHandlersMixin:
     _tracking: TrackingSession | None
 
     if TYPE_CHECKING:
-        _tracking: TrackingSession | None
 
         def _tracking_phase(
             self,
@@ -227,51 +226,13 @@ class PhaseHandlersMixin:
         }.get(evidence.formation, evidence.formation_text)
         return evidence.counts, formation, evidence
 
-    def _click_detour_with_timestamp(self, retry_on_missing: bool = False) -> tuple[bool, float]:
-        """记录真正点击前的时刻，不把模板查找及点击后等待计入航时。
-
-        ``retry_on_missing`` 为真时（地图资料认为可迂回），首次未命中按钮后
-        按 0.5 秒间隔重新识别迂回按钮，最多重试 3 次；仍失败则由调用方
-        记录异常并 SL。重试中的点击必须经过传入的设备代理，保证成功那刻
-        的时间戳仍由 time_click 记录。
-        """
+    def _click_detour_with_timestamp(self) -> tuple[bool, float]:
+        """记录真正点击前的时刻，不把模板查找及点击后等待计入航时。"""
         if self._tracking is None or self._tracking.tracker is None:
-            return self._attempt_detour_click(retry_on_missing, self._device), time.monotonic()
+            return click_image(self._device, TemplateKey.BYPASS, 2.5), time.monotonic()
         return self._tracking.time_click(
-            self._device,
-            lambda device: self._attempt_detour_click(retry_on_missing, device),
+            self._device, lambda device: click_image(device, TemplateKey.BYPASS, 2.5)
         )
-
-    def _attempt_detour_click(self, retry_on_missing: bool, device: AndroidController) -> bool:
-        """识别并点击迂回按钮；地图判定可迂回时对漏检做有限次重试。"""
-        clicked = click_image(device, TemplateKey.BYPASS, 2.5)
-        if clicked or not retry_on_missing:
-            return clicked
-        for _ in range(3):
-            time.sleep(0.5)
-            detail = ImageChecker.find_any(
-                device.screenshot(), TemplateKey.BYPASS.templates, confidence=0.8
-            )
-            if detail is not None:
-                device.click(*detail.center)
-                return True
-        return False
-
-    def _save_detour_failure_screen(self) -> None:
-        """迂回按钮持续漏检时保存现场截图，供按日志还原问题。"""
-        from autowsgr.infra.logger import save_image
-
-        log_dir = self._ctx.config.log.dir
-        if not log_dir:
-            return
-        try:
-            save_image(
-                self._device.screenshot(),
-                f'detour-button-missing-{self._node}',
-                log_dir / 'images',
-            )
-        except Exception as exc:
-            _log.warning('[Combat] 保存迂回异常现场失败: {}', exc)
 
     def _detour_capability(self, evidence: EnemyObservation | None) -> tuple[bool, str]:
         """能否迂回：节点地图属性优先，资料缺失时才回退按钮识别。
@@ -310,7 +271,7 @@ class PhaseHandlersMixin:
                 self._node,
             )
 
-    def _handle_spot_enemy(self) -> ConditionFlag:  # noqa: PLR0912, PLR0915
+    def _handle_spot_enemy(self) -> ConditionFlag:  # noqa: PLR0912
         """处理索敌成功 — 核心决策节点。
 
         决策顺序:
@@ -394,7 +355,7 @@ class PhaseHandlersMixin:
 
         # 执行迂回
         if want_detour:
-            clicked, action_at = self._click_detour_with_timestamp(detour_source == 'node')
+            clicked, action_at = self._click_detour_with_timestamp()
             page_left = None
             try:
                 if clicked:
@@ -417,8 +378,6 @@ class PhaseHandlersMixin:
                         self._node,
                         detour_source,
                     )
-                    if detour_source == 'node':
-                        self._save_detour_failure_screen()
                     return ConditionFlag.SL
             finally:
                 self._tracking_action(
