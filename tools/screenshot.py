@@ -73,7 +73,12 @@ def main() -> int:
             frame = ctrl.screenshot()
             name = f'screenshot_{time.strftime("%Y%m%d-%H%M%S")}_{index:02d}.png'
             path = outdir / name
-            cv2.imwrite(str(path), cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+            bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+            # 使用 imencode + write_bytes 避免 OpenCV C 层 ANSI 路径导致中文目录写入失败
+            encoded, buf = cv2.imencode('.png', bgr)
+            if not encoded:
+                raise RuntimeError(f'无法编码截图: {path}')
+            path.write_bytes(buf.tobytes())
             h, w = frame.shape[:2]
             print(f'[{index + 1}/{args.count}] {path}  {w}x{h}')
     finally:
