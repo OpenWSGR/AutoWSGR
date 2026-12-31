@@ -28,7 +28,7 @@ from autowsgr.ui.utils import NavigationError
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from autowsgr.context import GameContext
@@ -109,6 +109,7 @@ class NormalFightRunner:
         # 才跳过难度/节点检查直接出击; 中途打断/失败一律恢复完整检查 (仅 event 分支使用)
         self._skip_check = False
 
+        self.drop_limit_reached: Callable[[int | None, int | None], bool] | None = None
         self._results: list[CombatResult] = []
         self._loot_count: int | None = None
         self._ship_acquired_count: int | None = None
@@ -137,18 +138,15 @@ class NormalFightRunner:
         )
         try:
             # 1. 进入战斗地图
-            self._enter_fight()
+            skipped = self._enter_fight()
+            if skipped is not None:
+                return skipped
 
             # 2. 出征准备
             ship_stats = self._prepare_for_battle()
 
             # 同步战前信息到上下文
-            self._ctx.sync_before_combat(
-                self._fleet_id,
-                self._fleet_ships,
-                loot_count=self._loot_count,
-                ship_acquired_count=self._ship_acquired_count,
-            )
+            self._ctx.sync_before_combat(self._fleet_id, self._fleet_ships)
 
             # 3. 执行战斗
             result = self._do_combat(ship_stats)
@@ -279,26 +277,19 @@ class NormalFightRunner:
 
             # 获取最后一个节点的战果
             fight_results = r.fight_results
-            if not fight_results:
+            last_result = fight_results[-1] if fight_results else None
+            if last_result is None:
                 _log.warning('[OPS] 条件战斗，未获取到有效战果')
-                continue
-
-            last_result = fight_results[-1]
-            fight_result_index = result_list.index(last_result.grade)
-            # 检查是否满足条件
-            finish = (
-                last_result.node == last_point.upper() and fight_result_index >= target_result_index
-            )
-
-            if not finish:
+            elif (
+                result_list.index(last_result.grade) < target_result_index
+                or last_result.node != last_point.upper()
+            ):
                 _log.info(
                     '[OPS] 不满足预设条件 (节点={}, 战果={}), 此次战斗不计入次数，剩余次数: {}',
                     last_result.node,
                     last_result.grade,
                     times,
                 )
-                if time.time() - start_time > insist_time:
-                    return False
             else:
                 start_time = time.time()
                 times -= 1
@@ -306,33 +297,50 @@ class NormalFightRunner:
                     '[OPS] 完成了一次满足预设条件的战斗，剩余次数: {}',
                     times,
                 )
+                continue
+
+            if time.time() - start_time > insist_time:
+                return False
 
         return self._results
 
     # ── 进入地图 ──
 
-    def _enter_fight(self) -> None:
-        """导航到目标地图并进入 (按 chapter 自动选择常规/活动入口)。"""
-        if self._is_event:
+    def _enter_fight(self) -> CombatResult | None:
+        """在进入准备页之前核对日常上限。活动图只有启用上限才绕行出征面板。"""
+        if self._is_event and self.drop_limit_reached is None:
             self._enter_event()
-        else:
-            self._enter_normal()
+            return None
 
-    def _enter_normal(self) -> None:
-        """导航到常规出征面板并进入地图。"""
+        self._skip_check = False
         goto_page(self._ctx, PageName.MAP)
         map_page = MapPage(self._ctx)
 
         # 在出征面板读取今日已获取数量
         map_page.ensure_panel(MapPanel.SORTIE)
         time.sleep(0.25)
-        try:
-            counts = map_page.get_loot_and_ship_count()
-            self._loot_count = counts.loot
-            self._ship_acquired_count = counts.ship
-        except RuntimeError:
-            _log.warning('[OPS] 无法读取今日获取数量 (OCR 不可用)')
+        counts = map_page.get_loot_and_ship_count()
+        self._loot_count = counts.loot
+        self._ship_acquired_count = counts.ship
 
+        self._ctx.sync_before_combat(
+            self._fleet_id,
+            loot_count=self._loot_count,
+            ship_acquired_count=self._ship_acquired_count,
+        )
+        if self.drop_limit_reached is not None and self.drop_limit_reached(
+            self._ship_acquired_count, self._loot_count
+        ):
+            _log.info('[OPS] 今日掉落已达上限，跳过出击')
+            return CombatResult(flag=ConditionFlag.SKIP_FIGHT)
+
+        if self._is_event:
+            self._enter_event()
+        else:
+            self._enter_normal(map_page)
+        return None
+
+    def _enter_normal(self, map_page: MapPage) -> None:
         try:
             map_page.enter_sortie(self._plan.chapter, self._plan.map_id)
         except NavigationError as e:

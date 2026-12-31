@@ -2,7 +2,7 @@
 
 把 :func:`TaskScheduler.run_daily` 的常驻挂机循环收窄为"单个 YAML 计划打满
 达标次数即退出": 战果要求 (``node_args`` 各节点的 ``grade``) 不达标的场次
-不计入次数并自动重打, 全部达标后由看门狗置停止信号收尾。
+不计入次数并自动重打, 全部达标后结束调度。
 
 典型用法 (周常/活动日常等一次性脚本)::
 
@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import threading
 from typing import TYPE_CHECKING
 
 from autowsgr.combat.fleet import resolve_fleet_selection
@@ -32,9 +31,6 @@ if TYPE_CHECKING:
     from autowsgr.context import GameContext
 
 _log = get_logger('scheduler')
-
-# 看门狗轮询间隔 (秒): all_done 检查频率, 无需太密
-_POLL_INTERVAL = 5.0
 
 
 def run_yaml_plan(
@@ -62,7 +58,7 @@ def run_yaml_plan(
     yaml_path:
         计划文件路径或策略名 (同 :func:`get_normal_fight_plan`)。
     times:
-        目标达标次数。
+        目标达标次数。非正数视为已耗尽，返回空列表。
     fleet_id:
         出击舰队编号; ``None`` 则用 plan 内配置。
     plan_root:
@@ -72,7 +68,15 @@ def run_yaml_plan(
     -------
     list[CombatResult]
         全部尝试场次的结果列表 (含未达标场)。
+
+    Raises
+    ------
+    RuntimeError
+        启动校准失败导致计划出击被禁用，无法继续调度。
     """
+    if ctx.stop_event.is_set():
+        return []
+
     plan = get_normal_fight_plan(yaml_path, plan_root=plan_root)
     resolved_fleet_id = fleet_id or plan.fleet_id or 1
 
@@ -92,29 +96,23 @@ def run_yaml_plan(
     scheduler = TaskScheduler(ctx, expedition_interval=0)
     scheduler.register_trigger(trigger)
 
-    # 打满即退: run_daily 是常驻挂机循环, 由看门狗在本计划达标后置停止信号收尾。
-    # 与触发器 should_fire 共用同一耗尽判断 (_is_exhausted): 打满达标次数, 或
-    # 船坞满且未解装 (stop_dock_full 默认开启) 本计划无法继续 → 置停止信号退出。
-    # completed / dock_full_stopped 均由触发器 on_done 原地更新 (同一对象引用)。
-    # 船坞满原因已在调度器/触发器日志提示, 此处只记统一收尾日志。
-    def _watchdog() -> None:
-        while not ctx.stop_event.is_set():
-            if trigger._is_exhausted(ctx):
-                _log.info(
-                    '[PlanRunner] {} 调度结束 (达标 {} / {} 次)',
-                    yaml_path,
-                    fight_plan.completed,
-                    times,
-                )
-                ctx.stop_event.set()
-                return
-            ctx.stop_event.wait(_POLL_INTERVAL)
+    def _finished() -> bool:
+        if not trigger._is_exhausted(ctx):
+            # 只有仍需出击时，触发器被会话级禁用才会阻止计划完成。
+            reason = trigger.disabled_reason
+            if reason is not None:
+                raise RuntimeError(f'计划出击已禁用，{reason or "无法继续执行"}')
+            return False
+        _log.info(
+            '[PlanRunner] {} 调度结束 (达标 {} / {} 次)',
+            yaml_path,
+            fight_plan.completed,
+            times,
+        )
+        return True
 
-    watchdog = threading.Thread(target=_watchdog, daemon=True, name='plan-runner-watchdog')
-    watchdog.start()
     try:
-        scheduler.run_daily()
+        scheduler.run_daily(until=_finished)
     finally:
-        ctx.stop_event.set()  # 兜底唤醒看门狗, 避免 join 卡死
-        watchdog.join()
+        ctx.stop_event.set()
     return scheduler.tasks[0].results if scheduler.tasks else []

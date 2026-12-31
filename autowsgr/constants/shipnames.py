@@ -1,8 +1,7 @@
-import os
 import re
 from collections.abc import Mapping
 
-from autowsgr.infra import load_yaml
+from .ship_metadata import BASE_SHIPNAME_GROUPS, index_names, representative_group
 
 
 SHIP_NAME_SUFFIXES: tuple[str, ...] = ('·改',)
@@ -34,21 +33,13 @@ def process_dict(d: dict) -> list[str]:
     return result
 
 
-_SHIPNAME_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(__file__)),
-    'data',
-    'shipnames.yaml',
-)
-_BASE_SHIPNAME_GROUPS: dict[str, list[str]] = {
-    group_id: list(names) for group_id, names in load_yaml(_SHIPNAME_PATH).items()
-}
 SHIPNAME_GROUPS: dict[str, list[str]] = {
-    group_id: list(names) for group_id, names in _BASE_SHIPNAME_GROUPS.items()
+    group_id: list(names) for group_id, names in BASE_SHIPNAME_GROUPS.items()
 }
 _EXTRA_SHIPNAMES: list[str] = []
-_SHIPNAME_TO_GROUP: dict[str, str] = {
-    name: group_id for group_id, names in SHIPNAME_GROUPS.items() for name in names
-}
+_SHIPNAME_TO_GROUPS = index_names(SHIPNAME_GROUPS)
+# 用户可以把别名指向同名短名，不能因此把它写入任一具体编号。
+_AMBIGUOUS_ALIASES: dict[str, str] = {}
 SHIPNAMES: list[str] = process_dict(SHIPNAME_GROUPS)
 
 # 决战中出现的非舰船名卡片（副官技能等）
@@ -74,16 +65,28 @@ def update_shipnames(extra: list[str]) -> None:
     _rebuild_shipnames()
 
 
+def get_ship_name_group_ids(name: str) -> tuple[str, ...]:
+    """返回该写法登记的全部编号，含用户别名所在组。"""
+    return _SHIPNAME_TO_GROUPS.get(_AMBIGUOUS_ALIASES.get(name, name), ())
+
+
 def get_ship_name_group_id(name: str) -> str | None:
-    """返回舰名所属的 ``No.xxx`` 舰船组。"""
-    group_id = _SHIPNAME_TO_GROUP.get(name)
-    return group_id if group_id is not None and group_id.startswith('No.') else None
+    """返回唯一代表组，同名异舰或未登记时返回 None。"""
+    return representative_group(get_ship_name_group_ids(name))
 
 
 def get_ship_name_variants(name: str) -> list[str]:
-    """返回同一艘船的全部名称，未登记名称只返回自身。"""
+    """返回同组名称；同名异舰只展开用户明确配置的文本别名。"""
     group_id = get_ship_name_group_id(name)
-    return list(SHIPNAME_GROUPS[group_id]) if group_id is not None else [name]
+    if group_id is not None:
+        return list(SHIPNAME_GROUPS[group_id])
+    target = _AMBIGUOUS_ALIASES.get(name, name)
+    # 图鉴不可用时，仍可使用所有候选都登记的同首名写法，不推断具体编号。
+    groups = [SHIPNAME_GROUPS[key] for key in get_ship_name_group_ids(target)]
+    variants = [target]
+    if groups and len({group[0] for group in groups}) == 1:
+        variants = [n for n in groups[0] if all(n in group for group in groups)]
+    return [*variants, *(a for a, n in _AMBIGUOUS_ALIASES.items() if n in variants)]
 
 
 def canonical_ship_name(name: str) -> str:
@@ -110,7 +113,7 @@ def normalize_ship_name(value: object) -> str | None:
 
 
 def ship_name_identity(value: object) -> str | None:
-    """返回用于同船唯一性判断的稳定身份。"""
+    """选舰与维修的去重键。歧义名保留文本，不猜编号，也不把不同未知名判等。"""
     normalized = normalize_ship_name(value)
     if normalized is None:
         return None
@@ -129,24 +132,27 @@ def expand_ship_name_candidates(candidates: list[str]) -> list[str]:
 
 def set_ship_name_aliases(aliases: Mapping[str, str]) -> None:
     """重置用户自定义名，并追加到目标标准舰名所在的舰船组。"""
+    _AMBIGUOUS_ALIASES.clear()
     SHIPNAME_GROUPS.clear()
     SHIPNAME_GROUPS.update(
-        {group_id: list(names) for group_id, names in _BASE_SHIPNAME_GROUPS.items()},
+        {group_id: list(names) for group_id, names in BASE_SHIPNAME_GROUPS.items()},
     )
     _rebuild_shipnames()
 
     for alias, standard_name in aliases.items():
         group_id = get_ship_name_group_id(standard_name)
-        if group_id is not None and alias not in SHIPNAME_GROUPS[group_id]:
+        if alias in SHIPNAMES:
+            continue
+        if group_id is not None:
             SHIPNAME_GROUPS[group_id].append(alias)
+        elif standard_name in _SHIPNAME_TO_GROUPS:
+            _AMBIGUOUS_ALIASES[alias] = standard_name
     _rebuild_shipnames()
 
 
 def _rebuild_shipnames() -> None:
     """原地刷新扁平舰名列表和舰名到分组的索引。"""
-    _SHIPNAME_TO_GROUP.clear()
-    _SHIPNAME_TO_GROUP.update(
-        {name: group_id for group_id, names in SHIPNAME_GROUPS.items() for name in names},
-    )
+    _SHIPNAME_TO_GROUPS.clear()
+    _SHIPNAME_TO_GROUPS.update(index_names(SHIPNAME_GROUPS))
     grouped_names = process_dict(SHIPNAME_GROUPS)
-    SHIPNAMES[:] = list(dict.fromkeys([*_EXTRA_SHIPNAMES, *grouped_names]))
+    SHIPNAMES[:] = list(dict.fromkeys([*_EXTRA_SHIPNAMES, *grouped_names, *_AMBIGUOUS_ALIASES]))

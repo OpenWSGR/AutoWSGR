@@ -698,6 +698,17 @@ class TestPoolAwareMatch:
         candidates = ['卡约·杜伊里奥', '卡约·杜伊长名']
         assert _fuzzy_match('卡约·杜伊', candidates) is None
 
+    def test_number_followed_by_text_keeps_ordinary_prefix_matching(self):
+        set_ship_name_match_confidence(0.65)
+        assert _fuzzy_match('10581', ['10581工程']) == '10581工程'
+
+    def test_numeric_prefix_requires_unique_nearest_name(self):
+        set_ship_name_match_confidence(0.65)
+        assert _fuzzy_match('X-72', ['X-7209', 'X-71']) is None
+        assert _fuzzy_match('X-72', ['X-721', 'X-71']) is None
+        assert _fuzzy_match('X-72', ['X-721', 'X-99']) == 'X-721'
+        assert _fuzzy_match('X-72', ['X-721', 'X-72']) == 'X-72'
+
     def test_unique_long_name_fragment_matches(self):
         set_ship_name_match_confidence(0.65)
         assert _fuzzy_match('维瓦尔迪', self.CANDIDATES) == '乌戈里尼·维瓦尔迪'

@@ -39,6 +39,21 @@ def test_ship_count_uses_its_own_denominator(panel_ctx: MagicMock) -> None:
         recognize_ship_count(panel_ctx.ctrl.screenshot(), panel_ctx.ocr)
 
 
+@pytest.mark.parametrize(
+    ('loot', 'ship', 'expected'),
+    [
+        ('/50', '0/500', (None, 0)),
+        ('0/50', '/500', (0, None)),
+    ],
+)
+def test_bad_numerator_does_not_discard_other_counter(
+    panel_ctx: MagicMock, loot: str, ship: str, expected: tuple[int | None, int | None]
+) -> None:
+    panel_ctx.ocr.recognize_single.side_effect = [OCRResult(loot, 1.0), OCRResult(ship, 1.0)]
+    counts = MapPage(panel_ctx).get_loot_and_ship_count()
+    assert (counts.loot, counts.ship) == expected
+
+
 class TestNavigateToChapter:
     def test_missing_selection_does_not_click(self, panel_ctx: MagicMock) -> None:
         page = MapPage(panel_ctx)

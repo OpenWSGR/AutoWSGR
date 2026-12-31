@@ -12,16 +12,14 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
+
+import numpy as np
 
 from autowsgr.infra.logger import get_logger
 from autowsgr.types import PageName
 from autowsgr.ui.map.base import BaseMapPage
 from autowsgr.ui.map.data import (
-    EXERCISE_ARROW_DOWN_PROBE,
-    EXERCISE_ARROW_GRAY,
-    EXERCISE_ARROW_TOLERANCE,
-    EXERCISE_ARROW_UP_PROBE,
     EXERCISE_CHALLENGE_BUTTONS,
     EXERCISE_CHALLENGE_PROBES,
     EXERCISE_CLICK_RIVAL_INFO,
@@ -30,6 +28,8 @@ from autowsgr.ui.map.data import (
     EXERCISE_INFO_CHALLENGE,
     EXERCISE_INFO_HEADER,
     EXERCISE_INFO_RESULT,
+    EXERCISE_SCROLL_LAYOUTS,
+    EXERCISE_SCROLL_X,
     EXERCISE_SWIPE_DELAY,
     EXERCISE_SWIPE_TO_BOTTOM,
     EXERCISE_SWIPE_TO_TOP,
@@ -41,18 +41,94 @@ from autowsgr.ui.utils import (
     DEFAULT_NAV_CONFIG,
     NavigationError,
     click_and_wait_for_page,
-    wait_for_page,
 )
-from autowsgr.ui.utils.navigation import check_stop
+from autowsgr.ui.utils.navigation import check_stop, has_blocking_dialog
 from autowsgr.vision import PixelChecker
 
 
 if TYPE_CHECKING:
-    import numpy as np
+    from autowsgr.emulator.frame import CapturedFrame
 
 
 _log = get_logger('ui')
 _is_exercise_list = make_tab_checker(TabbedPageType.MAP, PANEL_TO_INDEX[MapPanel.EXERCISE])
+
+
+def _scroll_position(screen: np.ndarray) -> Literal['top', 'bottom', 'middle'] | None:
+    """按细白滑块的完整跨度和露出的暗轨定位；单个灰点或白点不构成证据。"""
+    h, w = screen.shape[:2]
+    x = round(w * EXERCISE_SCROLL_X)
+    radius = round(w * 6 / 960)
+    scale = h / 720
+    margin = round(5 * scale)
+    y0 = round(58 * scale)
+    strip = screen[:, x - radius : x + radius + 1]
+    # 逐列找亮线，避免平均整条窄带淹没单像素滑块。多条、过宽或贴边均不可信。
+    brightness = strip.min(axis=2)
+    white = brightness[y0 : round(675 * scale)] >= 200
+    columns = np.flatnonzero(white.sum(axis=0) > h * 0.5)
+    if (
+        not columns.size
+        or columns[0] == 0
+        or columns[-1] == 2 * radius
+        or columns.size > w * 5 / 960
+        or np.any(np.diff(columns) != 1)
+    ):
+        return None
+    rows = np.flatnonzero(white[:, columns].any(axis=1)) + y0
+    start, end = int(rows[0]), int(rows[-1]) + 1
+    length = end - start
+    top, bottom, expected = min(
+        EXERCISE_SCROLL_LAYOUTS, key=lambda layout: abs(layout[2] * scale - length)
+    )
+    top, bottom = round(top * scale), round(bottom * scale)
+    upper_gap = start - top
+    lower_gap = bottom - end
+    if (
+        min(upper_gap, lower_gap) < -margin
+        or abs(length - expected * scale) > margin
+        or length - rows.size > margin
+        # 抗锯齿边缘可较暗，但滑块主体仍应为白色。整体变暗时蓝钮可能已经失色。
+        or np.median(brightness[rows][:, columns].max(axis=1)) < 220
+    ):
+        return None
+    # 圆头和抗锯齿边缘不参与轨道取色。未覆盖段必须有暗轨，不能是空白或遮罩。
+    exposed = np.concatenate(
+        (strip[top + margin : start - margin], strip[end + margin : bottom - margin])
+    )
+    track = exposed[:, columns].mean(axis=2)
+    background = exposed[:, [0, -1]].mean(axis=(1, 2))
+    if not np.any(
+        ((track >= 22) & (track <= 125) & (track > background[:, None] + 6)).mean(axis=0) >= 0.9
+    ):
+        return None
+    _log.debug('[UI] 演习滑块上下留白: {} / {} px', upper_gap, lower_gap)
+    if abs(upper_gap) <= margin and lower_gap > margin:
+        return 'top'
+    if abs(lower_gap) <= margin and upper_gap > margin:
+        return 'bottom'
+    return 'middle'
+
+
+def _rows_aligned(screen: np.ndarray) -> bool:
+    """挑战按钮可能全部消失；改看四张卡片的浅色右边缘和三处深色间隙。"""
+    h, w = screen.shape[:2]
+    edge = screen[:, int(w * 886 / 960) : int(w * 894 / 960)].mean(axis=(1, 2))
+    return all(
+        edge[round((y - 10) * h / 540) : round((y + 10) * h / 540)].mean() >= 180
+        for y in (110, 220, 330, 440)
+    ) and all(
+        # 24 px 行间隙必须覆盖名义中心附近，不能只在宽窗口边缘露出一点。
+        edge[round((y - 2) * h / 720) : round((y + 2) * h / 720)].min() < 130
+        for y in (224, 372, 520)
+    )
+
+
+@dataclass(frozen=True)
+class _ListView:
+    frame: CapturedFrame
+    buttons: tuple[bool, ...]
+    deadline: float
 
 
 class ExerciseSelectionTimeoutError(NavigationError):
@@ -120,51 +196,86 @@ class ExercisePanelMixin(BaseMapPage):
     # 内部辅助 — 列表滚动
     # ═══════════════════════════════════════════════════════════════════════
 
-    def _exercise_is_at_top(self, screen: np.ndarray) -> bool:
-        """检测演习列表是否已在顶部 (上箭头变灰)。"""
-        return PixelChecker.check_pixel(
-            screen,
-            *EXERCISE_ARROW_UP_PROBE,
-            EXERCISE_ARROW_GRAY,
-            EXERCISE_ARROW_TOLERANCE,
-        )
-
-    def _exercise_is_at_bottom(self, screen: np.ndarray) -> bool:
-        """检测演习列表是否已在底部 (下箭头变灰)。"""
-        return PixelChecker.check_pixel(
-            screen,
-            *EXERCISE_ARROW_DOWN_PROBE,
-            EXERCISE_ARROW_GRAY,
-            EXERCISE_ARROW_TOLERANCE,
-        )
-
-    def _exercise_scroll_to(self, screen: np.ndarray, *, bottom: bool) -> np.ndarray:
-        """确认滚动位置后再读按钮，避免混用对手 4、5 的同一可见位置。"""
-
-        def at_target(frame: np.ndarray) -> bool:
-            top = self._exercise_is_at_top(frame)
-            end = self._exercise_is_at_bottom(frame)
-            return top != end and end == bottom
-
+    def _check_list_deadline(self, deadline: float, screen: np.ndarray) -> None:
         check_stop(self._ctx.stop_event)
-        if not _is_exercise_list(screen):
-            raise NavigationError('未确认演习列表，停止选择对手', screen=screen)
-        if at_target(screen):
-            return screen
-        self._ctrl.swipe(*(EXERCISE_SWIPE_TO_BOTTOM if bottom else EXERCISE_SWIPE_TO_TOP))
-        self._ctx.stop_event.wait(EXERCISE_SWIPE_DELAY)
-        return wait_for_page(
-            self._ctrl,
-            checker=lambda frame: at_target(frame) and _is_exercise_list(frame),
-            source='演习列表',
-            target='列表底部' if bottom else '列表顶部',
-            candidates={PageName.MAP},
-            stop_event=self._ctx.stop_event,
+        if time.monotonic() >= deadline:
+            raise NavigationError('等待超时: 演习列表顶部或列表底部未确认', screen=screen)
+
+    def _exercise_scroll_to(self, *, bottom: bool, top: _ListView | None = None) -> _ListView:
+        """最多滑动一次，连续两帧确认端点、行对齐和按钮；整轮扫描不可跨流。"""
+        stop = self._ctx.stop_event
+        target = 'bottom' if bottom else 'top'
+        started = time.monotonic()
+        deadline = started + DEFAULT_NAV_CONFIG.timeout
+        # 连续扫描时可用刚确认的顶帧发起滑动，但缓存不能再充当第二份证据。
+        not_before = (
+            started
+            if top is None
+            else max(top.frame.captured_at, started - DEFAULT_NAV_CONFIG.interval)
         )
+        previous = None
+        confirmed = None
+        swiped = False
+        while True:
+            check_stop(stop)
+            frame = self._ctrl.capture_frame()
+            screen = frame.image
+            self._check_list_deadline(deadline, screen)
+            if (previous is not None and frame.stream_id != previous.stream_id) or (
+                top is not None and frame.stream_id != top.frame.stream_id
+            ):
+                raise NavigationError('演习列表视频流已切换', screen=screen)
+            if frame.captured_at < not_before or not frame.is_newer_than(
+                previous, allow_static=True
+            ):
+                stop.wait(DEFAULT_NAV_CONFIG.interval)
+                continue
+            previous = frame
+            if (
+                not _is_exercise_list(screen)
+                or PixelChecker.check_signature(screen, EXERCISE_INFO_HEADER)
+                or has_blocking_dialog(screen)
+            ):
+                raise NavigationError('未确认演习列表，停止选择对手', screen=screen)
+            position = _scroll_position(screen)
+            if not swiped and position is not None and position != target:
+                if (
+                    top is not None
+                    and position == 'top'
+                    and self._read_buttons(screen) != top.buttons
+                ):
+                    raise NavigationError('演习列表滑动前状态变化', screen=screen)
+                self._check_list_deadline(deadline, screen)
+                self._ctrl.swipe(*(EXERCISE_SWIPE_TO_BOTTOM if bottom else EXERCISE_SWIPE_TO_TOP))
+                swiped = True
+                confirmed = None
+                not_before = time.monotonic()
+                stop.wait(EXERCISE_SWIPE_DELAY)
+                deadline = time.monotonic() + DEFAULT_NAV_CONFIG.timeout
+                continue
+
+            buttons = self._read_buttons(screen) if position == target else None
+            if buttons is not None and confirmed is not None:
+                if buttons != confirmed:
+                    raise NavigationError('演习列表按钮状态变化', screen=screen)
+                self._check_list_deadline(deadline, screen)
+                return _ListView(frame, buttons, deadline)
+            confirmed = buttons
+            stop.wait(DEFAULT_NAV_CONFIG.interval)
+
+    def _read_buttons(self, screen: np.ndarray) -> tuple[bool, ...] | None:
+        if not _rows_aligned(screen):
+            return None
+        return tuple(self._check_challenge_at(screen, i) for i in range(4))
 
     def _check_challenge_at(self, screen: np.ndarray, slot: int) -> bool:
         """检测第 ``slot`` (0-3) 个可见位置的蓝色挑战按钮。"""
-        match = PixelChecker.check_signature(screen, EXERCISE_CHALLENGE_BUTTONS[slot])
+        match = PixelChecker.check_signature(
+            screen, EXERCISE_CHALLENGE_BUTTONS[slot], with_details=True
+        )
+        # 单侧可能是蓝色评级；左右都有蓝色却不足三点时不能据此判为已挑战。
+        if not match and len({d.rule.x for d in match.details if d.matched}) == 2:
+            raise NavigationError('演习列表挑战按钮不完整', screen=screen)
         _log.debug(
             '[UI] 演习位置 {}: 挑战按钮命中 {}/{}', slot + 1, match.matched_count, match.total_count
         )
@@ -181,32 +292,18 @@ class ExercisePanelMixin(BaseMapPage):
         1. 上滑确保列表在顶部。
         2. 截图，检测屏幕 4 个位置 (对手 1-4)。
         3. 下滑到底部。
-        4. 截图，检测屏幕第 4 个位置 (此时为对手 5)。
+        4. 确认重叠的对手 2-4 状态不变，读取第 4 个位置 (对手 5)。
 
         Returns
         -------
         ExerciseRivalStatus
             5 个对手的可挑战状态。
         """
-        status = ExerciseRivalStatus()
-
-        # 1. 确保在顶部
-        screen = self._exercise_scroll_to(self._ctrl.screenshot(), bottom=False)
-
-        # 2. 读取对手 1-4
-        for i in range(4):
-            status.rivals[i] = self._check_challenge_at(screen, i)
-
-        _log.debug(
-            '[UI] 演习对手 1-4 状态: {}',
-            ['Y' if s else 'N' for s in status.rivals[:4]],
-        )
-
-        # 3. 下滑到底部
-        screen = self._exercise_scroll_to(screen, bottom=True)
-
-        # 4. 读取对手 5 (此时在第 4 个可见位置)
-        status.rivals[4] = self._check_challenge_at(screen, 3)
+        top = self._exercise_scroll_to(bottom=False)
+        bottom = self._exercise_scroll_to(bottom=True, top=top)
+        if top.buttons[1:] != bottom.buttons[:3]:
+            raise NavigationError('演习列表上下屏对手状态不一致', screen=bottom.frame.image)
+        status = ExerciseRivalStatus([*top.buttons, bottom.buttons[3]])
 
         _log.info('[UI] 演习对手状态: {}', status)
         return status
@@ -225,14 +322,14 @@ class ExercisePanelMixin(BaseMapPage):
 
         _log.info('[UI] 演习 → 选择第 {} 个对手', rival_index)
 
-        screen = self._exercise_scroll_to(self._ctrl.screenshot(), bottom=rival_index == 5)
+        view = self._exercise_scroll_to(bottom=rival_index == 5)
         slot = min(rival_index, 4) - 1
-        if not self._check_challenge_at(screen, slot):
+        if not view.buttons[slot]:
             _log.info('[UI] 对手 {} 未检测到挑战按钮，跳过', rival_index)
             return False
 
         stop = self._ctx.stop_event
-        check_stop(stop)
+        self._check_list_deadline(view.deadline, view.frame.image)
         self._ctrl.click(*EXERCISE_CHALLENGE_PROBES[slot])
         deadline = time.monotonic() + DEFAULT_NAV_CONFIG.timeout
         while True:
@@ -240,12 +337,12 @@ class ExercisePanelMixin(BaseMapPage):
             screen = self._ctrl.screenshot()
             check_stop(stop)
             available = _can_challenge_in_details(screen)
-            if available is not None:
-                break
             if time.monotonic() >= deadline:
-                if _is_exercise_list(screen):
+                if available is None and _is_exercise_list(screen):
                     raise ExerciseSelectionTimeoutError(f'选择对手 {rival_index} 后仍在演习列表')
                 raise NavigationError(f'无法确认演习对手 {rival_index} 的详情', screen=screen)
+            if available is not None:
+                break
             stop.wait(0.25)
 
         if not available:

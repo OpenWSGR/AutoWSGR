@@ -316,8 +316,22 @@ class SortiePanelMixin(BaseMapPage):
         if screen is None:
             screen = self._ctrl.screenshot()
 
-        loot = recognize_loot_count(screen, self._ocr)
-        ship = recognize_ship_count(screen, self._ocr)
+        # FastOCR 每个区域独立提交任务；单项失败不能抹掉另一项的有效零值。
+        # 两个任务均出错时不能假设是局部问题，让调用方处理引擎故障。
+        loot_job_failed = False
+        try:
+            loot = recognize_loot_count(screen, self._ocr)
+        except (ValueError, RuntimeError) as exc:
+            loot_job_failed = isinstance(exc, RuntimeError)
+            _log.warning('[UI] 战利品数量识别失败: {}', exc)
+            loot = None
+        try:
+            ship = recognize_ship_count(screen, self._ocr)
+        except (ValueError, RuntimeError) as exc:
+            if loot_job_failed and isinstance(exc, RuntimeError):
+                raise
+            _log.warning('[UI] 舰船数量识别失败: {}', exc)
+            ship = None
 
         return LootShipCount(loot=loot, ship=ship)
 

@@ -12,7 +12,7 @@
    目标不在 ``SHIPNAMES`` 时会记录警告并跳过，不影响程序启动。
 3. 用户舰名别名：在 ``ocr.ship_name_aliases`` 中增加
    ``用户自定义名: 标准舰名``，自定义名会加入标准舰名所属的
-   ``No.xxx`` 同船名称列表。
+   ``No.xxx`` 同船名称列表。同名异舰只按文本解析别名，不推断编号。
 4. 特殊分隔符：只在有实机日志证明某个符号被稳定误读时，
    增加一个范围明确的正则；不要统一删除 ``/``、``-``、``·``。
 5. 舰名后缀：统一由 ``autowsgr.constants.normalize_ship_name`` 处理。
@@ -32,7 +32,7 @@ from autowsgr.constants import (
     expand_ship_name_candidates as expand_group_candidates,
 )
 from autowsgr.constants import (
-    get_ship_name_group_id,
+    get_ship_name_group_ids,
     normalize_ship_name,
     set_ship_name_aliases,
 )
@@ -143,7 +143,7 @@ def set_user_ship_name_aliases(aliases: Mapping[str, str]) -> int:
     valid_names = set(SHIPNAMES)
     loaded: dict[str, str] = {}
     for alias, ship_name in aliases.items():
-        if ship_name not in valid_names or get_ship_name_group_id(ship_name) is None:
+        if ship_name not in valid_names or not get_ship_name_group_ids(ship_name):
             _log.warning(
                 "[OCR] 用户舰名别名目标 '{}' 不在 SHIPNAMES，已跳过: '{}'",
                 ship_name,

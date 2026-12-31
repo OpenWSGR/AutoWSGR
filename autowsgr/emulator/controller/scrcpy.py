@@ -41,6 +41,7 @@ from autowsgr.emulator.restart import EmulatorRestart
 from autowsgr.infra import (
     EmulatorConfig,
     EmulatorConnectionError,
+    EmulatorDisconnectedError,
     EmulatorError,
     EmulatorRestartedError,
 )
@@ -137,6 +138,10 @@ class _InputTarget(NamedTuple):
 
     boot_id: UUID | None
     display_id: int
+
+
+class ScrcpyControlDisconnectedError(ConnectionError):
+    """控制流重连后发送仍断开；保留调用方按 ConnectionError/OSError 捕获的契约。"""
 
 
 class ScrcpyController(AndroidController):
@@ -452,7 +457,7 @@ class ScrcpyController(AndroidController):
             if not self._frame_ready.wait(timeout=self._screenshot_timeout):
                 raise EmulatorConnectionError(f'scrcpy 视频流 {self._screenshot_timeout}s 内无首帧')
             if not self._alive:
-                raise EmulatorConnectionError('scrcpy 视频流在等待首帧时中断')
+                raise EmulatorDisconnectedError('scrcpy 视频流在等待首帧时中断')
         except Exception:
             self._close_video_channel()
             raise
@@ -570,7 +575,7 @@ class ScrcpyController(AndroidController):
     def _require_device(self) -> AdbDevice:
         """返回已连接的设备实例，未连接时抛出异常。"""
         if self._device is None:
-            raise EmulatorConnectionError('设备未连接，请先调用 connect()')
+            raise EmulatorDisconnectedError('设备未连接，请先调用 connect()')
         return self._device
 
     def _close_video_channel(self) -> None:
@@ -645,7 +650,7 @@ class ScrcpyController(AndroidController):
     def _check_boot(self, boot_id: UUID | None) -> None:
         """排队的请求与同一手势的后续消息不能跨越一次系统重启。"""
         if self._disconnecting.is_set():
-            raise EmulatorConnectionError('设备已断开')
+            raise EmulatorDisconnectedError('设备已断开')
         if self._boot_id != boot_id:
             raise EmulatorRestartedError('等待期间模拟器已重启，当前操作已中断')
 
@@ -654,7 +659,7 @@ class ScrcpyController(AndroidController):
         import adbutils
 
         if self._device is None:
-            raise EmulatorConnectionError('请重新连接模拟器')
+            raise EmulatorDisconnectedError('请重新连接模拟器')
         sequence = self._last_frame_sequence
         try:
             if not restart.unresponsive(self._restart_cancelled):
@@ -709,7 +714,7 @@ class ScrcpyController(AndroidController):
         """返回控制 socket；视频流未就绪时先尝试恢复。"""
         self._ensure_stream_alive()
         if self._control_socket is None:
-            raise EmulatorConnectionError('scrcpy 控制通道未连接')
+            raise EmulatorDisconnectedError('scrcpy 控制通道未连接')
         return self._control_socket
 
     @property
@@ -740,7 +745,11 @@ class ScrcpyController(AndroidController):
                 _log.warning('[Emulator] 控制流发送失败，触发重连: {}', exc)
                 self._alive = False
                 sock = self._require_control_socket()
-                sock.sendall(message())
+                payload = message()
+                try:
+                    sock.sendall(payload)
+                except ConnectionError as error:
+                    raise ScrcpyControlDisconnectedError(*error.args) from error
 
     @staticmethod
     def _float_to_u16fp(value: float) -> int:
@@ -900,7 +909,7 @@ class ScrcpyController(AndroidController):
 
             if not alive:
                 if stream_id != initial_stream_id:
-                    raise EmulatorConnectionError('scrcpy 视频流重连后再次中断，无法截图')
+                    raise EmulatorDisconnectedError('scrcpy 视频流重连后再次中断，无法截图')
                 self._ensure_stream_alive()
                 start = time.monotonic()
                 continue
@@ -942,7 +951,7 @@ class ScrcpyController(AndroidController):
             with self._reconnect_lock, self._frame_lock:
                 self._check_boot(boot_id)
                 if not self._alive and initial_stream_id != self._stream_id:
-                    raise EmulatorConnectionError('scrcpy 视频流重连后再次中断，无法等帧')
+                    raise EmulatorDisconnectedError('scrcpy 视频流重连后再次中断，无法等帧')
                 frame = self._cached_frame_locked()
             if stop_event is not None and stop_event.is_set():
                 return None

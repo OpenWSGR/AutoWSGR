@@ -26,6 +26,7 @@ from autowsgr.ui.battle.base import BaseBattlePreparation
 from autowsgr.ui.battle.detection import DetectionMixin
 from autowsgr.vision.ocr import (
     _fuzzy_match,
+    _number_prefix_alternatives,
     apply_ship_patches,
     merge_ship_name_fragments,
 )
@@ -53,6 +54,14 @@ _SLOT_X_CENTERS: tuple[float, ...] = (
 )
 
 _SHIP_FUZZY_THRESHOLD: int = 2
+
+
+def _missing_middle_digit(text: str, target: str) -> bool:
+    """仅允许在已读出的两位数字之间补一位，不能替换已有数字或改变编号前缀。"""
+    return len(target) == len(text) + 1 and any(
+        target[i - 1 : i + 2].isdigit() and target[:i] + target[i + 1 :] == text
+        for i in range(1, len(target) - 1)
+    )
 
 
 def _name_columns(width: int) -> list[tuple[int, int]]:
@@ -147,7 +156,20 @@ class FleetDetectMixin(BaseBattlePreparation):
         if not text or not candidates:
             return None
 
+        # 整行和单槽复读都必须保留全池的数字前缀否决，不能按目标重新猜测。
+        alternatives = _number_prefix_alternatives(text, SHIPNAMES)
+        if alternatives is not None:
+            alternatives.intersection_update(map(normalize_ship_name, candidates))
+            if len(alternatives) != 1:
+                return None
+
         matched = _fuzzy_match(apply_ship_patches(text), candidates, threshold=3)
+        if alternatives is not None and (
+            matched is None
+            or matched not in alternatives
+            or not _missing_middle_digit(text, matched)
+        ):
+            return None
         if matched is not None:
             _log.debug("[准备页] 目标槽位匹配: '{}' -> '{}'", text, matched)
         return matched

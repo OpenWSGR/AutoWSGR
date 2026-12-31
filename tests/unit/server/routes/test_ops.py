@@ -6,8 +6,12 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from adbutils.errors import AdbConnectionError, AdbError
 
+from autowsgr.emulator.controller.scrcpy import ScrcpyController
+from autowsgr.infra.exceptions import EmulatorConnectionError, EmulatorDisconnectedError
 from autowsgr.server.device_lease import device_operation_lease
+from autowsgr.server.intensify_snapshot_scan_service import IntensifySnapshotScanService
 from autowsgr.types import ShipType
 
 
@@ -221,6 +225,155 @@ class TestRewardCollect:
         assert data['success'] is True
         assert data['data']['collected'] == 4
         mock_collect.assert_called_once()
+
+    @pytest.mark.parametrize(
+        'error',
+        [
+            AdbError('closed'),
+            AdbError('connection closed'),
+            AdbError('Connection is closed'),
+            AdbError('device offline'),
+            AdbError("device 'test' not found"),
+            AdbError("Unknown data: b''"),
+            AdbConnectionError('connect to adb server failed: test'),
+            EmulatorDisconnectedError('断流'),
+        ],
+    )
+    def test_connection_interrupted_after_collection(
+        self, client: TestClient, error: Exception
+    ) -> None:
+        """奖励可能已到账，回主页面时断链不能重新收取。"""
+        with (
+            patch('autowsgr.server.routes.ops.get_context'),
+            patch('autowsgr.ops.reward.goto_page', side_effect=[None, None, error]) as navigate,
+            patch('autowsgr.ops.reward.MainPage.has_task_ready', return_value=True),
+            patch('autowsgr.ops.reward.MissionPage') as mission,
+            patch('autowsgr.server.routes.ops._log') as log,
+        ):
+            response = client.post('/api/reward/collect')
+
+        assert response.status_code == 503
+        data = response.json()
+        assert response.headers['X-Error-Code'] == data['code'] == 'device_connection_interrupted'
+        assert data['success'] is False
+        assert data['error'] == data['detail']
+        assert '收取结果未知' in data['error']
+        assert 'test' not in data['error']
+        assert navigate.call_count == 3
+        mission.return_value.collect_rewards.assert_called_once_with()
+        log.warning.assert_called_once()
+        log.opt.assert_not_called()
+        assert device_operation_lease.owner is None
+
+    @pytest.mark.parametrize(
+        'error',
+        [
+            RuntimeError('closed'),
+            ConnectionResetError('unrelated'),
+            AdbError('permission denied'),
+            AdbError("Unknown data: b'NOPE'"),
+            EmulatorConnectionError('找不到 scrcpy-server.jar'),
+            EmulatorConnectionError('显示屏已切换，取消原屏输入'),
+        ],
+    )
+    def test_other_errors_keep_api_response(self, client: TestClient, error: Exception) -> None:
+        with (
+            patch('autowsgr.server.routes.ops.get_context'),
+            patch('autowsgr.ops.collect_rewards', side_effect=error) as collect,
+            patch('autowsgr.server.routes.ops._log') as log,
+        ):
+            response = client.post('/api/reward/collect')
+
+        assert response.status_code == 200
+        assert response.json()['success'] is False
+        assert response.json()['error'] == str(error)
+        collect.assert_called_once()
+        log.opt.assert_called_once_with(exception=True)
+
+    @pytest.mark.parametrize(
+        ('error', 'status'),
+        [
+            (AdbError('closed'), 503),
+            (AdbConnectionError('refused'), 503),
+            (AdbError('permission denied'), 200),
+        ],
+    )
+    def test_adb_failure_reopening_stream_after_restart(
+        self, client: TestClient, error: AdbError, status: int
+    ) -> None:
+        ctrl = ScrcpyController()
+        ctrl._device = MagicMock()
+        restart = MagicMock()
+        restart.unresponsive.return_value = True
+        ctrl._restart = restart
+        with (
+            patch('autowsgr.server.routes.ops.get_context') as context,
+            patch('adbutils.adb.device') as device,
+            patch('autowsgr.server.routes.ops._log') as log,
+        ):
+            context.return_value.ctrl = ctrl
+            device.return_value.push.side_effect = error
+            response = client.post('/api/reward/collect')
+
+        assert response.status_code == status
+        restart.restart.assert_called_once()
+        device.return_value.push.assert_called_once()
+        assert device_operation_lease.owner is None
+        if status == 503:
+            assert response.json()['code'] == 'device_connection_interrupted'
+            log.opt.assert_not_called()
+        else:
+            assert str(error) in response.json()['error']
+            log.opt.assert_called_once_with(exception=True)
+
+    def test_control_disconnect_after_reconnect(self, client: TestClient) -> None:
+        ctrl = ScrcpyController()
+        broken, replacement = MagicMock(), MagicMock()
+        broken.sendall.side_effect = BrokenPipeError
+        replacement.sendall.side_effect = ConnectionResetError
+        with (
+            patch('autowsgr.server.routes.ops.get_context'),
+            patch.object(ctrl, '_require_control_socket', side_effect=[broken, replacement]),
+            patch(
+                'autowsgr.ops.collect_rewards', side_effect=lambda _: ctrl.click(0.5, 0.5)
+            ) as collect,
+        ):
+            response = client.post('/api/reward/collect')
+
+        assert response.status_code == 503
+        assert response.json()['code'] == 'device_connection_interrupted'
+        collect.assert_called_once()
+        broken.sendall.assert_called_once()
+        replacement.sendall.assert_called_once()
+
+
+@pytest.mark.parametrize('error', [ConnectionResetError('reset'), BrokenPipeError('pipe')])
+def test_intensify_scan_keeps_structured_failure_after_control_disconnect(
+    client: TestClient, error: ConnectionError
+) -> None:
+    ctrl = ScrcpyController()
+    broken, replacement = MagicMock(), MagicMock()
+    broken.sendall.side_effect = BrokenPipeError
+    replacement.sendall.side_effect = error
+    store = MagicMock()
+    scan = MagicMock(side_effect=lambda: ctrl.scroll(0.5, 0.5, vertical=1))
+    service = IntensifySnapshotScanService(store, scan)
+    with (
+        patch('autowsgr.server.routes.ops.get_context'),
+        patch(
+            'autowsgr.server.routes.ops.get_intensify_snapshot_scan_service', return_value=service
+        ),
+        patch.object(ctrl, '_require_control_socket', side_effect=[broken, replacement]),
+    ):
+        response = client.post('/api/intensify/snapshot-sessions')
+
+    assert response.status_code == 503
+    assert response.json() == {'detail': f'强化双库存扫描失败 ({error})，未创建快照会话'}
+    scan.assert_called_once()
+    broken.sendall.assert_called_once()
+    replacement.sendall.assert_called_once()
+    store.create.assert_not_called()
+    assert device_operation_lease.owner is None
 
 
 class TestCook:

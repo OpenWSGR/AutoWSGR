@@ -144,7 +144,7 @@ class CombatEngine(PhaseHandlersMixin):
                 result.flag = ConditionFlag.SL
                 from autowsgr.ops import restart_game
 
-                restart_game(self._device)
+                restart_game(self._device, self._ctx.config.account.package_name)
                 break
             elif decision == ConditionFlag.FIGHT_END:
                 _log.debug('[Combat] 战斗已结束，日志: {}', self._history)

@@ -1,7 +1,7 @@
 """NormalFightTrigger 船坞满停止 (stop_dock_full) 单元测试 (无设备)。
 
 回归: 常规战遇「禁止解装 + 船舱已满」时触发器应停止产出 (autodaily 自动
-跳过常规战), 不再无限循环开启下一次任务; ``run_yaml_plan`` 看门狗复用同一
+跳过常规战), 不再无限循环开启下一次任务; ``run_yaml_plan`` 结束条件复用同一
 ``_is_exhausted`` 判断后整体退出。
 """
 
@@ -64,7 +64,7 @@ def test_dock_full_stopped_when_enabled_not_destroyed():
     trigger._on_done(CombatResult(flag=ConditionFlag.DOCK_FULL, dock_full_destroyed=False))
 
     assert trigger.dock_full_stopped is True
-    assert trigger._is_exhausted(ctx) is True  # 看门狗复用的同一耗尽判断
+    assert trigger._is_exhausted(ctx) is True  # 结束条件复用的同一耗尽判断
     assert trigger.should_fire(ctx) is None  # autodaily 自动跳过常规战
 
 
@@ -129,7 +129,7 @@ def test_dock_full_stopped_survives_reset():
     assert trigger.should_fire(ctx) is None
 
 
-# ── 有限 plan 耗尽 (看门狗复用 _is_exhausted 的依据) ──
+# ── 有限 plan 耗尽 (结束条件复用 _is_exhausted 的依据) ──
 
 
 def test_is_exhausted_when_target_met():

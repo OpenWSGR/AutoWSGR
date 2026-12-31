@@ -338,8 +338,8 @@ def get_ship_drop(device: AndroidController, ocr: OCREngine) -> str | None:
         掉落的舰船名称，或 ``None`` 如果未获取到。
     """
 
-    screen = device.screenshot()
-    result = recognize_ship_drop(screen, ocr)
+    # 不能用阶段判定时的旧帧代替当前掉落页。
+    result = recognize_ship_drop(device.screenshot(), ocr)
     if result.ship_name:
         _log.info('[Combat] 掉落识别: {} ({})', result.ship_name, result.ship_type or '未知')
     return result.ship_name

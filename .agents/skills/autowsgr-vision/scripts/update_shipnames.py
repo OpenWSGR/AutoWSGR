@@ -1,276 +1,345 @@
-"""从战舰少女 Wiki 爬取舰娘图鉴并更新 autowsgr/data/shipnames.yaml。
-
-功能
-----
-1. 抓取 https://www.zjsnrwiki.com/wiki/%E8%88%B0%E5%A8%98%E5%9B%BE%E9%89%B4
-2. 解析普通图鉴 (No.1~) 和改造图鉴 (No.1001~) 以及非图鉴船只 (No.8xxx)
-3. 将旧文件备份为 shipnames.yaml.old，再写入新文件
-4. 末尾追加 Other (战例) 固定条目
-
-先按 ``references/data.md`` 用 ``--dry-run`` 预览。指定 ``--cache`` 仍会写入 HTML。
-"""
+"""核对舰娘图鉴。默认只读，写入仅接受已保存的快照。"""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
-import shutil
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import unquote
 
 import requests
-from bs4 import BeautifulSoup
+import yaml
+from bs4 import BeautifulSoup, Tag
 
 
-# ── 项目根路径 ───────────────────────────────────────────────────────────────
-_ROOT = Path(__file__).resolve().parents[4]
-
-# ── UTF-8 输出兼容 (Windows 终端) ────────────────────────────────────────────
-try:
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, 'reconfigure', None)
-        if callable(reconfigure):
-            reconfigure(encoding='utf-8', errors='replace')
-except Exception:  # noqa: S110
-    pass
-# ────────────────────────────────────────────────────────────────────────────
-
-WIKI_URL = 'https://www.zjsnrwiki.com/wiki/%E8%88%B0%E5%A8%98%E5%9B%BE%E9%89%B4'
-YAML_PATH = _ROOT / 'autowsgr' / 'data' / 'shipnames.yaml'
-
-# 非图鉴船只（手动维护，Wiki 页面上这几条没有链接文本，需要特殊处理）
-_EXTRA_SHIPS: dict[str, str] = {
-    '8007': '提尔比茨',
-    '8009': '萝德尼',
-    '8111': '华盛顿',
-    '8116': '戈本',
+WIKI_URL = 'https://www.zjsnrwiki.com/wiki/舰娘图鉴'
+YAML_PATH = Path(__file__).resolve().parents[4] / 'autowsgr/data/shipnames.yaml'
+_SECTIONS = {
+    '普通图鉴': range(1, 1000),
+    '改造图鉴': range(1001, 2000),
+    '非图鉴船只': range(8000, 9000),
 }
-
-_WIKI_SHIP_NAME_CORRECTIONS: dict[str, str] = {
-    '塞尔弗里奇': '赛尔弗里吉',
+_MIN_COUNTS = (662, 246, 4)  # 修订 126490。页头不包括非图鉴。
+_CORRECTIONS = {273: '赛尔弗里吉', 1273: '赛尔弗里吉'}
+# 修订 126490 对照旧版仅写短名的七条注释，其余消歧信息直接读 YAML。
+_LEGACY_TITLES = {
+    203: '伊丽莎白女王(00)',
+    331: '无比(1916)',
+    360: '虎(轻巡洋舰)',
+    636: '活泼(导弹驱逐舰)',
+    638: '虎(驱逐舰)',
+    643: '活泼(驱逐舰)',
+    644: '伊丽莎白女王(CVA-01)',
 }
-
-# 末尾固定附加：战例
-_OTHER_SECTION = """\
-Other: # 战例
-  - 肌肉记忆
-  - 长跑训练
-  - 航空训练
-  - 训练的结晶
-  - 黑科技
-  - 防空伞
-  - 守护之盾
-  - 抱头蹲防
-  - 关键一击
-  - 久远的加护
-"""
+type Roster = dict[int, tuple[str, str, str]]
+type Names = dict[int, list[str]]
 
 
-# ── 解析 ─────────────────────────────────────────────────────────────────────
+def _only(parent: Tag, selector: str) -> Tag:
+    matches = parent.select(selector)
+    if len(matches) != 1:
+        raise ValueError(f'需要唯一的 {selector}')
+    return matches[0]
 
 
-def _fetch_html(url: str, proxy: str | None, timeout: int) -> str:
-    """下载页面 HTML。"""
-    proxies = {'http': proxy, 'https': proxy} if proxy else None
-    headers = {
-        'User-Agent': (
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-            'AppleWebKit/537.36 (KHTML, like Gecko) '
-            'Chrome/124.0.0.0 Safari/537.36'
+def _icon(portrait: Tag) -> str:
+    icon = _only(portrait, 'img[style*="right:8%;top:0;width:30%"]')
+    pattern = re.compile(r'https://www\.zjsnrwiki\.com/static/images/([a-z]+)\.webp$')
+    match = pattern.fullmatch(str(icon.get('src')))
+    if not match or len(portrait.find_all('img', src=pattern)) != 1:
+        raise ValueError('图鉴舰种图标异常')
+    return match[1].upper()
+
+
+def _card(table: Tag) -> tuple[int, str, str, str]:
+    rows = table.select(':scope > tbody > tr')
+    if len(rows) != 3 or len(table.find_all(['td', 'th'])) != 3:
+        raise ValueError('未识别的图鉴卡片布局')
+    portrait, number, label = rows
+    match = re.fullmatch(r'No\.\s*([1-9][0-9]{0,3})', _only(number, 'td > center > b').get_text())
+    if not match or number.get_text(strip=True) != match[0] or len(table.find_all('a')) != 2:
+        raise ValueError('图鉴编号或链接不完整')
+    index = int(match[1])
+    image = _only(portrait, 'a')
+    link = _only(label, 'td > center > b > a')
+    name = link.get_text()
+    target = str(link.get('title', ''))
+    if (
+        _only(image, 'img').get('src')
+        != f'https://0v0.zjsnrwiki.com/gameRes/M_NORMAL_WEBP/M_NORMAL_{index}.webp'
+        or not all(re.fullmatch(r'[\w·().（）-]{1,64}', text) for text in (name, target))
+        or any(
+            a.get('title') != target or unquote(str(a.get('href'))) != f'/wiki/{target}'
+            for a in (image, link)
+        )
+        or label.get_text(strip=True) != name
+    ):
+        raise ValueError(f'No.{index} 立绘、舰名或链接异常')
+    return index, name, target, _icon(portrait)
+
+
+def _duplicate_attribute(*_args):
+    raise ValueError('图鉴标签属性重复')
+
+
+def _add_card(roster: Roster, targets: set[str], numbers: range, table: Tag):
+    index, name, target, raw = _card(table)
+    if index in roster or index not in numbers:
+        raise ValueError(f'No.{index} 重号或错栏')
+    if index < 1000:
+        if target in targets:
+            raise ValueError('图鉴基础卡链接重复')
+        targets.add(target)
+    if 1000 < index < 2000:
+        if index - 1000 not in roster or roster[index - 1000][1] != target:
+            raise ValueError('图鉴改造卡缺少对应基础卡')
+    elif name != target:
+        raise ValueError(f'No.{index} 链接目标错误')
+    roster[index] = name, target, raw
+
+
+def parse_roster(html: str) -> Roster:
+    soup = BeautifulSoup(html, 'html.parser', on_duplicate_attribute=_duplicate_attribute)
+    root = _only(soup, '.mw-parser-output')
+    header = re.fullmatch(
+        r'目前游戏中已经实装共有([0-9]+)个普通图鉴、([0-9]+)个改造图鉴。',
+        _only(root, 'big').get_text(),
+    )
+    headings = root.find_all('h2')
+    if not header or [h.get('id') for h in headings] != list(_SECTIONS):
+        raise ValueError('图鉴栏目变化')
+    roster: Roster = {}
+    counts = []
+    targets = set()
+    for heading, numbers in zip(headings, _SECTIONS.values(), strict=True):
+        before = len(roster)
+        if heading.parent is None or heading.parent.parent is not root:
+            raise ValueError('图鉴标题位置异常')
+        for grid in heading.parent.find_next_siblings():
+            if grid.find('h2') or 'navbox' in grid.get_attribute_list('class'):
+                break
+            if grid.name != 'table':
+                continue
+            for cell in grid.select(':scope > tbody > tr > td'):
+                if not cell.find() and not cell.get_text(strip=True):
+                    continue
+                _add_card(roster, targets, numbers, _only(cell, ':scope > table'))
+        counts.append(len(roster) - before)
+    if (
+        counts[:2] != [int(header[1]), int(header[2])]
+        or any(n < minimum for n, minimum in zip(counts, _MIN_COUNTS, strict=True))
+        or len(root.select('img[src*="/M_NORMAL_"]')) != len(roster)
+    ):
+        raise ValueError('图鉴卡片数量不足或布局异常')
+    return roster
+
+
+def read_names(text: str) -> tuple[Names, set[str]]:
+    data = yaml.safe_load(text)
+    keys = re.findall(r'^(No\.[1-9][0-9]*|Other):', text, re.MULTILINE)
+    if not isinstance(data, dict) or keys != list(data) or keys[-1:] != ['Other']:
+        raise ValueError('舰名库格式异常或键重复')
+    if not all(
+        isinstance(group, list) and group and all(isinstance(s, str) and s.strip() for s in group)
+        for group in data.values()
+    ):
+        raise ValueError('舰名库存在空名或无效别名')
+    return {int(key[3:]): data[key] for key in keys[:-1]}, set(data['Other'])
+
+
+def _variants(index: int, display: str) -> list[str]:
+    short = re.sub(r'[\(（][^\)）]*[\)）]', '', display).removesuffix('·改')
+    if not short:
+        raise ValueError(f'No.{index} 缺少短名')
+    if index in _CORRECTIONS and short == '塞尔弗里奇':
+        return [_CORRECTIONS[index], short]
+    return [short]
+
+
+def candidate_names(current: Names, roster: Roster) -> Names:
+    missing = current.keys() - roster.keys()
+    if missing:
+        raise ValueError(f'缺少已收录编号 {sorted(missing)}')
+    return current | {i: _variants(i, roster[i][0]) for i in roster.keys() - current.keys()}
+
+
+def conflicts(
+    current: Names, roster: Roster, candidate: Names, reserved: set[str], text: str
+) -> dict[int, str]:
+    titles = _LEGACY_TITLES | {
+        int(i): label.strip()
+        for i, label in re.findall(
+            r'^No\.([0-9]+):[ \t]*#[ \t]*(.*[(（].*[)）])[ \t]*$', text, re.MULTILINE
         )
     }
-    resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
-    resp.raise_for_status()
-    resp.encoding = 'utf-8'
-    return resp.text
+    aliases = {alias for group in current.values() for alias in group[1:]}
+    return {
+        i: titles.get(i, candidate[i][0])
+        for i, (display, _, _) in roster.items()
+        if _variants(i, display)[0] != candidate[i][0]
+        or (
+            i in current
+            and titles.get(i, current[i][0]) != display
+            and not (i in _CORRECTIONS and display == '塞尔弗里奇')
+        )
+        or candidate[i][0] in reserved
+        or (i not in current and candidate[i][0] in aliases)
+    }
 
 
-def _parse_ships(html: str) -> list[tuple[str, str]]:
-    """从 HTML 中提取 (编号, 舰名全称) 列表，保持页面出现顺序。
+def render(text: str, current: Names, roster: Roster, candidate: Names) -> str:
+    # 只补充与首名完全一致的默认注释，保留手工注释、次名和 Other。
+    for index, group in current.items():
+        display = roster[index][0]
+        if display != group[0] and display.startswith((group[0] + '(', group[0] + '（')):
+            text = text.replace(f'No.{index}: # {group[0]}\n', f'No.{index}: # {display}\n')
+    for i in sorted(candidate.keys() - current.keys()):
+        following = min((n for n in current if n > i), default=None)
+        anchor = f'No.{following}:' if following else 'Other:'
+        pos = text.index('\n' + anchor) + 1 if not text.startswith(anchor) else 0
+        block = f'No.{i}: # {roster[i][0]}\n' + ''.join(
+            f'  - {json.dumps(name, ensure_ascii=False)}\n' for name in candidate[i]
+        )
+        text = text[:pos] + block + text[pos:]
+    if read_names(text)[0] != candidate:
+        raise ValueError('候选舰名库未通过回读校验')
+    return text
 
-    Wiki 页面中每条舰娘的标准结构（示例）::
 
-        <td width="162px"><center><b>No.1</b></center></td>
-        <td ... ><center><b><a href="...">胡德</a></b></center></td>
+def fetch_html(proxy: str | None = None, timeout: int = 20) -> bytes:
+    with requests.Session() as client:
+        client.trust_env = False
+        response = client.get(
+            WIKI_URL,
+            headers={'User-Agent': 'AutoWSGR (https://github.com/OpenWSGR/AutoWSGR)'},
+            proxies={'https': proxy} if proxy else None,
+            timeout=timeout,
+            allow_redirects=False,
+            stream=True,
+        )
+        if response.status_code != 200:
+            raise ValueError('图鉴请求失败')
+        raw = bytearray()
+        for chunk in response.iter_content(65536):
+            raw.extend(chunk)
+            if len(raw) > 8 * 1024 * 1024:
+                raise ValueError('图鉴响应过大')
+        return bytes(raw)
 
-    同时兼容旧版本正则（方案 A），以及用 BeautifulSoup 解析（方案 B）。
-    优先使用 BeautifulSoup，回退到正则。
-    """
-    # ── 方案 A：纯正则 ───────────────────────────────────────────────────────
-    # 匹配形如  No.1  No.1001  No.8007  (允许空格)
-    re_no = re.compile(
-        r'<td[^>]*>\s*<center>\s*<b>\s*(No\.\s*\d+)\s*</b>\s*</center>\s*</td>',
-        re.DOTALL,
+
+def snapshot(raw: bytes, source: Path | None) -> tuple[Roster, dict]:
+    html = raw.decode('utf-8')
+    revision = re.findall(r'"wgRevisionId":([1-9][0-9]*)(?=[,}])', html)
+    if (
+        any(
+            len(re.findall(rf'"{key}"\s*:', html)) != 1
+            for key in ('wgPageName', 'wgRevisionId', 'wgCurRevisionId')
+        )
+        or not re.search(r'"wgPageName":"舰娘图鉴"(?=[,}])', html)
+        or len(revision) != 1
+        or re.findall(r'"wgCurRevisionId":([1-9][0-9]*)(?=[,}])', html) != revision
+    ):
+        raise ValueError('图鉴修订缺失或不一致')
+    info = {
+        'url': WIKI_URL,
+        'revision': int(revision[0]),
+        'sha256': hashlib.sha256(raw).hexdigest(),
+    }
+    if source and json.loads((source / 'roster.json').read_bytes()) != info:
+        raise ValueError('图鉴快照校验失败')
+    return parse_roster(html), info
+
+
+def save(folder: Path, raw: bytes, info: dict):
+    folder.mkdir(mode=0o700)
+    with (folder / 'roster.txt').open('xb') as out:
+        out.write(raw)
+    with (folder / 'roster.json').open('x', encoding='utf-8') as out:
+        json.dump(info, out, ensure_ascii=False)
+
+
+def check_destinations(*paths: Path | None):
+    """即使库或备份尚不存在，也不能让快照或候选占用保留位置。"""
+    protected = {'shipnames.yaml', 'ship_metadata.json'}
+    protected.update({f'{name}.old' for name in protected})
+    for path in paths:
+        if path and path.name.casefold() in protected and path.parent.samefile(YAML_PATH.parent):
+            raise ValueError('不能占用数据或备份路径')
+
+
+def _replace(original: bytes, updated: bytes):
+    if (
+        YAML_PATH.is_symlink()
+        or YAML_PATH.stat().st_nlink != 1
+        or YAML_PATH.read_bytes() != original
+    ):
+        raise ValueError('目标为链接或已变化')
+    with YAML_PATH.with_suffix('.yaml.old').open('xb') as backup:
+        backup.write(original)
+    with TemporaryDirectory(dir=YAML_PATH.parent) as folder:
+        temp = Path(folder) / YAML_PATH.name
+        temp.write_bytes(updated)
+        temp.replace(YAML_PATH)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--input', type=Path, help='离线读取快照目录')
+    parser.add_argument('--proxy')
+    parser.add_argument('--timeout', type=int, default=20)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--dry-run', action='store_true', help='只读（默认）')
+    mode.add_argument('--save', type=Path, help='保存到新快照目录')
+    mode.add_argument('--output', type=Path, help='另存候选 YAML 到新文件')
+    mode.add_argument(
+        '--write',
+        action='store_true',
+        help='仅限独立舰名库，需 --input。有配套 JSON 时用 check_ship_metadata.py 生成联合补丁',
     )
-    re_name = re.compile(
-        r'<td[^>]*>\s*<center>\s*<b>\s*<a\s[^>]*>(.*?)</a>\s*</b>\s*</center>\s*</td>',
-        re.DOTALL,
-    )
-
-    nos = [m.group(1).replace(' ', '').replace('No.', '') for m in re_no.finditer(html)]
-    names = [m.group(1).strip() for m in re_name.finditer(html)]
-
-    if nos and names:
-        pairs = list(zip(nos, names, strict=False))
-        print(f'  [正则] 解析到 {len(pairs)} 条舰娘')
-        return pairs
-
-    # ── 方案 B：BeautifulSoup ────────────────────────────────────────────────
-    soup = BeautifulSoup(html, 'html.parser')
-    pairs: list[tuple[str, str]] = []
-
-    # 查找所有包含 "No." 编号的 <td> 单元格
-    for td in soup.find_all('td'):
-        b_tag = td.find('b')
-        if not b_tag:
-            continue
-        text = b_tag.get_text(strip=True)
-        m = re.fullmatch(r'No\.(\d+)', text)
-        if not m:
-            continue
-        no = m.group(1)
-
-        # 找同行下一个含链接的 <td>
-        sibling = td.find_next_sibling('td')
-        while sibling:
-            a_tag = sibling.find('a')
-            if a_tag:
-                pairs.append((no, a_tag.get_text(strip=True)))
-                break
-            sibling = sibling.find_next_sibling('td')
-
-    print(f'  [BeautifulSoup] 解析到 {len(pairs)} 条舰娘')
-    return pairs
-
-
-def _ships_to_yaml(ships: list[tuple[str, str]], extra: dict[str, str]) -> str:
-    """将 (编号, 全称) 列表转换为 YAML 文本。
-
-    YAML 格式示例::
-
-        No.1: # 胡德
-          - "胡德"
-        No.100: # 狮(战列舰)
-          - "狮"
-    """
-    seen: set[str] = set()
-    lines: list[str] = []
-
-    def _add(no: str, full_name: str) -> None:
-        key = f'No.{no}'
-        if key in seen:
-            return
-        seen.add(key)
-        source_name = full_name
-        suffix = '·改' if source_name.endswith('·改') else ''
-        base_name = source_name.removesuffix(suffix)
-        full_name = f'{_WIKI_SHIP_NAME_CORRECTIONS.get(base_name, base_name)}{suffix}'
-        # 短名：去掉括号内的补充说明
-        short = re.sub(r'[\(（][^\)）]*[\)）]', '', full_name).strip()
-        lines.append(f'{key}: # {full_name}')
-        lines.append(f'  - "{short}"')
-        source_short = re.sub(r'[\(（][^\)）]*[\)）]', '', source_name).strip()
-        source_short = source_short.removesuffix('·改')
-        if source_short != short.removesuffix('·改'):
-            lines.append(f'  - "{source_short}"')
-
-    for no, name in ships:
-        _add(no, name)
-
-    # 追加非图鉴船只（手动维护）
-    for no, name in extra.items():
-        _add(no, name)
-
-    return '\n'.join(lines) + '\n'
-
-
-# ── 主流程 ────────────────────────────────────────────────────────────────────
-
-
-def _parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        description='爬取 Wiki 舰娘图鉴并更新 shipnames.yaml',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    p.add_argument('--dry-run', action='store_true', help='仅打印，不写文件')
-    p.add_argument('--no-backup', action='store_true', help='不创建 .old 备份')
-    p.add_argument('--proxy', default=None, metavar='URL', help='HTTP/HTTPS 代理地址')
-    p.add_argument('--timeout', type=int, default=15, metavar='N', help='请求超时秒数')
-    p.add_argument('--cache', default=None, metavar='FILE', help='将 HTML 缓存到文件')
-    return p.parse_args()
-
-
-def main() -> None:
-    args = _parse_args()
-
-    print('=' * 60)
-    print('  舰娘图鉴 shipnames.yaml 更新工具')
-    print('=' * 60)
-    print(f'  来源: {WIKI_URL}')
-    print(f'  目标: {YAML_PATH}')
-    print(f'  代理: {args.proxy or "无"}')
-    print()
-
-    # ── 1. 获取 HTML ─────────────────────────────────────────────────────────
-    print('  [1/4] 正在下载页面...')
-    html = _fetch_html(WIKI_URL, proxy=args.proxy, timeout=args.timeout)
-    print(f'  [OK] 下载完成，共 {len(html):,} 字节')
-
-    if args.cache:
-        cache_path = Path(args.cache)
-        cache_path.write_text(html, encoding='utf-8')
-        print(f'  [缓存] 已保存到: {cache_path}')
-
-    # ── 2. 解析舰娘列表 ──────────────────────────────────────────────────────
-    print()
-    print('  [2/4] 正在解析舰娘数据...')
-    ships = _parse_ships(html)
-
-    if not ships:
-        print('  [ERROR] 未解析到任何舰娘，请检查页面结构或使用 --cache 保存 HTML 调试')
-        sys.exit(1)
-
-    print(f'  [OK] 共解析 {len(ships)} 条（含普通图鉴 + 改造图鉴）')
-    print(f'  [INFO] 另附加 {len(_EXTRA_SHIPS)} 条非图鉴船只（手动维护）')
-
-    # ── 3. 生成 YAML 文本 ─────────────────────────────────────────────────────
-    print()
-    print('  [3/4] 正在生成 YAML...')
-    yaml_body = _ships_to_yaml(ships, _EXTRA_SHIPS)
-    yaml_text = yaml_body + _OTHER_SECTION
-
-    total_lines = yaml_text.count('\n')
-    print(f'  [OK] 生成 {total_lines} 行')
-
-    # ── 预览前 10 行 ──────────────────────────────────────────────────────────
-    print()
-    print('  预览 (前 10 行):')
-    for line in yaml_text.splitlines()[:10]:
-        print(f'    {line}')
-    print('    ...')
-    print()
-
-    if args.dry_run:
-        print('  [DRY-RUN] 未写入文件（--dry-run 模式）')
-        return
-
-    # ── 4. 写入文件 ───────────────────────────────────────────────────────────
-    print('  [4/4] 正在写入文件...')
-
-    if YAML_PATH.exists() and not args.no_backup:
-        backup_path = YAML_PATH.with_suffix('.yaml.old')
-        shutil.copy2(YAML_PATH, backup_path)
-        print(f'  [备份] 旧文件已备份到: {backup_path}')
-
-    YAML_PATH.parent.mkdir(parents=True, exist_ok=True)
-    YAML_PATH.write_text(yaml_text, encoding='utf-8')
-    print(f'  [OK] 已写入: {YAML_PATH}')
-
-    print()
-    print('=' * 60)
-    print('  更新完成！')
-    print('=' * 60)
+    args = parser.parse_args(argv)
+    if args.write and not args.input:
+        parser.error('--write 需要 --input')
+    try:
+        check_destinations(args.save, args.output)
+        metadata = YAML_PATH.with_name('ship_metadata.json')
+        if args.write and (metadata.exists() or metadata.is_symlink()):
+            print(
+                '已有配套图鉴，禁止单独写入舰名。请用 check_ship_metadata.py --output 新目录 生成联合补丁。',
+                file=sys.stderr,
+            )
+            return 2
+        original = YAML_PATH.read_bytes()
+        text = original.decode()
+        current, reserved = read_names(text)
+        raw = (
+            (args.input / 'roster.txt').read_bytes()
+            if args.input
+            else fetch_html(args.proxy, args.timeout)
+        )
+        roster, info = snapshot(raw, args.input)
+        candidate = candidate_names(current, roster)
+        issues = conflicts(current, roster, candidate, reserved, text)
+        additions = sorted(candidate.keys() - current.keys())
+        print(f'{info}，新增 {additions}，名称冲突编号 {sorted(issues)}')
+        if args.save:
+            save(args.save, raw, info)
+        if not issues:
+            updated = render(text, current, roster, candidate).encode()
+            if args.output:
+                with args.output.open('xb') as out:
+                    out.write(updated)
+            if args.write and updated != original:
+                _replace(original, updated)
+            return int(updated != original)
+    except (OSError, ValueError, requests.RequestException, yaml.YAMLError) as exc:
+        print(f'图鉴核对失败 ({type(exc).__name__})', file=sys.stderr)
+        return 2
+    return 1
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
