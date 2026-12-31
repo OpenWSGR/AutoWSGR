@@ -342,8 +342,8 @@ class FriendPage:
 ### MissionPage
 
 「全部」「主线」「日常」「周常」「限时」五种选中状态都可以直接识别为任务页，
-返回母港前无需切换到「全部」。任务页模板位于 `autowsgr/data/images/ui/mission.png`，
-更新时需验证每个标签选中时的截图。
+返回母港前无需切换到「全部」。任务页模板位于 `autowsgr/data/images/ui/mission.png`
+（729×40 二值图，覆盖左侧 76.5% 的五个标签），更新时需验证每个标签选中时的截图。
 
 `recognize_missions` 使用通用引擎 `ctx.ocr` 读取可见任务，不滚动或领取奖励。
 日常和周常分别用对应任务库校对名称，
