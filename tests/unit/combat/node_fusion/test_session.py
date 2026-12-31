@@ -7,7 +7,7 @@ import json
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -312,6 +312,9 @@ def test_detour_records_actual_dispatch_time(
         integration_module, 'observe_enemy', lambda *_a, **_k: replace(evidence, detour=True)
     )
     monkeypatch.setattr(integration_module.time, 'monotonic', lambda: 17.0)
+    sleep = MagicMock()
+    monkeypatch.setattr(handlers_module.time, 'sleep', sleep)
+    monkeypatch.setattr(handlers_module.ImageChecker, 'find_any', MagicMock(return_value=None))
 
     def click(device: AndroidController, *_args: object) -> bool:
         if clicked:
@@ -321,7 +324,10 @@ def test_detour_records_actual_dispatch_time(
     monkeypatch.setattr(handlers_module, 'click_image', click)
     leave = MagicMock(return_value=frame.image)
     monkeypatch.setattr(handlers_module, 'wait_leave_page', leave)
-    engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS)
+    result = engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS)
+    assert result is (ConditionFlag.FIGHT_CONTINUE if clicked else ConditionFlag.SL)
+    if not clicked:
+        assert sleep.call_count == 3
     action = _tracker(engine).observations[-1]
     assert (action.action, action.clicked, action.page_left) == (
         'detour',
@@ -431,6 +437,82 @@ def test_missing_node_detour_falls_back_to_button_detection(
     engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS)
     click.assert_called_once()
     assert _recording(engine).observations[-1].action == 'detour'
+
+
+def test_node_detour_retries_recognition_then_clicks(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+) -> None:
+    """地图可迂回但按钮漏检时，按 0.5 秒间隔重新识别，命中后点击。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=True)
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: evidence)
+    sleep = MagicMock()
+    monkeypatch.setattr(handlers_module.time, 'sleep', sleep)
+    detail = MagicMock(center=(0.5, 0.6))
+    monkeypatch.setattr(
+        handlers_module.ImageChecker, 'find_any', MagicMock(side_effect=[None, detail])
+    )
+    click = MagicMock(return_value=False)
+    monkeypatch.setattr(handlers_module, 'click_image', click)
+    monkeypatch.setattr(handlers_module, 'wait_leave_page', MagicMock(return_value=frame.image))
+    with patch.object(engine._device, 'click') as device_click:
+        assert (
+            engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.FIGHT_CONTINUE
+        )
+        click.assert_called_once()
+        assert sleep.call_count == 2
+        device_click.assert_called_once_with(0.5, 0.6)
+    assert _recording(engine).observations[-1].action == 'detour'
+
+
+def test_node_detour_retries_exhausted_saves_screen_and_sl(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+) -> None:
+    """重试 3 次仍未命中时保存现场截图并 SL，不写成功历史。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=True)
+    previous_action = engine._last_action
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: evidence)
+    sleep = MagicMock()
+    monkeypatch.setattr(handlers_module.time, 'sleep', sleep)
+    monkeypatch.setattr(handlers_module.ImageChecker, 'find_any', MagicMock(return_value=None))
+    monkeypatch.setattr(handlers_module, 'click_image', MagicMock(return_value=False))
+    save = MagicMock()
+    monkeypatch.setattr('autowsgr.infra.logger.save_image', save)
+    with patch.object(engine._device, 'click') as device_click:
+        assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.SL
+        assert sleep.call_count == 3
+        device_click.assert_not_called()
+    save.assert_called_once()
+    assert save.call_args[0][1] == 'detour-button-missing-Z'
+    assert engine._last_action == previous_action
+    assert not engine.history.events
+    assert _recording(engine).observations[-1].clicked is False
+
+
+def test_image_source_click_failure_slips_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    tmp_path: Path,
+) -> None:
+    """按钮识别来源的迂回点击失败时不重试，直接 SL。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=None)
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: None)
+    monkeypatch.setattr(handlers_module, 'get_enemy_info', MagicMock(return_value={'DD': 6}))
+    monkeypatch.setattr(handlers_module, 'get_enemy_formation', MagicMock(return_value='复纵阵'))
+    monkeypatch.setattr(handlers_module, 'image_exist', MagicMock(return_value=True))
+    sleep = MagicMock()
+    monkeypatch.setattr(handlers_module.time, 'sleep', sleep)
+    monkeypatch.setattr(handlers_module.ImageChecker, 'find_any', MagicMock(return_value=None))
+    monkeypatch.setattr(handlers_module, 'click_image', MagicMock(return_value=False))
+    with patch.object(engine._device, 'click') as device_click:
+        assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.SL
+        sleep.assert_not_called()
+        device_click.assert_not_called()
 
 
 def test_click_time_proxy_keeps_shared_click_interface(
