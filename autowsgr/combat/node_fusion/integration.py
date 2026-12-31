@@ -136,6 +136,20 @@ class TrackingSession:
             return '0'
         return self._decision_estimate.current_node or '0'
 
+    def detour_available(self, node: str | None = None) -> bool | None:
+        """节点地图声明的迂回属性，供战斗决策使用。
+
+        只读取已加载的地图快照，不根据画面按钮改判：未知节点、未加载地图或
+        资料缺少该字段时返回 ``None``，由调用方自行降级（例如回退按钮识别）。
+        """
+        if self.tracker is None:
+            return None
+        name = self.current_node if node is None else node
+        if not name or name == '0':
+            return None
+        node_data = self.tracker.map_data.nodes.get(name)
+        return None if node_data is None else node_data.detour
+
     @classmethod
     def start(
         cls,

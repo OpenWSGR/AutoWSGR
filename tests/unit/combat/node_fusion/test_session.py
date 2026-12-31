@@ -65,7 +65,8 @@ class RecordingFusion:
     dynamics = 'map'
     initial = None
 
-    def __init__(self) -> None:
+    def __init__(self, map_data: TrackingMap | None = None) -> None:
+        self.map_data = map_data
         self.observations = []
         self.result = estimate()
 
@@ -140,12 +141,24 @@ def map_decision_session(
     return session
 
 
+def detour_map(detour: bool | None, node: str = 'Z') -> TrackingMap:
+    """最小地图：入口 0 与单个战斗节点；``detour=None`` 模拟旧 YAML 缺该属性。"""
+    raw: dict[str, dict[str, object]] = {
+        '0': {'position': [0.1, 0.2], 'next': [node], 'type': 'NULL'},
+        node: {'position': [0.5, 0.2], 'next': [], 'type': 'FIGHT'},
+    }
+    if detour is not None:
+        raw[node]['detour'] = detour
+    return TrackingMap.from_dict(raw)
+
+
 def make_engine(
     frame: CapturedFrame,
     tmp_path: Path,
     *,
     single: bool = False,
     detour: bool = False,
+    map_detour: bool | None = True,
     record_replay: bool = False,
 ) -> CombatEngine:
     context = cast(
@@ -173,7 +186,7 @@ def make_engine(
     )
     if not single:
         session = TrackingSession()
-        session.tracker = cast('FusionTracker', RecordingFusion())
+        session.tracker = cast('FusionTracker', RecordingFusion(detour_map(map_detour)))
         if record_replay:
             session.log_path = tmp_path / 'tracking.jsonl'
         detector = MagicMock(detection_status='no_cluster')
@@ -318,6 +331,255 @@ def test_detour_records_actual_dispatch_time(
     assert action.timestamp == 17.0
     assert leave.call_count == int(clicked)
     assert _session(engine).current_node == ('0' if clicked else 'Z')
+
+
+def test_started_session_exposes_loaded_map_detour(
+    calibration_session: TrackingSession,
+) -> None:
+    """真实 start 流程建立的会话能查询已加载地图的迂回属性。"""
+    assert calibration_session.detour_available('A') is False
+    assert calibration_session.detour_available('0') is None
+
+
+def test_detour_available_reads_node_attribute_and_keeps_unknown_none() -> None:
+    """会话只报告地图资料；未加载、未确认或缺少字段一律返回 None。"""
+    session = TrackingSession()
+    assert session.detour_available('Z') is None
+    tracker = RecordingFusion(detour_map(True))
+    session.tracker = cast('FusionTracker', tracker)
+    assert session.detour_available('Z') is True
+    assert session.detour_available('0') is None
+    assert session.detour_available('missing') is None
+    session._decision_estimate = estimate('Z')
+    assert session.detour_available() is True
+    tracker.map_data = detour_map(None)
+    assert session.detour_available('Z') is None
+
+
+def test_node_detour_ignores_missing_button_detection(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+) -> None:
+    """节点属性可迂回时，按钮模板未检出不再阻止迂回。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=True)
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: evidence)
+    monkeypatch.setattr(
+        handlers_module, 'image_exist', MagicMock(side_effect=AssertionError('应使用节点属性'))
+    )
+    click = MagicMock(return_value=True)
+    monkeypatch.setattr(handlers_module, 'click_image', click)
+    monkeypatch.setattr(handlers_module, 'wait_leave_page', MagicMock(return_value=frame.image))
+    assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.FIGHT_CONTINUE
+    click.assert_called_once()
+    assert _recording(engine).observations[-1].action == 'detour'
+    assert engine.history.events[-1].action == '迂回'
+
+
+def test_node_detour_true_warns_when_button_not_detected(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+) -> None:
+    """地图标记可迂回但画面未检测到按钮时，保留反向冲突的反馈告警。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=True)
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: evidence)
+    warning = MagicMock()
+    monkeypatch.setattr(handlers_module._log, 'warning', warning)
+    click = MagicMock(return_value=True)
+    monkeypatch.setattr(handlers_module, 'click_image', click)
+    monkeypatch.setattr(handlers_module, 'wait_leave_page', MagicMock(return_value=frame.image))
+    engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS)
+    click.assert_called_once()
+    assert any(
+        '可迂回' in call.args[0] and '未检测到' in call.args[0] and call.args[1:] == ('Z',)
+        for call in warning.call_args_list
+    )
+
+
+def test_node_detour_false_overrides_detected_button_and_warns(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+) -> None:
+    """地图标记不可迂回时不点击，并保留画面与资料不一致的反馈信息。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=False)
+    monkeypatch.setattr(
+        integration_module, 'observe_enemy', lambda *_a, **_k: replace(evidence, detour=True)
+    )
+    click = MagicMock()
+    enter = MagicMock()
+    warning = MagicMock()
+    monkeypatch.setattr(handlers_module, 'click_image', click)
+    monkeypatch.setattr(handlers_module, 'click_enter_fight', enter)
+    monkeypatch.setattr(handlers_module._log, 'warning', warning)
+    engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS)
+    click.assert_not_called()
+    enter.assert_called_once()
+    assert any(
+        '不可迂回' in call.args[0] and '反馈' in call.args[0] and call.args[1:] == ('Z',)
+        for call in warning.call_args_list
+    )
+    assert engine._last_action == 'fight'
+    assert _recording(engine).observations[-1].action == 'fight'
+
+
+def test_matching_node_detour_does_not_warn(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+) -> None:
+    """节点资料与画面一致时不输出冲突告警。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=True)
+    monkeypatch.setattr(
+        integration_module, 'observe_enemy', lambda *_a, **_k: replace(evidence, detour=True)
+    )
+    warning = MagicMock()
+    monkeypatch.setattr(handlers_module._log, 'warning', warning)
+    click = MagicMock(return_value=True)
+    monkeypatch.setattr(handlers_module, 'click_image', click)
+    monkeypatch.setattr(handlers_module, 'wait_leave_page', MagicMock(return_value=frame.image))
+    assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.FIGHT_CONTINUE
+    click.assert_called_once()
+    warning.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ('observed_detour', 'expected_action'),
+    [(True, 'detour'), (None, 'fight')],
+)
+def test_missing_node_detour_uses_same_frame_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+    observed_detour: bool | None,
+    expected_action: str,
+) -> None:
+    """旧图缺少属性且有敌情时，沿用原有同帧按钮识别结果。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=None)
+    monkeypatch.setattr(
+        integration_module,
+        'observe_enemy',
+        lambda *_a, **_k: replace(evidence, detour=observed_detour),
+    )
+    monkeypatch.setattr(
+        handlers_module,
+        'image_exist',
+        MagicMock(side_effect=AssertionError('有敌情时不应重新截图识别')),
+    )
+    click = MagicMock(return_value=True)
+    enter = MagicMock()
+    monkeypatch.setattr(handlers_module, 'click_image', click)
+    monkeypatch.setattr(handlers_module, 'click_enter_fight', enter)
+    monkeypatch.setattr(handlers_module, 'wait_leave_page', MagicMock(return_value=frame.image))
+    assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.FIGHT_CONTINUE
+    if expected_action == 'detour':
+        click.assert_called_once()
+        enter.assert_not_called()
+    else:
+        click.assert_not_called()
+        enter.assert_called_once()
+    assert _recording(engine).observations[-1].action == expected_action
+
+
+@pytest.mark.parametrize(
+    ('button_visible', 'expected_action'),
+    [(True, 'detour'), (False, 'fight')],
+)
+def test_missing_node_detour_without_evidence_falls_back_to_screenshot(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    tmp_path: Path,
+    button_visible: bool,
+    expected_action: str,
+) -> None:
+    """旧图缺少属性且未采到敌情时，按截图按钮决定是否迂回。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=None)
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: None)
+    monkeypatch.setattr(handlers_module, 'get_enemy_info', MagicMock(return_value={'DD': 6}))
+    monkeypatch.setattr(handlers_module, 'get_enemy_formation', MagicMock(return_value='复纵阵'))
+    image_exist = MagicMock(return_value=button_visible)
+    monkeypatch.setattr(handlers_module, 'image_exist', image_exist)
+    click = MagicMock(return_value=True)
+    enter = MagicMock()
+    monkeypatch.setattr(handlers_module, 'click_image', click)
+    monkeypatch.setattr(handlers_module, 'click_enter_fight', enter)
+    monkeypatch.setattr(handlers_module, 'wait_leave_page', MagicMock(return_value=frame.image))
+    assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.FIGHT_CONTINUE
+    image_exist.assert_called_once()
+    if expected_action == 'detour':
+        click.assert_called_once()
+        enter.assert_not_called()
+    else:
+        click.assert_not_called()
+        enter.assert_called_once()
+    assert _recording(engine).observations[-1].action == expected_action
+
+
+@pytest.mark.parametrize(
+    ('map_detour', 'expected_source'),
+    [(False, 'node'), (None, 'image')],
+)
+def test_rule_detour_conflict_reports_node_and_source(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+    map_detour: bool | None,
+    expected_source: str,
+) -> None:
+    """规则指定迂回但判定不可迂回时，异常信息包含节点和判定来源。"""
+    engine = make_engine(frame, tmp_path, detour=False, map_detour=map_detour)
+    engine._plan.nodes['Z'].enemy_rules = RuleEngine.from_legacy_rules([['DD >= 1', 'detour']])
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: evidence)
+    with pytest.raises(ValueError, match=rf'节点 Z 不可迂回 \(来源={expected_source}\)'):
+        engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS)
+
+
+def test_rule_detour_clicks_when_node_allows_detour(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+) -> None:
+    """节点判定可迂回时，规则指定迂回仍能覆盖节点默认不迂回。"""
+    engine = make_engine(frame, tmp_path, detour=False, map_detour=True)
+    engine._plan.nodes['Z'].enemy_rules = RuleEngine.from_legacy_rules([['DD >= 1', 'detour']])
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: evidence)
+    click = MagicMock(return_value=True)
+    enter = MagicMock()
+    monkeypatch.setattr(handlers_module, 'click_image', click)
+    monkeypatch.setattr(handlers_module, 'click_enter_fight', enter)
+    monkeypatch.setattr(handlers_module, 'wait_leave_page', MagicMock(return_value=frame.image))
+    assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.FIGHT_CONTINUE
+    click.assert_called_once()
+    enter.assert_not_called()
+    assert engine._last_action == 'detour'
+    assert _recording(engine).observations[-1].action == 'detour'
+
+
+def test_detour_click_failure_slips_without_history(
+    monkeypatch: pytest.MonkeyPatch,
+    frame: CapturedFrame,
+    evidence: EnemyObservation,
+    tmp_path: Path,
+) -> None:
+    """节点判定可迂回但按钮未点击成功时执行 SL，不写成功历史。"""
+    engine = make_engine(frame, tmp_path, detour=True, map_detour=True)
+    previous_action = engine._last_action
+    monkeypatch.setattr(integration_module, 'observe_enemy', lambda *_a, **_k: evidence)
+    monkeypatch.setattr(handlers_module, 'click_image', MagicMock(return_value=False))
+    assert engine._make_decision(CombatPhase.SPOT_ENEMY_SUCCESS) is ConditionFlag.SL
+    assert engine._last_action == previous_action
+    assert not engine.history.events
+    observations = _recording(engine).observations
+    assert observations[-1].action == 'detour'
+    assert observations[-1].clicked is False
 
 
 def test_click_time_proxy_keeps_shared_click_interface(
