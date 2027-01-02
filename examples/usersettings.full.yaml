@@ -103,6 +103,7 @@ daily_automation:
   auto_set_support: false          # 自动开启战役支援
 
   # 战役
+  weekly_chapters: {}             # 按章节填已核实的 fleet_id 和有序 ships，空表示不开启
   remote_login_server: ''         # 多账号、未核实选区或模拟器自动重启时留空
   battle_quick_repair: true       # false 时只允许健康舰队参加战役
   auto_battle: true                # 自动打完每日战役次数

@@ -57,7 +57,9 @@ class NormalFightRunner:
         fleet_id: int | None = None,
         fleet: Sequence[str] | None = None,
         fleet_rules: Sequence[FleetSlotRule] | None = None,
+        verified_roster: tuple[str, ...] = (),
     ) -> None:
+        self._verified_roster = verified_roster
         validate_fleet_selection_arguments(
             fleet_selection,
             fleet_id=fleet_id,
@@ -403,6 +405,8 @@ class NormalFightRunner:
         # 选择舰队
         page.select_fleet(self._fleet_id)
         time.sleep(0.5)
+        if self._verified_roster:
+            self._verify_weekly(page)
 
         resolved_ship_names: list[str | None] | None = None
 
@@ -435,7 +439,9 @@ class NormalFightRunner:
         else:
             min_mode = repair_modes.value
 
-        if min_mode <= RepairMode.moderate_damage.value:
+        if self._verified_roster:
+            self._verify_weekly(page)
+        elif min_mode <= RepairMode.moderate_damage.value:
             page.apply_repair(RepairStrategy.MODERATE)
         elif min_mode <= RepairMode.severe_damage.value:
             page.apply_repair(RepairStrategy.SEVERE)
@@ -449,12 +455,31 @@ class NormalFightRunner:
         self._fleet_ships = fleet_info.to_ships(ship_names)
 
         # 出征
+        if self._verified_roster:
+            self._verify_weekly(page)
         page.start_battle()
         time.sleep(1.0)
 
         return ship_stats
 
     # ── 战斗 ──
+
+    def _verify_weekly(self, page: BattlePreparationPage) -> None:
+        expected = list(self._verified_roster)
+        screen = self._ctrl.screenshot()
+        if (
+            self._fleet_selection.slot_rules
+            or self._fleet_selection.plain_fleet
+            or not page.is_current_page(screen)
+            or page.get_selected_fleet(screen) != self._fleet_id
+            or page.detect_fleet(screen) != expected + [None] * (6 - len(expected))
+            or page.detect_ship_damage(screen)
+            != {
+                i: ShipDamageState.NORMAL if i < len(expected) else ShipDamageState.NO_SHIP
+                for i in range(6)
+            }
+        ):
+            raise RuntimeError('周常舰队或血量不符，取消出击')
 
     def _do_combat(self, ship_stats: list[ShipDamageState]) -> CombatResult:
         """构建 CombatEngine 并执行战斗。"""

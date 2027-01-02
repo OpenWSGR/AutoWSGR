@@ -287,6 +287,11 @@ class NormalFightTaskConfig(BaseModel):
     """
 
 
+class WeeklyFleet(BaseModel):
+    fleet_id: int = Field(ge=1, le=4)
+    ships: list[str] = Field(min_length=1, max_length=6)
+
+
 class DailyAutomationConfig(BaseModel):
     """日常自动化设置。"""
 
@@ -311,6 +316,7 @@ class DailyAutomationConfig(BaseModel):
     """关闭时战役只允许全员健康的舰队出击。"""
     auto_battle: bool = True
     """自动打完每日战役次数"""
+    weekly_chapters: dict[int, WeeklyFleet] = Field(default_factory=dict)
     battle_type: Literal[
         '简单自动',
         '困难自动',

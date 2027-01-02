@@ -105,6 +105,18 @@ def main(argv: list[str] | None = None) -> int:
         not config_path or not config.emulator.serial or config.emulator.auto_restart
     ):
         parser.error('固定区服重连需要明确的配置文件、设备序列号并关闭模拟器自动重启')
+    if daily.weekly_chapters:
+        from autowsgr.scheduler.weekly import plan_for
+
+        if (
+            not config_path
+            or daily.auto_normal_fight
+            or config.dock_full_mode != 0
+            or config.dock_full_destroy
+        ):
+            parser.error('周常需要独立配置，关闭常规出击与满仓处理')
+        for chapter, fleet in daily.weekly_chapters.items():
+            plan_for(chapter, fleet)
     args.config = config_path
     if sys.platform == 'darwin' and config_path:
         import fcntl
@@ -181,6 +193,20 @@ def _run(
         expedition_interval=args.expedition_interval,
     )
     # 4. 触发器调度主循环 (持续挂机, 直到 stop_event)
+    if daily.weekly_chapters and isinstance(args.config, str):
+        from autowsgr.scheduler.daily_plan import _FunctionRunner
+        from autowsgr.scheduler.triggers import TimerTrigger
+        from autowsgr.scheduler.weekly import tick
+
+        ledger = Path(args.config).resolve().with_suffix('.weekly.sqlite3')
+        scheduler.register_trigger(
+            TimerTrigger(
+                name='章节周常',
+                priority=100,
+                interval=600,
+                task_factory=lambda c: _FunctionRunner(lambda: tick(c, ledger), name='章节周常'),
+            )
+        )
     scheduler.run_daily()
     if session and session.read()[0] != 'idle':
         return 1
