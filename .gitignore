@@ -146,3 +146,4 @@ test_*.ipynb
 *_test.ipynb
 .jupyter/
 .jupyter_ystore.db
+*.session.sqlite3*

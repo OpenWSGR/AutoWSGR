@@ -152,7 +152,9 @@ class TaskScheduler:
         *,
         expedition_interval: float = 900.0,
         idle_sleep: float = 5.0,
+        checkpoint: Callable[[], None] | None = None,
     ) -> None:
+        self._checkpoint = checkpoint
         self._ctx = ctx
         self._expedition_interval = expedition_interval
         self._idle_sleep = idle_sleep
@@ -440,6 +442,10 @@ class TaskScheduler:
         select: Callable[[FightTask | ScheduledAction], FightTask | ScheduledAction] | None = None,
     ) -> bool:
         """收集触发器产出的任务，串行执行一次。现场安全交接后才取走队首。"""
+        if self._checkpoint is not None:
+            self._checkpoint()
+            if self._ctx.stop_event.is_set():
+                return False
         self._check_daily_reset()
         for trigger in self._triggers:
             try:

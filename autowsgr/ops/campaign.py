@@ -137,7 +137,7 @@ class CampaignRunner:
         times: int = 3,
         formation: Formation = Formation.double_column,
         night: bool = True,
-        repair_mode: RepairMode = RepairMode.moderate_damage,
+        repair_mode: RepairMode | None = RepairMode.moderate_damage,
     ) -> None:
         self._ctx = ctx
         self._ctrl = ctx.ctrl
@@ -263,6 +263,17 @@ class CampaignRunner:
 
         # 检测战前舰队信息 (血量 + 等级)
         fleet_info = page.detect_fleet_info()
+        if self._repair_mode is None:
+            damage = fleet_info.ship_damage
+            if (
+                set(damage) != set(range(6))
+                or ShipDamageState.NORMAL not in damage.values()
+                or any(
+                    v not in (ShipDamageState.NORMAL, ShipDamageState.NO_SHIP)
+                    for v in damage.values()
+                )
+            ):
+                raise NavigationError('战役未启用快修，无法确认全员健康，停止出击')
         ship_stats = [fleet_info.ship_damage.get(i, ShipDamageState.NORMAL) for i in range(6)]
         self._fleet_ships = fleet_info.to_ships()
 
@@ -365,4 +376,7 @@ class DailyCampaignRunner:
         if name is None:
             _log.warning('[OPS] 改造核心库存无法确认，暂缓战役')
             return [CombatResult(flag=ConditionFlag.ACTION_FAILED)]
+        daily = self._ctx.config.daily_automation
+        if daily and not daily.battle_quick_repair:
+            return CampaignRunner(self._ctx, name, times=1, repair_mode=None).run()
         return CampaignRunner(self._ctx, name, times=1).run()

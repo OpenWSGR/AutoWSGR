@@ -305,6 +305,10 @@ class DailyAutomationConfig(BaseModel):
     """浴室修理黑名单:这些舰船名(中文全名)不会被自动浴室修理。"""
 
     # 战役
+    remote_login_server: str = ''
+    """仅在单账号、固定区服时填写选区原文，启用顶号冷却与受限重连。"""
+    battle_quick_repair: bool = True
+    """关闭时战役只允许全员健康的舰队出击。"""
     auto_battle: bool = True
     """自动打完每日战役次数"""
     battle_type: Literal[
