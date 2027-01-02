@@ -464,7 +464,24 @@ class DecisiveBattlePage:
 
     # ── 章节重置 ─────────────────────────────────────────────────────────
 
-    def reset_chapter(self, chapter: int | None = None) -> bool:
+    def disk_budget(self, free_slots: int) -> int:
+        """只采信明确标注的磁盘库存/容量。未知时不授权重置。"""
+        if self._ocr is None:
+            return 0
+        readings = []
+        for _ in range(2):
+            screen = self._ctrl.screenshot()
+            if not self.is_current_page(screen):
+                return 0
+            text = ''.join(x.text for x in self._ocr.recognize(screen) if x.confidence >= 0.95)
+            readings.append(re.findall(r'磁盘[:：]?(\d{1,3})/(\d{1,3})(?!\d)', text))
+            check_stop(self._ctx.stop_event)
+        if readings[0] != readings[1] or len(readings[0]) != 1:
+            return 0
+        count, limit = map(int, readings[0][0])
+        return max(0, count - limit + free_slots) if free_slots <= limit and count <= limit else 0
+
+    def reset_chapter(self, chapter: int | None = None, *, budget: int | None = None) -> bool:
         """使用磁盘重置当前章节。
 
         在决战总览页点击"重置关卡"按钮并确认操作。
@@ -505,6 +522,18 @@ class DecisiveBattlePage:
         button = confirmation(screen)
         if button is None:
             raise RuntimeError('未找到重置关卡的确认按钮')
+        if budget is not None:
+            if self._ocr is None:
+                raise RuntimeError('无法确认扣盘数量')
+            prompt = ''.join(x.text for x in self._ocr.recognize(screen) if x.confidence >= 0.95)
+            costs = re.findall(r'消耗(\d+)[张个]?磁盘', prompt)
+            if (
+                len(costs) != 1
+                or not 0 < int(costs[0]) <= budget
+                or '重置' not in prompt
+                or re.search('购买|钻石|付费', prompt)
+            ):
+                raise RuntimeError('未核实磁盘消耗，不确认重置')
 
         def first_stage_visible(image: np.ndarray) -> bool:
             # 进图按钮可能先于小关标记出现。只等同一章第一小关亮起，不再点击。

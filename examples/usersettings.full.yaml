@@ -103,6 +103,7 @@ daily_automation:
   auto_set_support: false          # 自动开启战役支援
 
   # 战役
+  auto_decisive: false            # 启动日常时先调度 decisive_battle 指定的轮数；不要同时配置常规战任务
   weekly_chapters: {}             # 按章节填已核实的 fleet_id 和有序 ships，空表示不开启
   remote_login_server: ''         # 多账号、未核实选区或模拟器自动重启时留空
   battle_quick_repair: true       # false 时只允许健康舰队参加战役
@@ -129,6 +130,7 @@ daily_automation:
 # 提示：决战舰队不要选择名字会滚动的舰船，否则容易导致识别错误
 # ═══════════════════════════════════════════
 decisive_battle:
+  disk_free_slots: null           # 例如 2 表示保留两个空位，需要 allow_reset 才可扣盘
   chapter: 6                       # 决战章节 (1-6)
   decisive_rounds: 1               # 决战连续执行轮数
   allow_reset: true                # 只续打已有进度时设为 false，避免重置消耗磁盘

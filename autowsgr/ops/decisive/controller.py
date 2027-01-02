@@ -99,6 +99,7 @@ class DecisiveController(DecisivePhaseHandlers, DecisiveChapterOps):
         _log.info('[决战] 开始第 {} 章决战', self._config.chapter)
         self._close_tracking()
         self._known_start_stage = None
+        self._disk_held = False
         self._state.reset()
         self._fallback_leaves = 0
         # 进入已有进度和重新开局都需要核实库存，确定 A 不能代替库存观察。
@@ -344,6 +345,8 @@ class DecisiveController(DecisivePhaseHandlers, DecisiveChapterOps):
         return DecisiveResult.STOPPED
 
     def _finish_attempt(self, phase: DecisivePhase) -> DecisiveResult:
+        if self._disk_held:
+            return DecisiveResult.LEAVE
         if phase is DecisivePhase.RETREAT:
             if self._state.consecutive_retreats >= 3:
                 raise ActionFailedError('决战撤退', '连续三次撤退仍未推进节点，保留现场')

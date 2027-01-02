@@ -7,7 +7,9 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
+from autowsgr import daily as auto_daily
 from autowsgr.emulator.frame import CapturedFrame
+from autowsgr.ops.decisive.controller import DecisiveResult
 from autowsgr.scheduler.session import DailySession
 
 
@@ -74,6 +76,30 @@ def test_remote_stop_and_preserve(ctx: MagicMock, tmp_path: Path) -> None:
     assert due > time.time() + 3590
     ctx.ctrl.click.assert_not_called()
     s.db.close()
+
+
+@pytest.mark.parametrize('result', [DecisiveResult.ERROR, DecisiveResult.CHAPTER_CLEAR])
+def test_daily_shared_scheduler(ctx: MagicMock, result: DecisiveResult) -> None:
+    ctx.config.daily_automation.auto_decisive = True
+    ctx.config.decisive_battle.decisive_rounds = 2
+    with (
+        patch.object(auto_daily.signal, 'signal'),
+        patch.object(auto_daily, 'TaskScheduler') as scheduler,
+        patch.object(auto_daily, 'build_daily_plan') as plan,
+        patch.object(auto_daily, 'DecisiveController') as dc,
+    ):
+        dc.return_value.run_for_times.return_value = [result]
+        code = auto_daily._run(MagicMock(), ctx, MagicMock(), None)
+        dc.assert_called_once_with(
+            ctx, ctx.config.decisive_battle, scheduler=scheduler.return_value
+        )
+        dc.return_value.run_for_times.assert_called_once_with(2)
+        assert plan.call_args.kwargs['decisive_session']
+        assert (
+            scheduler.return_value.run_daily.called
+            == (code == 0)
+            == (result == DecisiveResult.CHAPTER_CLEAR)
+        )
 
 
 def test_login_views(ctx: MagicMock, tmp_path: Path) -> None:

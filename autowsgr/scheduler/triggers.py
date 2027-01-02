@@ -205,10 +205,11 @@ class TimerTrigger(Trigger):
         priority: int,
         name: str,
         interval: float,
+        delay_first: bool = False,
     ) -> None:
         super().__init__(priority=priority, name=name, task_factory=task_factory)
         self._interval = interval
-        self._last_fire = 0.0
+        self._last_fire = time.monotonic() if delay_first else 0.0
 
     def should_fire(self, ctx: GameContext) -> FightTask | None:
         if not self._idle:

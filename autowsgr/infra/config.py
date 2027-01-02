@@ -310,6 +310,8 @@ class DailyAutomationConfig(BaseModel):
     """浴室修理黑名单:这些舰船名(中文全名)不会被自动浴室修理。"""
 
     # 战役
+    auto_decisive: bool = False
+    """每次启动日常时按 decisive_battle 运行指定轮数，再保持日常调度。"""
     remote_login_server: str = ''
     """仅在单账号、固定区服时填写选区原文，启用顶号冷却与受限重连。"""
     battle_quick_repair: bool = True
@@ -399,6 +401,7 @@ class DecisiveConfig(BaseModel):
     """决战连续执行轮数"""
     allow_reset: bool = True
     """允许在重置入口消耗磁盘开启新一轮，关闭时只续打已有进度。"""
+    disk_free_slots: int | None = Field(default=None, ge=1)
     use_new_fleet_change_algorithm: bool = False
     """决战是否使用新的换船算法；关闭时继续使用原有流程。"""
     level1: list[str] = Field(
