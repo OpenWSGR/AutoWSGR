@@ -37,6 +37,21 @@ def battle(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return io
 
 
+def test_no_quick_repair_refuses_damage_or_unknown(battle: MagicMock) -> None:
+    daily = MagicMock(battle_quick_repair=False, auto_set_support=False)
+    battle.ctx.config.daily_automation = daily
+    runner = campaign.DailyCampaignRunner(battle.ctx, '困难航母')
+    for slots in (
+        {},
+        {**dict.fromkeys(range(6), ShipDamageState.NORMAL), 1: ShipDamageState.SEVERE},
+    ):
+        battle.prep.detect_fleet_info.return_value.ship_damage = slots
+        with pytest.raises(NavigationError, match='未启用快修'):
+            runner.run()
+    battle.prep.apply_repair.assert_not_called()
+    battle.prep.start_battle.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ('mode', 'counts', 'name', 'index', 'difficulty'),
     [

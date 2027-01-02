@@ -77,16 +77,23 @@ def test_bonus_without_ready_slots_stops_without_waiting(
     sleep.assert_not_called()
 
 
+@pytest.mark.parametrize('protected', [True, False])
 def test_completion_notice_changes_to_bonus_after_collection(
     monkeypatch: pytest.MonkeyPatch,
+    protected: bool,
 ) -> None:
     empty = _badge_frame(1600, 896, 'bonus')
     # A ready expedition's round icon takes precedence over the bonus banner.
     # Once collected, the bonus banner becomes visible again without a ready slot.
     ready = _ready_slot_two(_badge_frame(1600, 896, 'notice'))
     ctrl = MagicMock(spec=AndroidController)
-    ctrl.screenshot.side_effect = [ready, ready, empty]
-    page = MapPage(GameContext(ctrl=ctrl, config=MagicMock(), ocr=None))
+    ctrl.screenshot.side_effect = [ready, ready, empty, empty]
+    ctx = GameContext(ctrl=ctrl, config=MagicMock(), ocr=None)
+    receipts: list[bool] = []
+    if protected:
+        ctx.expedition_pending = receipts.append
+    page = MapPage(ctx)
+    monkeypatch.setattr(page, 'get_active_panel', lambda _: expedition.MapPanel.EXPEDITION)
 
     def sleep(seconds: float) -> None:
         if seconds == 0.1:
@@ -100,7 +107,24 @@ def test_completion_notice_changes_to_bonus_after_collection(
     monkeypatch.setattr(expedition, 'wait_for_page', wait)
 
     assert page.collect_expedition() == 1
+    assert receipts == ([True, False] if protected else [])
 
     assert ctrl.click.call_args_list == [call(0.8531, 0.4736), call(0.76, 0.5)]
     confirm.assert_called_once()
     wait.assert_called_once()
+
+
+def test_missing_result_stops_without_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctrl = MagicMock(spec=AndroidController)
+    ctrl.screenshot.return_value = _ready_slot_two(_badge_frame(1600, 896, 'notice'))
+    ctx = GameContext(ctrl=ctrl, config=MagicMock(), ocr=None)
+    clock = MagicMock()
+    clock.monotonic.side_effect = [0, 6]
+    monkeypatch.setattr(expedition, 'time', clock)
+    confirm = MagicMock()
+    monkeypatch.setattr(expedition, 'confirm_operation', confirm)
+    with pytest.raises(expedition.NavigationError, match='结算未确认'):
+        MapPage(ctx).collect_expedition()
+    assert ctx.stop_event.is_set()
+    ctrl.click.assert_called_once_with(0.8531, 0.4736)
+    confirm.assert_not_called()

@@ -13,8 +13,9 @@ from autowsgr.ui.map.data import (
     EXPEDITION_READY_COLOR,
     EXPEDITION_SLOT_PROBES,
     EXPEDITION_SLOT_TOLERANCE,
+    MapPanel,
 )
-from autowsgr.ui.utils import confirm_operation, wait_for_page
+from autowsgr.ui.utils import NavigationError, confirm_operation, wait_for_page
 from autowsgr.vision import ImageChecker, PixelChecker
 
 
@@ -94,8 +95,6 @@ class ExpeditionPanelMixin(BaseMapPage):
                         _log.debug('[UI] 远征收取: 通知消失，结束')
                         break
                 else:
-                    from autowsgr.ui.utils import NavigationError
-
                     raise NavigationError(
                         '远征收取超时: 通知仍在但 10s 内未检测到就绪槽位',
                         screen=screen,
@@ -104,48 +103,66 @@ class ExpeditionPanelMixin(BaseMapPage):
                 if slot_idx is None:
                     break
 
-            slot_pos = EXPEDITION_SLOT_PROBES[slot_idx]
-            _log.info(
-                '[UI] 远征收取: 点击槽位 {} ({:.4f}, {:.4f})',
-                slot_idx + 1,
-                *slot_pos,
-            )
-
-            # 1. 点击就绪槽位
-            self._ctrl.click(*slot_pos)
-            time.sleep(1.0)
-
-            # 2. 等待远征结果画面
-            _result_templates = [Templates.Symbol.CLICK_TO_CONTINUE]
-            _wait_deadline = time.monotonic() + 5.0
-            while time.monotonic() < _wait_deadline:
-                screen = self._ctrl.screenshot()
-                if ImageChecker.template_exists(screen, _result_templates):
-                    break
-            time.sleep(0.25)
-
-            # 3. 点击屏幕右侧跳过动画
-            self.click_expedition_skip()
-            time.sleep(1.0)
-
-            # 4. 确认弹窗
-            confirm_operation(
-                self._ctrl,
-                must_confirm=True,
-                delay=0.5,
-                confidence=0.9,
-                timeout=5.0,
-            )
-
-            # 5. 等待回到地图页面
-            wait_for_page(
-                self._ctrl,
-                checker=self.is_current_page,
-                source='远征收取',
-                target=PageName.MAP,
-            )
-
+            self._collect_slot(slot_idx)
             collected += 1
 
         _log.info('[UI] 远征收取: {} 支', collected)
         return collected
+
+    def _collect_slot(self, slot_idx: int) -> None:
+        slot_pos = EXPEDITION_SLOT_PROBES[slot_idx]
+        _log.info(
+            '[UI] 远征收取: 点击槽位 {} ({:.4f}, {:.4f})',
+            slot_idx + 1,
+            *slot_pos,
+        )
+
+        # 1. 点击就绪槽位
+        if self._ctx.expedition_pending is not None:
+            self._ctx.expedition_pending(True)
+        self._ctrl.click(*slot_pos)
+        time.sleep(1.0)
+
+        # 2. 等待远征结果画面
+        _result_templates = [Templates.Symbol.CLICK_TO_CONTINUE]
+        _wait_deadline = time.monotonic() + 5.0
+        while time.monotonic() < _wait_deadline:
+            screen = self._ctrl.screenshot()
+            if ImageChecker.template_exists(screen, _result_templates):
+                break
+            time.sleep(0.1)
+        else:
+            self._ctx.stop_event.set()
+            raise NavigationError('远征结算未确认，停止跳过和续派')
+        time.sleep(0.25)
+
+        # 3. 点击屏幕右侧跳过动画
+        self.click_expedition_skip()
+        time.sleep(1.0)
+
+        # 4. 确认弹窗
+        confirm_operation(
+            self._ctrl,
+            must_confirm=True,
+            delay=0.5,
+            confidence=0.9,
+            timeout=5.0,
+        )
+
+        # 5. 等待回到地图页面
+        wait_for_page(
+            self._ctrl,
+            checker=self.is_current_page,
+            source='远征收取',
+            target=PageName.MAP,
+        )
+
+        if self._ctx.expedition_pending is not None:
+            after = self._ctrl.screenshot()
+            if (
+                self.get_active_panel(after) != MapPanel.EXPEDITION
+                or self.find_ready_expedition_slot(after) == slot_idx
+            ):
+                self._ctx.stop_event.set()
+                raise NavigationError('远征续派后未确认列表变化')
+            self._ctx.expedition_pending(False)

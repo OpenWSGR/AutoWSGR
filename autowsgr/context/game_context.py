@@ -22,6 +22,7 @@ from .ship import Ship
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import date
 
     from autowsgr.combat.history import CombatResult
@@ -123,6 +124,8 @@ class GameContext:
 
     stop_event: threading.Event = field(default_factory=threading.Event)
     """任务停止信号 (由 TaskManager 设置)。"""
+    expedition_pending: Callable[[bool], None] | None = field(default=None, init=False, repr=False)
+    """远征收取前持久化未决状态，确认回到远征列表后解除。"""
 
     # ── 便捷访问 ──
 

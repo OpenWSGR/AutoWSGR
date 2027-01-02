@@ -214,6 +214,7 @@ class ScrcpyController(AndroidController):
         self._restart: EmulatorRestart | None = None
         self._disconnecting = threading.Event()
         self.stop_requested: Callable[[], bool] | None = None
+        self.before_input: Callable[[], None] | None = None
 
     # ── 连接 ──
 
@@ -719,6 +720,8 @@ class ScrcpyController(AndroidController):
 
     @property
     def _input_target(self) -> _InputTarget:
+        if self.before_input is not None:
+            self.before_input()
         return _InputTarget(self._boot_id, self._display_id)
 
     def _send_control(
@@ -742,6 +745,8 @@ class ScrcpyController(AndroidController):
             try:
                 sock.sendall(message())
             except (ConnectionError, OSError) as exc:
+                if self.before_input is not None:
+                    raise ScrcpyControlDisconnectedError('受保护输入结果未知，不重发') from exc
                 _log.warning('[Emulator] 控制流发送失败，触发重连: {}', exc)
                 self._alive = False
                 sock = self._require_control_socket()
@@ -1108,6 +1113,8 @@ class ScrcpyController(AndroidController):
     # ── 应用管理 ──
 
     def start_app(self, package: str, *, delay: bool = True) -> None:
+        if self.before_input is not None:
+            self.before_input()
         _log.info('[Emulator] 启动应用: {}  {}', package, caller_info())
         with self._reconnect_lock:
             dev = self._require_device()
@@ -1122,6 +1129,8 @@ class ScrcpyController(AndroidController):
             time.sleep(operation_delay())
 
     def stop_app(self, package: str, *, delay: bool = True) -> None:
+        if self.before_input is not None:
+            self.before_input()
         dev = self._require_device()
         _log.info('[Emulator] 停止应用: {}  {}', package, caller_info())
         dev.app_stop(package)
