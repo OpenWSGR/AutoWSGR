@@ -2,6 +2,7 @@
 
 在仓库根目录运行 `uv run examples/auto_daily.py --config local.yaml`。请指定已核实的配置文件，避免同时启动多个实例。
 
+周挂机在 `daily_automation.weekly_chapters` 下按章节号填写，例如 `1: {fleet_id: 3, ships: [舰名甲, 舰名乙]}`。替换为现场核实的舰队和有序舰名，关闭其他常规出击和满仓处理。每十分钟最多尝试一场，进度不变最多三场。只处理任务页明确读出的旗舰击破任务。领奖需开启 auto_gain_bonus。保留配置旁的 weekly.sqlite3，未决操作先核对。
 
 
 ## 先确定运行方式
