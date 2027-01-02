@@ -115,6 +115,14 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
         did_reset = False
 
         if entry_status == DecisiveEntryStatus.REFRESH:
+            slots = self._config.disk_free_slots
+            budget = None
+            if slots is not None:
+                budget = self._battle_page.disk_budget(slots)
+                if not self._config.allow_reset or budget <= 0:
+                    self._disk_held = True
+                    self._state.phase = DecisivePhase.FINISHED
+                    return
             if not self._config.allow_reset:
                 raise ActionFailedError('决战续打', '入口要求重置，配置禁止消耗磁盘')
             _log.info('[决战] 检测到「重置关卡」状态，执行章节重置')
@@ -122,7 +130,11 @@ class DecisivePhaseHandlers(DecisivePreparationOps):
             # 一旦尝试重置，即使响应丢失或后续入口识别报错，也不能再次消费磁盘。
             self._state.expected_stage = 1
             try:
-                reset_success = self._battle_page.reset_chapter(self._config.chapter)
+                reset_success = (
+                    self._battle_page.reset_chapter(self._config.chapter)
+                    if budget is None
+                    else self._battle_page.reset_chapter(self._config.chapter, budget=budget)
+                )
             except ResetConfirmationTimeoutError:
                 self._close_tracking()
                 self._repairs.reset_stage()

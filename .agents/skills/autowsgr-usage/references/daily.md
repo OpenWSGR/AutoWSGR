@@ -4,6 +4,7 @@
 
 周挂机在 `daily_automation.weekly_chapters` 下按章节号填写，例如 `1: {fleet_id: 3, ships: [舰名甲, 舰名乙]}`。替换为现场核实的舰队和有序舰名，关闭其他常规出击和满仓处理。每十分钟最多尝试一场，进度不变最多三场。只处理任务页明确读出的旗舰击破任务。领奖需开启 auto_gain_bonus。保留配置旁的 weekly.sqlite3，未决操作先核对。
 
+`decisive_battle.disk_free_slots: 2` 配合 auto_decisive 每六小时检查一次，续打已有进度。仅 allow_reset 开启且能读出磁盘库存、容量和确认框实际消耗时才允许在预算内重置，不买盘。
 
 ## 先确定运行方式
 
@@ -45,6 +46,7 @@ daily_automation:
 
 ## 日常决战与重连
 
+- 在 `examples/auto_daily.py` 使用 `daily_automation.auto_decisive: true` 时，另配 [决战](decisive.md) 的 `decisive_battle` 段，关闭常规战计划。每次启动按指定轮数运行，期间共享远征、奖励和维修等触发器。通关或暂离后继续日常，异常退出时先核对进度。不允许重置、快修或解装时，分别将 `allow_reset`、`use_quick_repair`、`full_destroy` 设为 false。
 - 只有单账号、固定设备且关闭模拟器自动重启时，才可将 `daily_automation.remote_login_server` 设为选区显示的完整名称。默认为空。任务间发现顶号或退回标题页会等待一小时，取得同一视频流的新帧并核实提示或选区后才操作。再次顶号重新计时。仅母港弹层不触发冷却。
 - 同一配置只开一个进程，保留配置旁的 `.session.sqlite3` 文件。取帧失败时保留未消费的等待记录。已发出输入但结果未明、任务中断或未确认回港时停下核对，勿删除记录或自动重放。重连不证明四队已续派，须核对游戏内的实际队伍、路线和计时。
 

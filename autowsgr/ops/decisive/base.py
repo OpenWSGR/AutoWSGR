@@ -55,6 +55,7 @@ class DecisiveBase:
     """
 
     _scheduler: TaskScheduler | None = None
+    _disk_held: bool = False
     _resume_outcome: RepairOutcome | None = None
     _failures: int = 0
 
@@ -64,7 +65,9 @@ class DecisiveBase:
         config: DecisiveConfig,
         *,
         user_config: UserConfig | None = None,
+        scheduler: TaskScheduler | None = None,
     ) -> None:
+        self._scheduler = scheduler
         self._ctx = ctx
         self._ctrl = ctx.ctrl
         self._ocr = ctx.ocr

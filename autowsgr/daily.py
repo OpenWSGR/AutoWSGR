@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from autowsgr.emulator import ScrcpyController
+from autowsgr.ops.decisive.controller import DecisiveController, DecisiveResult
 from autowsgr.scheduler import Launcher, TaskScheduler, build_daily_plan
 from autowsgr.scheduler.launcher import disconnect_controller
 from autowsgr.scheduler.session import DailySession
@@ -101,6 +102,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    if daily.auto_decisive and (
+        config.decisive_battle is None or (daily.auto_normal_fight and daily.normal_fight_tasks)
+    ):
+        parser.error('日常决战需要 decisive_battle 配置，且不能同时安排常规战计划')
     if daily.remote_login_server and (
         not config_path or not config.emulator.serial or config.emulator.auto_restart
     ):
@@ -191,7 +196,16 @@ def _run(
         scheduler,
         ctx,
         expedition_interval=args.expedition_interval,
+        decisive_session=daily.auto_decisive,
     )
+    dc = ctx.config.decisive_battle
+    if daily.auto_decisive:
+        if dc is None:
+            return 1
+        results = DecisiveController(ctx, dc, scheduler=scheduler).run_for_times(dc.decisive_rounds)
+        if not results or results[-1] not in (DecisiveResult.CHAPTER_CLEAR, DecisiveResult.LEAVE):
+            return 1
+
     # 4. 触发器调度主循环 (持续挂机, 直到 stop_event)
     if daily.weekly_chapters and isinstance(args.config, str):
         from autowsgr.scheduler.daily_plan import _FunctionRunner
@@ -205,6 +219,26 @@ def _run(
                 priority=100,
                 interval=600,
                 task_factory=lambda c: _FunctionRunner(lambda: tick(c, ledger), name='章节周常'),
+            )
+        )
+    if daily.auto_decisive and dc is not None and isinstance(dc.disk_free_slots, int):
+        from autowsgr.scheduler.daily_plan import _FunctionRunner
+        from autowsgr.scheduler.triggers import TimerTrigger
+
+        def revisit() -> None:
+            result = DecisiveController(ctx, dc, scheduler=scheduler).run_for_times(
+                dc.decisive_rounds
+            )
+            if not result or result[-1] not in (DecisiveResult.CHAPTER_CLEAR, DecisiveResult.LEAVE):
+                ctx.stop_event.set()
+
+        scheduler.register_trigger(
+            TimerTrigger(
+                name='决战磁盘',
+                priority=110,
+                interval=21600,
+                delay_first=True,
+                task_factory=lambda _: _FunctionRunner(revisit, name='决战磁盘'),
             )
         )
     scheduler.run_daily()
